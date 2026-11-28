@@ -233,9 +233,10 @@ function gitApplyArgs(tracker, ...args) {
     : ['apply', ...args];
 }
 
-export async function beginGitOplogCapture(tracker, { toolName = '', args = {} } = {}) {
+export async function beginGitOplogCapture(tracker, { toolName = '', args = {}, skipNonGitDeleteBackup = false } = {}) {
   if (!isGitOplogChangeTrackerAvailable(tracker)) return null;
   const normalizedToolName = String(toolName || '');
+  if (skipNonGitDeleteBackup && tracker.mode === 'file-oplog' && normalizedToolName === 'delete') return null;
   // A worktree diff proves a file changed, not which session/process changed it.
   // Only file tools with explicit targets can establish an owned checkpoint.
   if (!FILE_TOOLS.has(normalizedToolName)) return null;

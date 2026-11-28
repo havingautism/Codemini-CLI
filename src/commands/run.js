@@ -25,7 +25,7 @@ const CLI_ROLE_TOOL_POLICY = {
   refactorer: (ROLE_TOOL_POLICY.refactorer || []).filter((tool) => !['web_fetch', 'web_search'].includes(tool)),
   writer: ROLE_TOOL_POLICY.writer || []
 };
-const HARNESS_ROLES = Object.keys(CLI_ROLE_TOOL_POLICY).filter((role) => !['planner', 'codewiki'].includes(role));
+const HARNESS_ROLES = Object.keys(CLI_ROLE_TOOL_POLICY).filter((role) => role !== 'planner');
 
 export function parseRunArgs(args) {
   const { values, positionals } = parseArgs({

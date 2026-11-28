@@ -235,6 +235,35 @@ export const FolderSimple = wrap(FolderIcon, IconFolderFilled);
 export const GearSix = wrap(SettingsIcon, IconSettingsFilled);
 export const GitLogo = wrap(IconBrandGit);
 export const GitBranch = wrap(GitBranchIcon);
+export const GitBranchPlus = forwardRef(function GitBranchPlus(
+  { size = 16, color = "currentColor", weight = "regular", className, ...props },
+  ref,
+) {
+  return createElement(
+    "svg",
+    {
+      ref,
+      width: size,
+      height: size,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: color,
+      strokeWidth: strokeForWeight(weight),
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      className,
+      "aria-hidden": "true",
+      ...props,
+    },
+    createElement("circle", { cx: 6, cy: 6, r: 2.5 }),
+    createElement("circle", { cx: 6, cy: 18, r: 2.5 }),
+    createElement("circle", { cx: 18, cy: 15, r: 2.5 }),
+    createElement("path", { d: "M6 8.5v7" }),
+    createElement("path", { d: "M15.5 15H11a5 5 0 0 1-5-5" }),
+    createElement("path", { d: "M18 3.5v6" }),
+    createElement("path", { d: "M15 6.5h6" }),
+  );
+});
 export const GitDiff = wrap(IconFileDiff, IconFileDiffFilled);
 export const Globe = wrap(GlobeIcon, IconWorldFilled);
 export const GridFour = wrap(IconLayoutGrid, IconLayoutGridFilled);

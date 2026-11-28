@@ -1,9 +1,9 @@
 import { isDangerousCommand } from './shell.js';
 import path from 'node:path';
-import { getEffectivePolicy } from './shell-profile.js';
+import { getEffectivePolicy, getShellProfile, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getSkillsDir } from './paths.js';
-import { isVmSandbox, resolveSandboxPolicy } from './sandbox-policy.js';
 import { inspectShellCommandPaths } from './shell-path-policy.js';
+import { isOsSandbox } from './sandbox-policy.js';
 
 const SHELL_KEYWORDS = new Set([
   'if',
@@ -228,6 +228,21 @@ function includesAny(haystackLower, patterns = []) {
   return patterns.some((p) => haystackLower.includes(String(p).toLowerCase()));
 }
 
+// Restrict the shortcut to literal environment diagnostics. Parentheses, member
+// access and pipelines in other PowerShell expressions still need review.
+const POWERSHELL_PROBE_STATEMENTS = [
+  /^\$psversiontable\.psversion(?:\.tostring\(\))?$/i,
+  /^\[system\.environment\]::osversion\.versionstring$/i,
+  /^\(get-location\)\.providerpath$/i,
+  /^\$env:username$/i,
+  /^\(get-command[ \t]+pwsh,[ \t]*python,[ \t]*node[ \t]+-erroraction[ \t]+silentlycontinue[ \t]*\|[ \t]*select-object[ \t]+name,[ \t]*version[ \t]*\|[ \t]*format-table[ \t]+-autosize[ \t]*\|[ \t]*out-string\)$/i,
+];
+
+function isPowerShellEnvironmentProbe(command) {
+  return command.split(/[;\r\n]/).every((statement) =>
+    POWERSHELL_PROBE_STATEMENTS.some((pattern) => pattern.test(statement.trim())));
+}
+
 /** bash 下会被阻止的删除类命令 token */
 const BASH_DELETE_TOKENS = new Set(['rm', 'rmdir']);
 /** PowerShell 下会被阻止的删除类命令 token */
@@ -285,7 +300,6 @@ function validateCdSegment(command) {
 
 export function evaluateCommandPolicy(command, config, workspaceRoot = process.cwd(), platform = process.platform) {
   const policy = getEffectivePolicy(config, { cwd: workspaceRoot, platform });
-  const sandbox = resolveSandboxPolicy({ config, cwd: workspaceRoot, platform });
   const cmd = String(command || '').trim();
   const lower = cmd.toLowerCase();
   if (!cmd) {
@@ -301,37 +315,6 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
   }
 
   const ambiguousSyntax = /[`]|\$\(|[<>]\(/.test(cmd);
-
-  // The Linux microVM is the command boundary. Reapplying the host-oriented
-  // allowlist and path parser here rejects valid guest commands and paths such
-  // as curl and /workspace without adding host protection.
-  if (isVmSandbox(sandbox)) {
-    const explicitBlockedPaths = Array.isArray(config?.policy?.blocked_path_patterns)
-      ? config.policy.blocked_path_patterns
-      : [];
-    if (includesAny(lower, explicitBlockedPaths)) {
-      return { allowed: false, reason: 'blocked protected system path' };
-    }
-    const explicitBlockedCommands = Array.isArray(config?.policy?.blocked_commands)
-      ? config.policy.blocked_commands
-      : [];
-    const explicitAllowlist = Array.isArray(config?.policy?.command_allowlist)
-      ? config.policy.command_allowlist
-      : [];
-    const inspectedTokens = collectCommandTokens(cmd);
-    for (const item of inspectedTokens) {
-      if (includesAny(item.token, explicitBlockedCommands)) {
-        return { allowed: false, reason: `blocked command: ${item.token}`, suggestion: suggestionForToken(item.token, config) };
-      }
-    }
-    if (ambiguousSyntax) return { allowed: false, reason: 'ambiguous command substitution requires approval' };
-    for (const item of inspectedTokens) {
-      if (explicitAllowlist.length > 0 && !explicitAllowlist.includes(item.token)) {
-        return { allowed: false, reason: `command not in allowlist: ${item.token}`, suggestion: suggestionForToken(item.token, config) };
-      }
-    }
-    return { allowed: true };
-  }
 
   const allowedRoots = allowedPathRoots(workspaceRoot, config);
   const pathInspection = inspectShellCommandPaths({
@@ -353,6 +336,10 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
   const token = firstToken(cmd);
   const inspectedTokens = collectCommandTokens(cmd);
   const allowlist = Array.isArray(policy.command_allowlist) ? policy.command_allowlist : [];
+  const windowsBlockedCommands = platform === 'win32' ? getShellProfile('powershell').blocked_commands : null;
+  const configuredBlockedCommands = Array.isArray(config?.policy?.blocked_commands)
+    ? config.policy.blocked_commands.map((value) => String(value || '').trim()).filter(Boolean)
+    : [];
   for (const item of inspectedTokens) {
     if (SHELL_KEYWORDS.has(item.token)) continue;
     if (item.token === 'cd') {
@@ -361,7 +348,11 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
         return { allowed: false, reason: cdCheck.reason, suggestion: suggestionForToken(item.token, config) };
       }
     }
-    if (includesAny(item.token, policy.blocked_commands)) {
+    const blocked = windowsBlockedCommands
+      ? windowsBlockedCommands.includes(item.token.replace(/^\(+|\)+$/g, '').replace(/\.(?:com|exe)$/, ''))
+        || includesAny(item.token, configuredBlockedCommands)
+      : includesAny(item.token, policy.blocked_commands);
+    if (blocked) {
       return { allowed: false, reason: `blocked command: ${item.token}`, suggestion: suggestionForToken(item.token, config) };
     }
   }
@@ -377,6 +368,10 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
   // Explicit command/path restrictions take precedence over model-reviewable
   // syntax and allowlist misses, so a low-risk verdict cannot hide a hard gate.
   if (ambiguousSyntax) return { allowed: false, reason: 'ambiguous command substitution requires approval' };
+  if (platform === 'win32' && isPowerShellEnvironmentProbe(cmd)
+    && isOsSandbox(resolveShellContext(config, { cwd: workspaceRoot, platform }).sandbox)) {
+    return { allowed: true, readOnlyPowerShellProbe: true };
+  }
   for (const item of inspectedTokens) {
     if (SHELL_KEYWORDS.has(item.token)) continue;
     if (allowlist.length > 0 && !allowlist.includes(item.token)) {

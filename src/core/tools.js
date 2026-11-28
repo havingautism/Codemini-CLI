@@ -9,10 +9,6 @@ import { createHash } from "node:crypto";
 import { createAgentTerminal } from "./agent-terminals.js";
 import { rgPath } from "@vscode/ripgrep";
 import net from "node:net";
-import {
-  resolveSandboxCapabilitySummary,
-  SANDBOX_CAPABILITY_COMMANDS,
-} from "./sandbox-capabilities.js";
 import { escapeRegex, normalizePath } from "./string-utils.js";
 import {
   classifyCommandIntent,
@@ -47,8 +43,9 @@ import { createWriteCoordinator } from "./write-coordinator.js";
 import {
   assertSandboxWriteAllowed,
   isOsSandbox,
-  isVmSandbox,
   resolveSandboxPolicy,
+  requiresSandboxNetworkGrant,
+  describeOsSandbox,
   validateSandboxEscalationArgs,
 } from "./sandbox-policy.js";
 import { resolveShellContext } from "./shell-profile.js";
@@ -2063,7 +2060,13 @@ async function previewHtmlArtifact(root, args, config = {}) {
 }
 
 async function runCommand(root, config, args, context = {}, sessionId = "") {
-  if (args?.network_access === true) {
+  const escalation = validateSandboxEscalationArgs(args, { config, cwd: root });
+  if (escalation && !hasSandboxEscalationApproval(args)) {
+    throw new Error("sandbox escalation requires explicit user approval");
+  }
+  const executionPolicy = escalation?.policy || resolveSandboxPolicy({ config, cwd: root });
+  const needsNetworkGrant = requiresSandboxNetworkGrant(executionPolicy, config);
+  if (args?.network_access === true && needsNetworkGrant) {
     if (context.networkAccessApproved !== true) throw new Error("Network access requires command review");
     config = { ...config, sandbox: { ...config.sandbox, network: "allow-all", network_isolated: true } };
   }
@@ -2091,10 +2094,6 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
     args?.background === true ||
     isLikelyLongRunningCommand(command);
 
-  const escalation = validateSandboxEscalationArgs(args, { config, cwd: root });
-  if (escalation && !hasSandboxEscalationApproval(args)) {
-    throw new Error("sandbox escalation requires explicit user approval");
-  }
   const sandboxMode = escalation?.mode;
   const hostPowerShellEscalation = process.platform === "win32" && sandboxMode === "danger-full-access";
   const executionShell = hostPowerShellEscalation ? "powershell" : config.shell.default;
@@ -2122,16 +2121,10 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
     config,
     sandboxMode,
   });
-  // A danger-full-access Microsandbox escalation runs on host PowerShell. Do
-  // not start the guest again or label host output with guest capabilities.
-  const sandboxCapabilities = hostPowerShellEscalation
-    ? ""
-    : await resolveSandboxCapabilitySummary(config, { cwd: root }).catch(() => "");
   const payload = {
     ...result,
     command,
     shell: executionShell,
-    ...(sandboxCapabilities ? { sandboxCapabilities } : {}),
     ...(hostPowerShellEscalation
       ? {
           sandbox: {
@@ -2148,10 +2141,13 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
     payload.failed = true;
     payload.error = failureMessage;
   }
-  if (payload?.sandbox?.denied) {
+  if (payload?.sandbox?.denied && (context.approvalMode || config.execution?.approval_mode) !== "full_access") {
     payload.error = [
       payload.error,
-      `[sandbox: if network is required, retry with network_access=true for lite review and user fallback. Request wider filesystem access with sandbox_permissions + justification only when needed]`,
+      needsNetworkGrant && args?.network_access !== true
+        ? "[sandbox: if network is required, request network_access=true for this command]"
+        : "",
+      "[sandbox: request wider filesystem access with sandbox_permissions + justification only when needed]",
     ]
       .filter(Boolean)
       .join("\n");
@@ -2378,7 +2374,6 @@ async function startBackgroundTask(root, config, args, sessionId) {
         },
       );
 
-  const vmSandbox = activeSandboxPolicy?.backend === "vm";
   const task = {
     taskId,
     command,
@@ -2429,8 +2424,8 @@ async function startBackgroundTask(root, config, args, sessionId) {
       if (task._finishStartup) task._finishStartup();
     }
   };
-  task.child.stdout.on("data", onOutput);
-  task.child.stderr.on("data", onOutput);
+  task.child.stdout.setEncoding("utf8").on("data", onOutput);
+  task.child.stderr.setEncoding("utf8").on("data", onOutput);
   task.child.on("error", (error) => {
     terminal?.finish();
     appendRecentOutput(task, error?.message || String(error));
@@ -3523,248 +3518,6 @@ async function insertRelative(root, args, mode, config = {}) {
   );
 }
 
-function commentSyntaxForFile(file = "") {
-  const ext = path.extname(String(file || "").toLowerCase());
-  if (
-    [
-      ".py",
-      ".rb",
-      ".sh",
-      ".bash",
-      ".zsh",
-      ".ps1",
-      ".psm1",
-      ".yaml",
-      ".yml",
-      ".toml",
-    ].includes(ext)
-  ) {
-    return { prefix: "# ", suffix: "" };
-  }
-  if ([".html", ".htm", ".xml", ".svg", ".vue", ".svelte"].includes(ext)) {
-    return { prefix: "<!-- ", suffix: " -->" };
-  }
-  if ([".css", ".scss", ".sass", ".less"].includes(ext)) {
-    return { prefix: "/* ", suffix: " */" };
-  }
-  if ([".sql"].includes(ext)) {
-    return { prefix: "-- ", suffix: "" };
-  }
-  if (
-    [
-      ".js",
-      ".jsx",
-      ".ts",
-      ".tsx",
-      ".mjs",
-      ".cjs",
-      ".java",
-      ".c",
-      ".cpp",
-      ".cc",
-      ".cxx",
-      ".h",
-      ".hpp",
-      ".cs",
-      ".go",
-      ".rs",
-      ".swift",
-      ".kt",
-      ".kts",
-      ".scala",
-      ".m",
-      ".mm",
-      ".dart",
-      ".php",
-    ].includes(ext)
-  ) {
-    return { prefix: "/* ", suffix: " */" };
-  }
-  return { prefix: "// ", suffix: "" };
-}
-
-function formatCodeCommentLines(comment, file, indent = "") {
-  const rawLines = String(comment || "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (rawLines.length === 0)
-    throw new Error("add_code_comment requires comment text");
-  const { prefix, suffix } = commentSyntaxForFile(file);
-  return rawLines.map((line) => `${indent}${prefix}${line}${suffix}`);
-}
-
-function isCodeCommentLine(line, file) {
-  const trimmed = String(line || "").trim();
-  if (!trimmed) return true;
-  const { prefix, suffix } = commentSyntaxForFile(file);
-  const normalizedPrefix = prefix.trim();
-  const normalizedSuffix = suffix.trim();
-  if (normalizedPrefix && trimmed.startsWith(normalizedPrefix)) {
-    return !normalizedSuffix || trimmed.endsWith(normalizedSuffix);
-  }
-  return (
-    trimmed.startsWith("//") ||
-    trimmed.startsWith("#") ||
-    trimmed.startsWith("--") ||
-    (trimmed.startsWith("/*") && trimmed.endsWith("*/")) ||
-    (trimmed.startsWith("<!--") && trimmed.endsWith("-->"))
-  );
-}
-
-async function addCodeComment(root, args, config = {}) {
-  const relativePath = normalizeFilePathValue(
-    args?.path || args?.file || args?.file_path || "",
-    { stripInlineRange: true },
-  ).trim();
-  if (!relativePath) throw new Error("add_code_comment requires path");
-  const state = await getFileState(root, relativePath, config);
-  const eol = state.content.includes("\r\n") ? "\r\n" : "\n";
-  const hadFinalNewline = /\r?\n$/.test(state.content);
-  const lines = state.content.split(/\r?\n/);
-  if (hadFinalNewline) lines.pop();
-
-  const position =
-    String(args?.position || "before")
-      .trim()
-      .toLowerCase() === "after"
-      ? "after"
-      : "before";
-  const requestedLine = Number(args?.line);
-  const anchorText = String(args?.anchor_text || "").trim();
-  let targetIndex = -1;
-
-  if (Number.isFinite(requestedLine) && requestedLine >= 1) {
-    targetIndex = Math.min(
-      lines.length,
-      Math.max(0, Math.floor(requestedLine) - 1),
-    );
-  } else if (anchorText) {
-    const matches = [];
-    for (let index = 0; index < lines.length; index += 1) {
-      if (lines[index].includes(anchorText)) matches.push(index);
-    }
-    if (matches.length !== 1) {
-      throw new Error(
-        matches.length === 0
-          ? "add_code_comment anchor not found"
-          : "add_code_comment anchor not unique",
-      );
-    }
-    targetIndex = matches[0];
-  } else {
-    throw new Error("add_code_comment requires line or anchor_text");
-  }
-
-  const referenceLine =
-    lines[Math.min(targetIndex, Math.max(0, lines.length - 1))] || "";
-  const indent = referenceLine.match(/^\s*/)?.[0] || "";
-  const insertAt =
-    position === "after"
-      ? Math.min(lines.length, targetIndex + 1)
-      : targetIndex;
-  const commentLines = formatCodeCommentLines(
-    args?.comment ?? args?.content,
-    relativePath,
-    indent,
-  );
-  const nextLines = [
-    ...lines.slice(0, insertAt),
-    ...commentLines,
-    ...lines.slice(insertAt),
-  ];
-  const afterContent = `${nextLines.join(eol)}${hadFinalNewline ? eol : ""}`;
-  await fs.writeFile(state.target, afterContent, "utf8");
-  return editResult(
-    relativePath,
-    "add_code_comment",
-    state.content,
-    afterContent,
-    insertAt + 1,
-  );
-}
-
-async function updateCodeComment(root, args, config = {}) {
-  const relativePath = normalizeFilePathValue(
-    args?.path || args?.file || args?.file_path || "",
-    { stripInlineRange: true },
-  ).trim();
-  if (!relativePath) throw new Error("update_code_comment requires path");
-  const state = await getFileState(root, relativePath, config);
-  const eol = state.content.includes("\r\n") ? "\r\n" : "\n";
-  const hadFinalNewline = /\r?\n$/.test(state.content);
-  const lines = state.content.split(/\r?\n/);
-  if (hadFinalNewline) lines.pop();
-
-  const anchorText = String(args?.anchor_text || "").trim();
-  const startLine = Number(args?.start_line ?? args?.line);
-  const endLine = Number(args?.end_line ?? args?.line);
-  let startIndex = -1;
-  let endIndex = -1;
-
-  if (Number.isFinite(startLine) && startLine >= 1) {
-    startIndex = Math.min(
-      lines.length - 1,
-      Math.max(0, Math.floor(startLine) - 1),
-    );
-    endIndex =
-      Number.isFinite(endLine) && endLine >= startLine
-        ? Math.min(lines.length - 1, Math.floor(endLine) - 1)
-        : startIndex;
-  } else if (anchorText) {
-    const matches = [];
-    for (let index = 0; index < lines.length; index += 1) {
-      if (lines[index].includes(anchorText)) matches.push(index);
-    }
-    if (matches.length !== 1) {
-      throw new Error(
-        matches.length === 0
-          ? "update_code_comment anchor not found"
-          : "update_code_comment anchor not unique",
-      );
-    }
-    startIndex = matches[0];
-    endIndex = matches[0];
-  } else {
-    throw new Error(
-      "update_code_comment requires line, start_line/end_line, or anchor_text",
-    );
-  }
-
-  const targetLines = lines.slice(startIndex, endIndex + 1);
-  if (
-    targetLines.length === 0 ||
-    targetLines.some((line) => !isCodeCommentLine(line, relativePath))
-  ) {
-    throw new Error(
-      "update_code_comment can only replace existing comment lines",
-    );
-  }
-
-  const referenceLine =
-    targetLines.find((line) => line.trim()) || lines[startIndex] || "";
-  const indent = referenceLine.match(/^\s*/)?.[0] || "";
-  const commentLines = formatCodeCommentLines(
-    args?.comment ?? args?.content ?? args?.new_comment,
-    relativePath,
-    indent,
-  );
-  const nextLines = [
-    ...lines.slice(0, startIndex),
-    ...commentLines,
-    ...lines.slice(endIndex + 1),
-  ];
-  const afterContent = `${nextLines.join(eol)}${hadFinalNewline ? eol : ""}`;
-  await fs.writeFile(state.target, afterContent, "utf8");
-  return editResult(
-    relativePath,
-    "update_code_comment",
-    state.content,
-    afterContent,
-    startIndex + 1,
-  );
-}
-
 async function openTarget(root, args, config = {}) {
   const file = String(args?.file || args?.path || "").trim();
   if (!file) throw new Error("open_target requires file");
@@ -4037,13 +3790,17 @@ export function getBuiltinTools({
   const shellContext = resolveShellContext(config, { platform, cwd: workspaceRoot });
   const commandToolName = shellContext.commandToolName;
   const sandboxPolicy = shellContext.sandbox;
-  const vmSandbox = isVmSandbox(sandboxPolicy);
   const osSandbox = isOsSandbox(sandboxPolicy);
   const commandShellLabel = shellContext.shell === "powershell" ? "PowerShell" : "Bash";
   const commandLookup = shellContext.shell === "powershell" ? "Get-Command <tool>" : "command -v <tool>";
-  const osKind = platform === "darwin" ? "Seatbelt" : "Landlock";
-  const sandboxCapabilityNote = vmSandbox || osSandbox
-    ? ` Baseline tools: ${SANDBOX_CAPABILITY_COMMANDS.join(", ")}. The live \`sandbox commands:\` line is authoritative. Verify others with \`${commandLookup}\`.`
+  const osKind = describeOsSandbox(platform);
+  const canAskApproval = config?.execution?.approval_mode !== "full_access";
+  const sandboxNetworkNeedsGrant = requiresSandboxNetworkGrant(sandboxPolicy, config);
+  const canRequestNetwork = canAskApproval && sandboxNetworkNeedsGrant;
+  const sandboxNetworkNote = canRequestNetwork ? "Request outbound access with network_access=true. "
+    : sandboxNetworkNeedsGrant ? "Outbound network is off. " : "Outbound network is enabled. ";
+  const sandboxCapabilityNote = osSandbox
+    ? ` Check installed tools with \`${commandLookup}\`.`
     : "";
   config = {
     ...(config || {}),
@@ -4052,10 +3809,10 @@ export function getBuiltinTools({
       default: shellContext.shell,
     },
   };
-  const sandboxEscalationProperties = sandboxPolicy.enabled ? {
+  const sandboxEscalationProperties = sandboxPolicy.enabled && canAskApproval ? {
         sandbox_permissions: {
           type: "string",
-          enum: ["workspace-write", "danger-full-access"],
+          enum: sandboxPolicy.mode === "read-only" ? ["workspace-write", "danger-full-access"] : ["danger-full-access"],
           description:
             "Wider sandbox mode. Requires justification and explicit user approval.",
         },
@@ -4065,9 +3822,7 @@ export function getBuiltinTools({
             "Why this operation needs that wider mode.",
         },
       } : {};
-  const fileToolPathHint = vmSandbox
-    ? " Use a project-relative path such as src/app.ts; do not prefix it with the sandbox mount path."
-    : "";
+  const fileToolPathHint = "";
   const unixReadParameters = {
     type: "object",
     properties: {
@@ -4252,12 +4007,15 @@ export function getBuiltinTools({
     for (const item of targets) {
       await assertObservedVersion(item.target, item.path);
     }
-    const prepared = await prepare?.();
-    assertNonGitBackupReady(prepared, targets[0]?.path || "");
-    await afterManagedFileBackup?.({
-      operation,
-      path: targets[0]?.path || "",
-    });
+    let prepared;
+    if (prepare) {
+      prepared = await prepare();
+      assertNonGitBackupReady(prepared, targets[0]?.path || "");
+      await afterManagedFileBackup?.({
+        operation,
+        path: targets[0]?.path || "",
+      });
+    }
     for (const item of targets) {
       await assertObservedVersion(item.target, item.path);
     }
@@ -4394,86 +4152,6 @@ export function getBuiltinTools({
       return null;
     }
   };
-  const codeWikiCommentToolDefinitions = [
-    {
-      type: "function",
-      function: {
-        name: "add_code_comment",
-        description:
-          "Insert comment lines only. Cannot change executable code. Pass path plus line or anchor_text, and comment. position is before or after (default before).",
-        parameters: {
-          type: "object",
-          properties: {
-            path: { type: "string", description: "File path to annotate." },
-            file_path: { type: "string", description: "Alias for path" },
-            file: { type: "string", description: "Alias for path" },
-            line: { type: "number", description: "1-based line to annotate." },
-            anchor_text: {
-              type: "string",
-              description:
-                "Unique text on the line to annotate when line is not provided.",
-            },
-            comment: {
-              type: "string",
-              description:
-                "Plain comment text. The tool will apply the correct code comment syntax.",
-            },
-            content: { type: "string", description: "Alias for comment" },
-            position: {
-              type: "string",
-              enum: ["before", "after"],
-              description:
-                "Insert before or after the target line. Defaults to before.",
-            },
-          },
-          required: ["path"],
-        },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "update_code_comment",
-        description:
-          "Replace comment-only lines. Refuses executable code. Pass path plus a line, a comment-only range, or anchor_text.",
-        parameters: {
-          type: "object",
-          properties: {
-            path: {
-              type: "string",
-              description: "File path containing the comment to update.",
-            },
-            file_path: { type: "string", description: "Alias for path" },
-            file: { type: "string", description: "Alias for path" },
-            line: {
-              type: "number",
-              description: "1-based comment line to replace.",
-            },
-            start_line: {
-              type: "number",
-              description: "1-based start line for a comment-only range.",
-            },
-            end_line: {
-              type: "number",
-              description: "1-based end line for a comment-only range.",
-            },
-            anchor_text: {
-              type: "string",
-              description:
-                "Unique text on the comment line to replace when line is not provided.",
-            },
-            comment: {
-              type: "string",
-              description: "Replacement plain comment text.",
-            },
-            new_comment: { type: "string", description: "Alias for comment" },
-            content: { type: "string", description: "Alias for comment" },
-          },
-          required: ["path"],
-        },
-      },
-    },
-  ];
   const primaryDefinitions = [
     {
       type: "function",
@@ -4732,7 +4410,7 @@ export function getBuiltinTools({
       function: {
         name: "delete",
         description:
-          `Delete a file or directory inside the workspace. Missing targets fail.${fileToolPathHint}`,
+          `Delete a file or directory inside the workspace. Missing targets fail.${osSandbox && sandboxPolicy.mode === "workspace-write" ? " The sandbox skips non-Git backups for workspace deletes." : ""}${fileToolPathHint}`,
         parameters: isWin ? {
           type: "object",
           properties: {
@@ -4837,19 +4515,17 @@ export function getBuiltinTools({
       type: "function",
       function: {
         name: commandToolName,
-        description: `${crewActive ? "Crew parent is inspect-only: git status, log, diff, and other read-only commands. Do not merge, checkout, worktree, or copy into the main checkout; use land_workers. " : ""}${vmSandbox
-          ? platform === "win32"
-            ? `Run one compact ${commandShellLabel} command inside the Linux microVM sandbox (${sandboxPolicy.mode}) from the project root. Use project-relative paths. Windows-native dependencies need host Windows PowerShell plus sandbox_permissions. run_in_background=true only for long-running commands. Put command last.`
-            : `Run one compact ${commandShellLabel} command inside the Linux microVM sandbox (${sandboxPolicy.mode}) from the project root. Use project-relative paths. run_in_background=true for long-running commands. Put command last.`
-          : osSandbox
-            ? `Run one compact ${shellContext.shell === "powershell" ? "PowerShell" : "Bash"} command on the host under OS confinement (${osKind}, ${sandboxPolicy.mode}). Network is off unless configured or network_access=true is approved. Use host paths. On denial, stderr includes [sandbox: ...]; retry with wider sandbox_permissions plus justification. run_in_background=true for long-running commands. Put command last.`
+        description: `${crewActive ? "Crew parent is inspect-only: git status, log, diff, and other read-only commands. Do not merge, checkout, worktree, or copy into the main checkout; use land_workers. " : ""}${osSandbox
+            ? `Run one ${commandShellLabel} command under OS confinement (${osKind}, ${sandboxPolicy.mode}). Use workspace-relative or absolute host paths. ${sandboxNetworkNote}Use run_in_background for long tasks. Put command last.`
             : sandboxPolicy.enabled
               ? "The configured shell sandbox is unavailable. Execution requires an available sandbox or host permissions."
-              : `Run one compact ${commandShellLabel} command directly on the ${platform === "win32" ? "Windows" : "host"} system without microVM confinement. run_in_background=true for long-running commands. Put command last.`}${sandboxCapabilityNote}`,
+              : `Run one compact ${commandShellLabel} command directly on the ${platform === "win32" ? "Windows" : "host"} system without OS sandbox confinement. run_in_background=true for long-running commands. Put command last.`}${sandboxCapabilityNote}`,
         parameters: {
           type: "object",
           properties: {
-            network_access: { type: "boolean", description: "Outbound network for this command only. Omit for offline. Do not widen sandbox_permissions just for network. Approval may be required." },
+            ...(canRequestNetwork ? {
+              network_access: { type: "boolean", description: "Request outbound access for this command only." },
+            } : {}),
             timeout: { type: "number", description: "Milliseconds." },
             run_in_background: { type: "boolean", description: "Return a task handle instead of waiting." },
             startup_timeout_ms: { type: "number", description: "Background startup wait, milliseconds." },
@@ -5620,21 +5296,14 @@ export function getBuiltinTools({
     ...buildBrowserDeferredEntries(config),
   };
 
-  const enableCodeWikiCommentTools =
-    config?.runtime?.codewiki_comment_tools === true;
-  let definitions = enableCodeWikiCommentTools
-    ? [
-        ...primaryDefinitions,
-        ...workflowToolDefinitions,
-        ...userInputToolDefinitions,
-        ...codeWikiCommentToolDefinitions,
-      ]
-    : [...primaryDefinitions, ...workflowToolDefinitions, ...userInputToolDefinitions];
+  let definitions = [
+    ...primaryDefinitions,
+    ...workflowToolDefinitions,
+    ...userInputToolDefinitions,
+  ];
 
-  // The search surface follows the effective command platform so a Windows host
-  // running a Linux microVM exposes the same always-on glob/grep promised by the
-  // system prompt. File mutation contracts still follow the host platform below
-  // to preserve Windows path and encoding behavior.
+  // File search follows the command platform. File mutation contracts still
+  // follow the host platform to preserve Windows path and encoding behavior.
   if (shellContext.commandPlatform !== "win32") {
     const promote = ["grep", "glob"];
     for (const name of promote) {
@@ -6299,46 +5968,6 @@ export function getBuiltinTools({
       return readBoundedAstNode({ ...args, ast_target: astTarget });
     },
     web_fetch: (args) => webFetchPage(args, config),
-    add_code_comment: async (args) => {
-      await ensureProjectIndex();
-      const commentPath = normalizeFilePathValue(
-        args?.path || args?.file || args?.file_path || "",
-        { stripInlineRange: true },
-      ).trim();
-      const commentTarget = await resolveInWorkspace(workspaceRoot, commentPath, config);
-      assertFsSandbox(commentTarget);
-      const result = await commitManagedMutation({
-        targets: [{ target: commentTarget, path: commentPath }],
-        operation: "add_code_comment",
-        prepare: () => backupNonGitPathOnce(commentPath),
-        mutate: async (backup) => attachBackup(
-          await addCodeComment(workspaceRoot, args, config),
-          backup,
-        ),
-      });
-      if (result?.path) await refreshProjectFile(result.path);
-      return result;
-    },
-    update_code_comment: async (args) => {
-      await ensureProjectIndex();
-      const commentPath = normalizeFilePathValue(
-        args?.path || args?.file || args?.file_path || "",
-        { stripInlineRange: true },
-      ).trim();
-      const commentTarget = await resolveInWorkspace(workspaceRoot, commentPath, config);
-      assertFsSandbox(commentTarget);
-      const result = await commitManagedMutation({
-        targets: [{ target: commentTarget, path: commentPath }],
-        operation: "update_code_comment",
-        prepare: () => backupNonGitPathOnce(commentPath),
-        mutate: async (backup) => attachBackup(
-          await updateCodeComment(workspaceRoot, args, config),
-          backup,
-        ),
-      });
-      if (result?.path) await refreshProjectFile(result.path);
-      return result;
-    },
     edit: async (args) => {
       const ledgerPath = args?.path || args?.file || args?.file_path || '';
       if (crewActive) {
@@ -6476,9 +6105,7 @@ export function getBuiltinTools({
         mutate: async (backup) => attachBackup(
           await writeAnyFile(
             workspaceRoot,
-            isWin
-              ? args
-              : { ...args, path: args?.file_path || args?.path, overwrite: true },
+            { ...args, path: writePath, ...(isWin ? {} : { overwrite: true }) },
             mutationConfig,
           ),
           backup,
@@ -6661,10 +6288,12 @@ export function getBuiltinTools({
         ).trim();
         const deleteTarget = await resolveInWorkspace(workspaceRoot, deletePathValue, mutationConfig);
         assertFsSandbox(deleteTarget, args, !isWin);
+        const skipBackup = osSandbox && sandboxPolicy.mode === "workspace-write"
+          && isWithinResolvedRoot(path.resolve(workspaceRoot), deleteTarget);
         const result = await commitManagedMutation({
           targets: [{ target: deleteTarget, path: deletePathValue }],
           operation: "delete",
-          prepare: () => backupNonGitPathOnce(deletePathValue),
+          prepare: skipBackup ? undefined : () => backupNonGitPathOnce(deletePathValue),
           mutate: async (backup) => attachBackup(
             await deletePath(workspaceRoot, args, mutationConfig),
             backup,
@@ -7794,11 +7423,8 @@ export function getBuiltinTools({
     run(result) {
       if (result?.error && result.code === undefined && !result.stdout && !result.stderr) return `Error: ${result.error}`;
       if (!result || typeof result !== "object") return String(result);
-      const sandboxBackend = result?.sandbox?.backend || sandboxPolicy.backend;
       const execution = result?.sandbox?.wrapped
-        ? sandboxBackend === "vm"
-          ? `[shell: bash | sandbox: ${result.sandbox.mode || sandboxPolicy.mode} | cwd: project root]`
-          : `[shell: ${result.shell || shellContext.shell} | sandbox: ${result.sandbox.mode || sandboxPolicy.mode} | cwd: ${workspaceRoot}]`
+        ? `[shell: ${result.shell || shellContext.shell} | sandbox: ${result.sandbox.mode || sandboxPolicy.mode} | cwd: ${workspaceRoot}]`
         : `[shell: ${result.shell || shellContext.shell} | sandbox: off | cwd: ${workspaceRoot}]`;
       if (result.background) {
         const parts = [
@@ -7821,21 +7447,6 @@ export function getBuiltinTools({
         return parts.join("\n");
       }
       const runSummary = summarizeRunOutput(result);
-      if (result.sandboxCapabilities) {
-        const capLine = String(result.sandboxCapabilities).trim();
-        if (runSummary) return `${execution}\n${capLine}\n${runSummary}`;
-        if (capLine) {
-          const command = String(result.command || "").slice(0, 200);
-          const stdout = String(result.stdout || "");
-          const stderr = String(result.stderr || "");
-          const code = result.code ?? 0;
-          const parts = [execution, `[exit: ${code}]`, capLine];
-          if (command) parts.push(`command: ${command}`);
-          if (stdout) parts.push(`stdout:\n${stdout}`);
-          if (stderr) parts.push(`stderr:\n${stderr}`);
-          return parts.join("\n");
-        }
-      }
       if (runSummary) return `${execution}\n${runSummary}`;
       const command = String(result.command || "").slice(0, 200);
       const stdout = String(result.stdout || "");
@@ -8073,7 +7684,6 @@ export function getBuiltinTools({
   const writeCoordinator = createWriteCoordinator();
   const fileWriteTools = new Set([
     "edit", "write", "create", "delete", "apply_patch", "commit_write",
-    "add_code_comment", "update_code_comment",
   ]);
   const shellName = shellContext.shell;
 

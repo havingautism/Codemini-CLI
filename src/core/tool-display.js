@@ -27,8 +27,6 @@ export const TOOL_DISPLAY_LABELS = {
   list_background_tasks: 'List Background Tasks',
   get_background_task: 'Get Background Task',
   stop_background_task: 'Stop Background Task',
-  add_code_comment: 'Add Code Comment',
-  update_code_comment: 'Update Code Comment',
   read: 'Read',
   edit: 'Edit',
   create: 'Create',

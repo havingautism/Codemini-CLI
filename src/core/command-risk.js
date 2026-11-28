@@ -84,6 +84,7 @@ export function hasShellWriteSyntax(command) {
  * 判断单个 token 是否为只读命令（含子命令检查）。
  */
 function isReadOnlyToken(token, rawSegment, platform) {
+  if (platform === 'win32' && token === 'write-output') return true;
   if (!READ_ONLY_TOKENS.has(token)) return false;
   if (platform !== 'win32') {
     if (
@@ -210,6 +211,13 @@ export function requiresCommandModelReview(command) {
 export function isLowRiskCommandApproval(evaluation) {
   return evaluation?.failed !== true && evaluation?.uncertain !== true
     && evaluation?.risk === 'low' && evaluation?.recommendation === 'allow';
+}
+
+export function isSandboxCommandApproval(evaluation, config) {
+  return evaluation?.failed !== true && evaluation?.uncertain !== true
+    && evaluation?.recommendation === 'allow'
+    && (['low', 'medium'].includes(evaluation.risk)
+      || (evaluation.risk === 'high' && config?.policy?.allow_dangerous_commands === true));
 }
 
 const ROUTINE_PROJECT_SCRIPTS = /^(?:build|check|dev|fmt|format|lint|preview|start|test|type-?check)(?::[\w.-]+)?$/i;

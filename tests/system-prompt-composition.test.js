@@ -10,7 +10,7 @@ import { buildCrewModePromptBlock } from '../src/core/crew-store.js';
 // and mode leakage introduced by composition.
 const environments = [
   ...['win32', 'linux', 'darwin'].map((platform) => ({ platform, backend: 'direct', sandbox: { enabled: false } })),
-  { platform: 'win32', backend: 'vm', sandbox: { enabled: true, backend: 'microsandbox', mode: 'workspace-write' } },
+  { platform: 'win32', backend: 'os', sandbox: { enabled: true, backend: 'os', mode: 'workspace-write' } },
   { platform: 'linux', backend: 'os', sandbox: { enabled: true, backend: 'os', mode: 'read-only' } },
   { platform: 'darwin', backend: 'os', sandbox: { enabled: true, backend: 'os', mode: 'workspace-write' } },
 ];

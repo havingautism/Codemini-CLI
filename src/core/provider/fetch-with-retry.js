@@ -35,14 +35,19 @@ export async function fetchWithRetry(url, init, { maxRetries = 2 } = {}) {
       await response.body?.cancel().catch(() => {});
     } catch (error) {
       if (init?.signal?.aborted || ['AbortError', 'TimeoutError'].includes(error?.name)) throw error;
-      if (attempt >= retries || !/fetch failed|network|socket|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i.test(String(error?.message))) {
-        const code = error?.cause?.code || error?.cause?.errors?.[0]?.code;
+      const code = error?.cause?.code || error?.cause?.errors?.[0]?.code;
+      const message = String(error?.message);
+      const temporaryDnsFailure = (code || error?.code) === 'EAI_AGAIN' || /\bEAI_AGAIN\b/i.test(message);
+      const retryable = temporaryDnsFailure || /fetch failed|network|socket|ECONNRESET|ETIMEDOUT/i.test(message);
+      if (attempt >= retries || !retryable) {
         if (code && /^[A-Z][A-Z0-9_]+$/.test(code)) {
           // Include a useful transport cause without exposing headers, keys or URLs.
           throw Object.assign(new Error(`${error.message} (${code})`, { cause: error }), { name: error.name });
         }
         throw error;
       }
+      // Retrying a transient DNS failure immediately can hit the same outage.
+      if (temporaryDnsFailure) waitMs = Math.min(30000, 1000 * 2 ** attempt);
     }
     await delay(Math.min(2147483647, waitMs), undefined, { signal: init?.signal });
   }

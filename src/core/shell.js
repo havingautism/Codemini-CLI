@@ -339,6 +339,8 @@ export async function runShellCommand({
 
   return new Promise((resolve, reject) => {
     const child = sandboxChild || spawnShellChild({ shellSpec, shellCommand, cwd });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
 
     let stdout = '';
     let stderr = '';

@@ -255,6 +255,14 @@ export function buildSettingsFields() {
       help: t("defaultShellHelp"),
     },
     {
+      tab: "shell",
+      path: "sandbox.powershell_version",
+      control: "choiceList",
+      optionsKey: "sandboxPowerShellVersion",
+      label: t("sandboxPowerShellVersion"),
+      help: t("sandboxPowerShellVersionHelp"),
+    },
+    {
       tab: "policy",
       path: "policy.safe_mode",
       control: "switch",

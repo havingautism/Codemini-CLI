@@ -165,7 +165,7 @@ test('sandbox escalation gives the user LLM risk advice before approval', async 
   let handlerArgs = null;
   const config = {
     memory: { enabled: false },
-    sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
+    sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
   };
 
   const result = await runAgentLoop({
@@ -234,8 +234,10 @@ test('deterministic command gates do not open review in full access', () => {
 });
 
 test('full access executes commands without review and does not widen active sandbox settings', async () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
   let completionCount = 0;
   const executed = [];
+  try {
   const result = await runAgentLoop({
     systemPrompt: 'test',
     userPrompt: 'test',
@@ -244,7 +246,7 @@ test('full access executes commands without review and does not widen active san
     approvalMode: 'full_access',
     config: {
       memory: { enabled: false },
-      sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox', network: 'none' },
+      sandbox: { enabled: true, mode: 'workspace-write', backend: 'os', network: 'none' },
       policy: { safe_mode: true },
     },
     skipAnalysisNudge: true,
@@ -269,6 +271,9 @@ test('full access executes commands without review and does not widen active san
   });
   assert.equal(result.text, 'done');
   assert.deepEqual(executed, ['npm install']);
+  } finally {
+    __setSandboxProbeTestHooks(null);
+  }
 });
 
 test('auto reviews host commands as unconfined with and without Windows sandbox fallback', async () => {
@@ -282,7 +287,7 @@ test('auto reviews host commands as unconfined with and without Windows sandbox 
       execution: { approval_mode: 'auto' },
       policy: { safe_mode: true },
     };
-    __setSandboxProbeTestHooks({ resolveMsbBinary: () => null });
+    __setSandboxProbeTestHooks({ osConfineReady: () => false });
     try {
       await runAgentLoop({
         systemPrompt: 'test',
@@ -350,7 +355,7 @@ test('confining sandbox replaces LLM review for routine Bash outside review mode
     config,
     osSandboxConfining: true,
     approvalMode: 'review',
-  }).needsLlmReview, true);
+  }).needsLlmReview, false);
 
   const install = resolveShellApprovalStrategy({
     command: 'npm install',
@@ -402,6 +407,81 @@ test('Windows auto mode skips LLM review only for explicit routine project comma
   }
 });
 
+test('Windows auto mode skips review for a simple PowerShell command in a confined non-Git workspace', () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  const options = {
+    config: { shell: { default: 'powershell' }, sandbox: { enabled: true }, policy: { safe_mode: true } },
+    approvalMode: 'auto',
+    platform: 'win32',
+    projectIsGit: false,
+    osSandboxConfining: true,
+  };
+  try {
+    for (const command of ['Write-Output codemini-sandbox-ok', 'echo hello']) {
+      const routine = resolveShellApprovalStrategy({ ...options, command });
+      assert.equal(routine.sandboxFirst, true);
+      assert.equal(routine.needsLlmReview, false);
+    }
+    const opaque = resolveShellApprovalStrategy({ ...options, command: 'powershell -Command "Write-Output ok"' });
+    assert.equal(opaque.sandboxFirst, false);
+    assert.equal(opaque.needsLlmReview, true);
+    const host = resolveShellApprovalStrategy({
+      ...options,
+      config: { ...options.config, sandbox: { enabled: false } },
+      osSandboxConfining: false,
+      command: 'echo hello',
+    });
+    assert.equal(host.needsLlmReview, true);
+  } finally {
+    __setSandboxProbeTestHooks(null);
+  }
+});
+
+test('Windows sandbox auto allows literal PowerShell environment diagnostics without review', () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  const config = { sandbox: { enabled: true }, policy: { safe_mode: true } };
+  const options = { config, osSandboxConfining: true, platform: 'win32' };
+  const command = [
+    '$PSVersionTable.PSVersion.ToString()',
+    '[System.Environment]::OSVersion.VersionString',
+    '(Get-Location).ProviderPath',
+    '$env:USERNAME',
+    '(Get-Command pwsh, python, node -ErrorAction SilentlyContinue | Select-Object Name, Version | Format-Table -AutoSize | Out-String)',
+  ].join('; ');
+  try {
+    const auto = resolveShellApprovalStrategy({ ...options, command });
+    assert.equal(auto.policyCheck.allowed, true);
+    assert.equal(auto.deterministicGate, false);
+    assert.equal(auto.sandboxFirst, true);
+    assert.equal(auto.needsLlmReview, false);
+
+    const review = resolveShellApprovalStrategy({ ...options, command, approvalMode: 'review' });
+    assert.equal(review.sandboxFirst, false);
+
+    const host = resolveShellApprovalStrategy({
+      ...options, config: { ...config, sandbox: { enabled: false } }, osSandboxConfining: false, command,
+    });
+    assert.equal(host.needsLlmReview, true);
+
+    for (const extra of ['[System.Environment]::GetEnvironmentVariables()', '$PSVersionTable.PSVersion.ToString() | Out-File probe.txt']) {
+      const changed = resolveShellApprovalStrategy({ ...options, command: `${command}; ${extra}` });
+      assert.equal(changed.sandboxFirst, false, extra);
+      assert.equal(changed.needsLlmReview, true, extra);
+    }
+    for (const extra of ['format.com /?', 'Remove-Item probe.txt']) {
+      const changed = resolveShellApprovalStrategy({ ...options, command: `${command}; ${extra}` });
+      assert.equal(changed.deterministicGate, true, extra);
+    }
+
+    const configuredBlock = resolveShellApprovalStrategy({
+      ...options, config: { ...config, policy: { safe_mode: true, blocked_commands: ['format-table'] } }, command,
+    });
+    assert.equal(configuredBlock.deterministicGate, true);
+  } finally {
+    __setSandboxProbeTestHooks(null);
+  }
+});
+
 test('opaque syntax requires model review even inside a confining sandbox', () => {
   const config = { shell: { default: 'bash' }, sandbox: { enabled: false },
     policy: { safe_mode: true, command_allowlist: [], blocked_commands: [], blocked_path_patterns: [], blocked_command_patterns: [] } };
@@ -428,6 +508,12 @@ test('outside-workspace inspection reports resolved absolute targets', async () 
     const physicalParent = await fs.realpath(parent);
     assert.equal(details.workspaceRoot, path.resolve(project));
     assert.deepEqual(details.paths, [path.join(physicalParent, 'exports', 'report.txt')]);
+    const aliasedEdit = await inspectOutsideWorkspaceMutation({
+      workspaceRoot: project,
+      toolName: 'edit',
+      arguments: { file_path: outside },
+    });
+    assert.deepEqual(aliasedEdit.paths, details.paths);
 
     assert.equal(await inspectOutsideWorkspaceMutation({
       workspaceRoot: project,
@@ -439,7 +525,7 @@ test('outside-workspace inspection reports resolved absolute targets', async () 
   }
 });
 
-test('agent loop requests review before an auto-mode outside write', async () => {
+test('agent loop requests review before an auto-mode outside write using file_path', async () => {
   const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-outside-loop-'));
   const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
   process.env.CODEMINI_GLOBAL_DIR = parent;
@@ -463,7 +549,7 @@ test('agent loop requests review before an auto-mode outside write', async () =>
             toolCalls: [{
               id: 'outside-write',
               name: 'write',
-              arguments: JSON.stringify({ path: outside, content: 'blocked' }),
+              arguments: JSON.stringify({ file_path: outside, content: 'blocked' }),
               argumentsComplete: true
             }]
           };
@@ -623,7 +709,7 @@ test('git auto mode executes low-risk allowed evaluations without manual review'
   assert.equal(hasRunCommandSafeModeApproval(handlerArgs), true);
 });
 
-test('non-git auto mode keeps potentially mutating shell commands behind manual approval', async () => {
+test('unconfined non-Git auto mode keeps potentially mutating shell commands behind manual approval', async () => {
   let completionIndex = 0;
   let approvalRequests = 0;
   let handlerCalled = false;
@@ -687,6 +773,72 @@ test('non-git auto mode keeps potentially mutating shell commands behind manual 
 
   assert.equal(approvalRequests, 1);
   assert.equal(handlerCalled, false);
+});
+
+test('sandbox shell approval follows the selected mode in a non-Git workspace', async (t) => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  t.after(() => __setSandboxProbeTestHooks(null));
+  const low = { risk: 'low', recommendation: 'allow' };
+  const cases = [
+    { name: 'low-risk allow runs', evaluation: low, executed: 1, approvals: 0, evaluations: 1 },
+    { name: 'medium risk allow runs', evaluation: { ...low, risk: 'medium' }, executed: 1, approvals: 0, evaluations: 1 },
+    { name: 'deny prompts', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 1, evaluations: 1 },
+    { name: 'known safe command skips the evaluator', command: 'echo hello', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
+    { name: 'review asks even for a known safe command in read-only mode', command: 'echo hello', mode: 'review', sandboxMode: 'read-only', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
+    { name: 'full access runs without review', command: 'echo hello', mode: 'full_access', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
+    { name: 'uncertain allow prompts', evaluation: { ...low, uncertain: true }, executed: 0, approvals: 1, evaluations: 1 },
+    { name: 'hard gate prompts', command: 'git push', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
+    { name: 'tool guard can still deny', evaluation: low, toolGuard: async () => ({ action: 'deny' }), executed: 0, approvals: 0, evaluations: 1 },
+  ];
+
+  for (const sample of cases) {
+    await t.test(sample.name, async () => {
+      let completions = 0;
+      let executed = 0;
+      let approvals = 0;
+      let evaluations = 0;
+      await runAgentLoop({
+        systemPrompt: 'test',
+        userPrompt: 'inspect a non-Git workspace',
+        model: 'test-model',
+        workspaceRoot: process.cwd(),
+        requestCompletion: async () => ++completions === 1
+          ? {
+              text: '',
+              toolCalls: [{
+                id: 'confined-review',
+                name: 'Powershell',
+                arguments: JSON.stringify({ command: sample.command || 'custom-inspect' }),
+                argumentsComplete: true,
+              }],
+            }
+          : { text: 'done', toolCalls: [] },
+        evaluateCommand: async () => { evaluations++; return sample.evaluation; },
+        toolHandlers: {
+          Powershell: async (args) => {
+            if (!sample.command) assert.equal(hasRunCommandSafeModeApproval(args), true);
+            executed++;
+            return { ok: true };
+          },
+        },
+        toolGuard: sample.toolGuard,
+        requestToolApproval: async () => { approvals++; return { approved: false }; },
+        approvalMode: sample.mode || 'auto',
+        alwaysAllowTools: ['run'],
+        projectIsGit: false,
+        skipAnalysisNudge: true,
+        config: {
+          memory: { enabled: false },
+          shell: { default: 'powershell' },
+          sandbox: { enabled: true, mode: sample.sandboxMode || 'workspace-write' },
+          policy: { safe_mode: true },
+        },
+      });
+      assert.deepEqual({ executed, approvals, evaluations }, {
+        executed: sample.executed, approvals: sample.approvals, evaluations: sample.evaluations,
+      });
+    });
+  }
 });
 
 test('LLM evaluator failures reach manual approval with an explicit failure reason', async () => {

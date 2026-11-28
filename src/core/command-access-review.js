@@ -6,6 +6,7 @@ import { evaluateCommandWithLLM } from './command-evaluator.js';
 // Authorization is returned to the caller, never persisted into global config.
 export async function reviewCommandAccess({ command, config, workspaceRoot, capability,
   requestApproval, evaluate = evaluateCommandWithLLM, signal, onReview, forceHuman = false,
+  canAutoApprove = isLowRiskCommandApproval,
 }) {
   signal?.throwIfAborted();
   const policy = evaluateCommandPolicy(command, config, workspaceRoot);
@@ -23,7 +24,7 @@ export async function reviewCommandAccess({ command, config, workspaceRoot, capa
   }
   signal?.throwIfAborted();
   onReview?.({ capability, command, evaluation, humanRequired });
-  if (!humanRequired && isLowRiskCommandApproval(evaluation)) {
+  if (!humanRequired && canAutoApprove(evaluation, config)) {
     return { approved: true, source: 'lite', evaluation };
   }
   if (typeof requestApproval !== 'function') {

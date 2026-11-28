@@ -56,6 +56,7 @@ export function validateModelConnection(values) {
 
 const WEB_CONFIG_SWITCHES = Object.freeze({
   'sandbox.network': Object.freeze({ values: Object.freeze(['none', 'allow-all']) }),
+  'sandbox.powershell_version': Object.freeze({ values: Object.freeze(['auto', '7', '5.1']) }),
   'webui.terminal_enabled': Object.freeze({ type: 'boolean' }),
   'policy.safe_mode': Object.freeze({ type: 'boolean' }),
   'policy.allow_dangerous_commands': Object.freeze({ type: 'boolean' }),

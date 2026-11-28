@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { buildDefaultSystemPrompt } from '../src/core/default-system-prompt.js';
 import { buildSubAgentShellRulesPrompt } from '../src/core/shell-profile.js';
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 
 test('buildDefaultSystemPrompt uses workspaceRoot instead of process.cwd()', () => {
   const projectRoot = 'E:\\Git Projects\\demo-app';
@@ -24,7 +25,7 @@ test('buildDefaultSystemPrompt tells the model to embed Markdown images', () => 
   assert.match(prompt, /Never claim you cannot display images/);
 });
 
-test('OS confinement prompt keeps the host cwd and Seatbelt or Landlock', () => {
+test('OS confinement prompt keeps the host cwd and Seatbelt', () => {
   const prompt = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
@@ -36,42 +37,36 @@ test('OS confinement prompt keeps the host cwd and Seatbelt or Landlock', () => 
   assert.doesNotMatch(prompt, /Use project-relative paths/i);
 });
 
-test('sandboxed prompt presents the Linux guest command environment', () => {
+test('sandboxed prompt keeps the host command environment', () => {
   const prompt = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
-    sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
-  }, { workspaceRoot: process.cwd() });
-  assert.match(prompt, /Platform: linux \(Microsandbox guest\)/);
-  assert.match(prompt, /Working directory: project root/);
-  assert.doesNotMatch(prompt, /Working directory: \/workspace/);
-  assert.match(prompt, /Network: restricted/);
+    sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
+  }, { workspaceRoot: process.cwd(), platform: 'linux' });
+  assert.match(prompt, /Command platform: linux/);
+  assert.match(prompt, /Sandbox: workspace-write \(bubblewrap\/Landlock\)/);
+  assert.match(prompt, /Network: denied by default/);
+  assert.doesNotMatch(prompt, /Microsandbox|microVM|\/workspace/);
 });
 
-test('Windows prompt follows sandbox state instead of the host platform alone', () => {
+test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  try {
   const confined = buildDefaultSystemPrompt({
-    shell: { default: 'powershell' },
-    sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
+    shell: { default: 'bash' },
+    sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
   }, { workspaceRoot: process.cwd(), platform: 'win32' });
-  assert.match(confined, /Bash coding guidelines/);
-  assert.match(confined, /Platform: linux \(Microsandbox guest\)/);
+  assert.match(confined, /PowerShell coding guidelines/);
   assert.match(confined, /Host platform: win32/);
-  assert.match(confined, /Shell: bash/);
-  assert.match(confined, /Sandbox: workspace-write/);
-  assert.doesNotMatch(confined, /PowerShell coding guidelines/);
-  assert.doesNotMatch(confined, /OS Version:|E:\\\\/i);
-  assert.match(confined, /Windows host.+Linux microVM/i);
-  assert.match(confined, /native dependencies.+OS\/ABI mismatch/i);
-  assert.match(confined, /sandbox_permissions.+danger-full-access/i);
-  assert.match(confined, /Windows PowerShell/i);
-  assert.match(confined, /ordinary code failures/i);
-  assert.match(confined, /missing project dependencies/i);
-  assert.match(confined, /timeouts/i);
-  assert.match(confined, /Working directory: project root/);
-  assert.match(confined, /"path":"src\/auth\/service\.ts"/);
-  assert.match(confined, /old_string/);
-  assert.doesNotMatch(confined, /apply_patch|begin_write/);
-  assert.match(confined, /Use project-relative paths/i);
-  assert.doesNotMatch(confined, /\/workspace/);
+  assert.match(confined, /Command platform: win32/);
+  assert.match(confined, /Shell: powershell/);
+  assert.match(confined, /Sandbox: workspace-write \(Windows Sandbox \(srt-win\)\)/);
+  assert.match(confined, /OS confinement \(Windows Sandbox \(srt-win\), workspace-write\)/);
+  assert.match(confined, /"path":/);
+  assert.match(confined, /apply_patch/);
+  assert.doesNotMatch(confined, /Microsandbox|microVM|Bash coding guidelines/);
+  } finally {
+    __setSandboxProbeTestHooks(null);
+  }
 
   const unrestricted = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
@@ -81,7 +76,7 @@ test('Windows prompt follows sandbox state instead of the host platform alone', 
   assert.match(unrestricted, /Command platform: win32/);
   assert.match(unrestricted, /Shell: powershell/);
   assert.match(unrestricted, /Sandbox: danger-full-access/);
-  assert.doesNotMatch(unrestricted, /Linux microVM sandbox/);
+  assert.doesNotMatch(unrestricted, /Windows Sandbox|Microsandbox/);
 
   const disabled = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
@@ -92,7 +87,7 @@ test('Windows prompt follows sandbox state instead of the host platform alone', 
   assert.match(disabled, /Command platform: win32/);
   assert.match(disabled, /Shell: powershell/);
   assert.match(disabled, /Sandbox: danger-full-access/);
-  assert.doesNotMatch(disabled, /Linux microVM sandbox|Working directory: \/workspace|Bash coding guidelines/);
+  assert.doesNotMatch(disabled, /Windows Sandbox|Working directory: \/workspace|Bash coding guidelines/);
   assert.match(disabled, /"path":/);
   assert.match(disabled, /apply_patch/);
 });
@@ -111,9 +106,9 @@ test('tool guidance follows command platform and sandbox backend across host typ
     shell: { default: 'bash' },
     sandbox: { enabled: true, mode: 'read-only', backend: 'os' },
   }, { workspaceRoot: process.cwd(), platform: 'linux' });
-  assert.match(linuxConfined, /OS confinement \(Landlock, read-only\)/);
+  assert.match(linuxConfined, /OS confinement \(bubblewrap\/Landlock, read-only\)/);
   assert.match(linuxConfined, /sandbox is read-only/i);
-  assert.match(linuxConfined, /use host paths/i);
+  assert.match(linuxConfined, /absolute host paths/i);
 
   const windowsDirect = buildDefaultSystemPrompt({
     shell: { default: 'bash' },

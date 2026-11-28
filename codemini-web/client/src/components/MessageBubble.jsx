@@ -178,10 +178,6 @@ const ROLE_STYLES = {
     badge: NEUTRAL_ROLE_BADGE,
     label: "Plan",
   },
-  codewiki: {
-    badge: NEUTRAL_ROLE_BADGE,
-    label: "CodeWiki",
-  },
   system: {
     badge: NEUTRAL_ROLE_BADGE,
     label: "System",

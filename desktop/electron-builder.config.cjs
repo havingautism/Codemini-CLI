@@ -15,6 +15,7 @@ module.exports = {
   // outside the asar when the ELECTRON_RUN_AS_NODE server imports it.
   asarUnpack: [
     '**/node_modules/playwright-core/**',
+    '**/node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/**',
   ],
   npmRebuild: true,
   buildDependenciesFromSource: false,

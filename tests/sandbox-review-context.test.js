@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 import { getBuiltinTools } from '../src/core/tools.js';
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 
 const command = 'node --test tests/staged-write.test.js 2>&1 | Select-Object -Last 15';
 const low = { risk: 'low', recommendation: 'allow', failed: false };
@@ -9,10 +10,12 @@ const makeConfig = () => ({
   memory: { enabled: false },
   shell: { default: 'powershell' },
   policy: { safe_mode: true, command_allowlist: [], blocked_command_patterns: [] },
-  sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox', network: 'none' },
+  sandbox: { enabled: true, mode: 'workspace-write', backend: 'os', network: 'none' },
 });
 
 test('Git auto review auto-allows the screenshot command unless it requests host escalation', async () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  try {
   for (const escalate of [false, true]) {
     const config = makeConfig();
     if (escalate) config.shell.default = 'bash';
@@ -35,7 +38,7 @@ test('Git auto review auto-allows the screenshot command unless it requests host
         assert.equal(reviewed.sandbox.enabled, !escalate);
         assert.equal(reviewed.sandbox.mode, escalate ? 'danger-full-access' : 'workspace-write');
         assert.equal(reviewed.sandbox.network, escalate ? 'allow-all' : 'none');
-        assert.equal(reviewed.shell.default, escalate && process.platform === 'win32' ? 'powershell' : 'bash');
+        assert.equal(reviewed.shell.default, process.platform === 'win32' ? 'powershell' : 'bash');
         if (escalate) assert.match(capability, /Sandbox escalation.*Run tests on the host/);
         return low;
       },
@@ -49,6 +52,9 @@ test('Git auto review auto-allows the screenshot command unless it requests host
     assert.equal(config.sandbox.mode, 'workspace-write');
     assert.equal(config.sandbox.network, 'none');
     assert.equal(config.shell.default, escalate ? 'bash' : 'powershell');
+  }
+  } finally {
+    __setSandboxProbeTestHooks(null);
   }
 });
 

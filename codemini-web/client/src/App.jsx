@@ -45,11 +45,6 @@ import "./focus.css";
 const SessionContextPanel = lazy(() => import("@/components/SessionContextPanel.jsx").then((module) => ({ default: module.SessionContextPanel })));
 const ScheduledTasksPanel = lazy(() => import("@/components/ScheduledTasksPanel.jsx"));
 
-const CodeWikiPanel = lazy(() =>
-  import("@/components/CodeWikiPanel.jsx").then((module) => ({
-    default: module.CodeWikiPanel,
-  })),
-);
 const ConfigDialog = lazy(() =>
   import("@/components/ConfigDialog.jsx").then((module) => ({
     default: module.ConfigDialog,
@@ -266,18 +261,6 @@ function Shell() {
       : "";
     updateWorkspaceTabs((current) => openWorkspaceTool(current, type, id));
   }, [updateWorkspaceTabs]);
-  const openVisualFeedbackTool = useCallback((sessionId = workspaceSessionId) => {
-    const id = String(sessionId || workspaceSessionId || "").trim();
-    if (id) {
-      setWorkspaceTabsBySession((current) => ({
-        ...current,
-        [id]: openWorkspaceTool(current[id] || EMPTY_WORKSPACE_TABS, "visual-feedback", ""),
-      }));
-    } else {
-      updateWorkspaceTabs((current) => openWorkspaceTool(current, "visual-feedback", ""));
-    }
-    setSideRailOpen(true);
-  }, [updateWorkspaceTabs, workspaceSessionId]);
   const selectWorkspaceTab = useCallback((activeId) => {
     updateWorkspaceTabs((current) => ({ ...current, activeId }));
   }, [updateWorkspaceTabs]);
@@ -389,10 +372,12 @@ function Shell() {
       // Pinning after success also avoids a stray empty group on failure.
       const result = await actions.openProject(path, options);
       if (!openingGeneral && result?.ok && result.cwd) {
-        setActivateProject((prev) => ({
-          dir: result.cwd,
-          token: prev.token + 1,
-        }));
+        if (options.activateProject !== false) {
+          setActivateProject((prev) => ({
+            dir: result.cwd,
+            token: prev.token + 1,
+          }));
+        }
       }
       return result;
     },
@@ -429,10 +414,7 @@ function Shell() {
         onUpdate={actions.runUpdate}
         updateStatus={state.updateStatus}
         currentView={state.currentView}
-        codewikiProjectPath={state.codewikiProjectPath}
         onSwitchView={actions.switchView}
-        onOpenVisualFeedback={openVisualFeedbackTool}
-        visualFeedbackActive={sideRailOpen && workspaceTabs.tabs.some((tab) => tab.type === "visual-feedback" && tab.id === workspaceTabs.activeId)}
         onOpenProject={handleOpenProject}
         onOpenProjectSelector={openProjectSelector}
         onRefreshSessions={actions.loadSessions}
@@ -456,7 +438,7 @@ function Shell() {
       <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
         <SheetContent
           side="left"
-          className="w-[280px] max-w-[82vw] gap-0 border-r p-0 md:hidden"
+          className="w-[300px] max-w-[86vw] gap-0 border-r p-0 md:hidden"
           showCloseButton
         >
           <SheetTitle className="sr-only">{t("brand")}</SheetTitle>
@@ -571,27 +553,6 @@ function Shell() {
             </div>
             <Suspense fallback={null}>
               <ResearchPanel />
-            </Suspense>
-          </div>
-        ) : state.currentView === "codewiki" ? (
-          <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
-            <Suspense fallback={null}>
-              <CodeWikiPanel
-                projectCwd={
-                  state.codewikiProjectPath?.split(/[/\\]/).pop() ||
-                  state.projectCwd
-                }
-                projectKey={
-                  state.codewikiProjectPath ||
-                  state.runtimeState?.cwd ||
-                  state.projectCwd ||
-                  ""
-                }
-                busy={state.busy}
-                planSteps={state.planSteps}
-                stageLabel={state.stageLabel}
-                generationStatus={state.codewikiGeneration}
-              />
             </Suspense>
           </div>
         ) : (

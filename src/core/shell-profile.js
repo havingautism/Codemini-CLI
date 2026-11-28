@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { getReadOnlyCommandTokens } from './read-only-command-tokens.js';
 import { shellToolName } from './shell-tool-name.js';
-import { isVmSandbox, resolveSandboxPolicy } from './sandbox-policy.js';
+import { resolveSandboxPolicy } from './sandbox-policy.js';
 import { getWebToolGuidance } from './provider/search-tool-registry.js';
 
 const DEFAULT_SHELL = 'bash';
@@ -146,29 +146,32 @@ export function resolveShellContext(
   { platform = process.platform, cwd = process.cwd() } = {},
 ) {
   const sandbox = resolveSandboxPolicy({ config, cwd, platform });
-  const vm = isVmSandbox(sandbox);
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
-  const shell = vm ? 'bash' : platform === 'win32' ? 'powershell' : normalizeShellName(config?.shell?.default);
+  const shell = platform === 'win32' ? 'powershell' : normalizeShellName(config?.shell?.default);
   return {
     sandbox,
     shell,
-    commandPlatform: vm ? 'linux' : platform,
-    commandCwd: vm ? '/workspace' : pathApi.resolve(cwd),
+    commandPlatform: platform,
+    commandCwd: pathApi.resolve(cwd),
     commandToolName: shellToolName({
-      platform: vm ? 'linux' : platform,
+      platform,
       shell,
     }),
   };
 }
 
 export function getEffectivePolicy(config, options = {}) {
-  const profile = getShellProfile(resolveShellContext(config, options).shell);
+  const context = resolveShellContext(config, options);
+  const profile = getShellProfile(context.shell);
   const policy = config?.policy || {};
+  const confinedWindows = context.commandPlatform === 'win32'
+    && context.sandbox.enabled && context.sandbox.backend === 'os';
   return {
     ...policy,
     command_allowlist: uniqueStrings([
       ...(profile.shell === 'bash' ? getReadOnlyCommandTokens() : []),
       ...(Array.isArray(profile.command_allowlist) ? profile.command_allowlist : []),
+      ...(confinedWindows ? ['echo', 'write-output'] : []),
       ...(Array.isArray(policy.command_allowlist) ? policy.command_allowlist : [])
     ]),
     blocked_commands: uniqueStrings([

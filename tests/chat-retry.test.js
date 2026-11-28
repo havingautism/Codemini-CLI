@@ -68,6 +68,18 @@ test('transport errors expose their safe cause code and operation errors are alr
   }), (error) => error.reportedByRuntime === true);
 });
 
+test('a temporary DNS failure is retried when reported through the fetch cause', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    if (++attempts === 1) throw new TypeError('Request failed', { cause: { code: 'EAI_AGAIN' } });
+    return new Response('ok');
+  };
+  assert.equal(await (await fetchWithRetry('https://example.com', {}, { maxRetries: 1 })).text(), 'ok');
+  assert.equal(attempts, 2);
+});
+
 test('retry keeps the original skill and attachment context in one user turn across repeated failure and refresh', async (t) => {
   closeSqliteDatabasesForTests();
   const previous = process.env.CODEMINI_GLOBAL_DIR;

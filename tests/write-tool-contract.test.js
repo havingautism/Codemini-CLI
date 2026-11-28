@@ -10,7 +10,7 @@ import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 async function fixture(t, platform = 'win32', mode = 'workspace-write', extra = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-write-contract-'));
   const bundle = getBuiltinTools({ workspaceRoot: root, platform, config: {
-    sandbox: { enabled: true, mode, backend: platform === 'win32' ? 'microsandbox' : 'os' },
+    sandbox: { enabled: true, mode, backend: 'os' },
   }, ...extra });
   t.after(async () => {
     await bundle.dispose();

@@ -157,271 +157,7 @@
   margin-bottom: 0;
 }
 
-.codewiki-layout {
-  display: grid;
-  grid-template-columns: 276px minmax(0, 1fr) var(--codewiki-qa-width, 420px);
-  gap: 0.5rem;
-  min-height: 0;
-  background: transparent;
-  color: var(--text-primary);
-  -webkit-font-smoothing: antialiased;
-}
-
-.codewiki-sidebar,
-.codewiki-main {
-  overflow: hidden;
-}
-
-.codewiki-question-panel {
-  position: relative;
-  overflow: visible;
-}
-
-.codewiki-question-panel-body {
-  border-radius: inherit;
-}
-
-.codewiki-brand-mark,
-.codewiki-question-mark,
-.codewiki-empty-icon,
-.codewiki-question-empty-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-primary));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-.codewiki-brand-mark,
-.codewiki-question-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-}
-
-.codewiki-generation-card {
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
-  box-shadow:
-    0 1px 0 color-mix(in srgb, white 35%, transparent),
-    0 8px 24px color-mix(in srgb, black 4%, transparent);
-  backdrop-filter: saturate(180%) blur(18px);
-  -webkit-backdrop-filter: saturate(180%) blur(18px);
-}
-
-.codewiki-field-label,
-.codewiki-section-label {
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-transform: none;
-}
-
-.codewiki-segmented-control {
-  gap: 2px;
-  padding: 2px;
-  border: none;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
-
-.codewiki-segmented-item {
-  border: 0;
-  background: transparent;
-  min-width: 0;
-  height: 28px;
-  border-radius: 7px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  transition:
-    color 120ms cubic-bezier(0.25, 0.1, 0.25, 1),
-    background-color 120ms cubic-bezier(0.25, 0.1, 0.25, 1),
-    box-shadow 160ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.codewiki-segmented-item:hover:not(:disabled) {
-  color: var(--text-primary);
-}
-
-.codewiki-segmented-item--active {
-  color: var(--text-primary);
-  background: var(--bg-primary);
-  box-shadow:
-    0 1px 2px color-mix(in srgb, black 10%, transparent),
-    0 0 0 0.5px color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-.codewiki-segmented-item:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.codewiki-generate-button,
-.codewiki-empty-generate,
-.codewiki-toolbar-generate {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 36px;
-  border-radius: 980px;
-  color: var(--bg-primary);
-  background: var(--text-primary);
-  font-size: 13px;
-  font-weight: 510;
-  letter-spacing: -0.01em;
-  transition:
-    opacity 120ms linear,
-    transform 120ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.codewiki-generate-button {
-  width: 100%;
-  padding: 0 14px;
-}
-
-.codewiki-empty-generate,
-.codewiki-toolbar-generate {
-  padding: 0 16px;
-}
-
-.codewiki-generate-button:hover:not(:disabled),
-.codewiki-empty-generate:hover:not(:disabled),
-.codewiki-toolbar-generate:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.codewiki-generate-button:active:not(:disabled),
-.codewiki-empty-generate:active:not(:disabled),
-.codewiki-toolbar-generate:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.codewiki-generate-button:disabled,
-.codewiki-empty-generate:disabled,
-.codewiki-toolbar-generate:disabled {
-  cursor: not-allowed;
-  opacity: 0.38;
-}
-
-.codewiki-generation-progress {
-  margin-top: 10px;
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-secondary) 70%, var(--bg-primary));
-}
-
-.codewiki-generation-orb {
-  display: inline-flex;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-primary));
-}
-
-.codewiki-progress-track {
-  height: 3px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
-}
-
-.codewiki-progress-track>span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--text-primary);
-  transition: width 300ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.codewiki-generation-step {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 7px;
-  color: var(--text-muted);
-  font-size: 12px;
-  letter-spacing: -0.01em;
-}
-
-.codewiki-generation-step--done {
-  color: var(--text-secondary);
-}
-
-.codewiki-generation-step--done>svg {
-  color: var(--text-primary);
-}
-
-.codewiki-generation-step--running {
-  color: var(--text-primary);
-}
-
-.codewiki-generation-step-dot,
-.codewiki-generation-step-pulse {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text-muted) 42%, transparent);
-}
-
-.codewiki-generation-step-pulse {
-  background: var(--text-primary);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--text-primary) 10%, transparent);
-}
-
-.codewiki-main {
-  min-width: 0;
-}
-
-.codewiki-content-toolbar {
-  display: flex;
-  min-height: 48px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--border-default);
-  background: transparent;
-}
-
-.codewiki-empty-state {
-  background: transparent;
-}
-
-.codewiki-empty-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent),
-    0 10px 28px color-mix(in srgb, black 6%, transparent);
-}
-
-.codewiki-resizer {
-  position: relative;
-  box-sizing: border-box;
-  min-width: 12px;
-  padding-inline: 2px;
-  cursor: col-resize;
-  background: transparent;
-  border-left: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
-  border-right: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
-
-.codewiki-resizer-handle {
+.codemini-resizer-handle {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -443,205 +179,6 @@
     background var(--transition),
     border-color var(--transition),
     color var(--transition);
-}
-
-.codewiki-resizer:hover .codewiki-resizer-handle,
-.codewiki-resizer:active .codewiki-resizer-handle {
-  border-color: color-mix(in srgb, var(--text-primary) 16%, transparent);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.codewiki-question-panel {
-  min-width: 0;
-}
-
-.codewiki-question-header {
-  padding: 12px 16px 13px;
-  border-bottom: 1px solid var(--border-default);
-}
-
-.codewiki-reference-chip {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
-  color: var(--text-secondary);
-  font-size: 11px;
-  letter-spacing: -0.01em;
-}
-
-.codewiki-question-empty {
-  display: flex;
-  min-height: 100%;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 28px 10px;
-  text-align: center;
-}
-
-.codewiki-question-empty-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-}
-
-.codewiki-question-suggestion {
-  display: flex;
-  width: 100%;
-  min-height: 38px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 12px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
-  color: var(--text-secondary);
-  text-align: left;
-  font-size: 12px;
-  letter-spacing: -0.01em;
-  transition:
-    color 120ms cubic-bezier(0.25, 0.1, 0.25, 1),
-    background-color 120ms cubic-bezier(0.25, 0.1, 0.25, 1),
-    border-color 120ms cubic-bezier(0.25, 0.1, 0.25, 1),
-    transform 120ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.codewiki-question-suggestion:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--text-primary) 14%, transparent);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-}
-
-.codewiki-question-suggestion:active:not(:disabled) {
-  transform: scale(0.99);
-}
-
-.codewiki-question-suggestion:disabled {
-  cursor: not-allowed;
-  opacity: 0.4;
-}
-
-.codewiki-answering {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 10px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-primary) 80%, transparent);
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.codewiki-composer-dock {
-  padding: 10px 12px 14px;
-  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--bg-secondary) 80%, transparent) 28%);
-}
-
-.codewiki-question-composer {
-  gap: 0;
-  padding: 10px 10px 8px;
-  border-radius: 18px;
-}
-
-.codewiki-question-input {
-  display: block;
-  width: 100%;
-  min-height: 42px;
-  max-height: 140px;
-  resize: none;
-  overflow-y: auto;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.codewiki-question-input::placeholder {
-  color: var(--text-muted);
-}
-
-.codewiki-question-input:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.codewiki-question-submit {
-  display: inline-flex;
-  width: 32px;
-  height: 32px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9px;
-  color: var(--text-muted);
-  background: color-mix(in srgb, var(--text-muted) 17%, transparent);
-  transition:
-    color 100ms linear,
-    background-color 100ms linear,
-    opacity 100ms linear,
-    transform 100ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.codewiki-question-submit--ready {
-  color: var(--bg-primary);
-  background: var(--text-primary);
-}
-
-.codewiki-question-submit--ready:hover {
-  opacity: 0.86;
-}
-
-.codewiki-question-submit--ready:active {
-  transform: scale(0.97);
-}
-
-.codewiki-question-submit:disabled {
-  cursor: not-allowed;
-}
-
-.codewiki-resize-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  cursor: col-resize;
-}
-
-.codewiki-md-report {
-  min-height: 100%;
-}
-
-.codewiki-md-report-body {
-  max-width: none;
-}
-
-.codewiki-md-report-body> :first-child {
-  margin-top: 0;
-}
-
-.codewiki-md-report-body> :last-child {
-  margin-bottom: 0;
-}
-
-@media (max-width: 1279px) {
-  .codewiki-layout {
-    grid-template-columns: 220px minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 1023px) {
-  .codewiki-layout {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ── Geist Mono Font Face ── */
@@ -1511,10 +1048,7 @@ body {
 }
 
 .codemini-workspace-panel,
-.codemini-workspace-rail,
-.codewiki-sidebar,
-.codewiki-main,
-.codewiki-question-panel {
+.codemini-workspace-rail {
   border-radius: var(--workspace-panel-radius);
   border: 1px solid var(--workspace-panel-border);
   background: var(--apple-material);
@@ -4268,10 +3802,7 @@ samp {
 } */
 
 .codemini-workspace-panel,
-.codemini-workspace-rail,
-.codewiki-sidebar,
-.codewiki-main,
-.codewiki-question-panel {
+.codemini-workspace-rail {
   border-color: color-mix(in srgb, var(--border-default) 78%, transparent);
   background: var(--bg-primary);
   box-shadow: var(--shadow-sm);
@@ -4280,10 +3811,7 @@ samp {
 }
 
 :root:not([data-theme="dark"]) .codemini-workspace-panel,
-:root:not([data-theme="dark"]) .codemini-workspace-rail,
-:root:not([data-theme="dark"]) .codewiki-sidebar,
-:root:not([data-theme="dark"]) .codewiki-main,
-:root:not([data-theme="dark"]) .codewiki-question-panel {
+:root:not([data-theme="dark"]) .codemini-workspace-rail {
   background: var(--bg-primary);
 }
 
@@ -4347,10 +3875,7 @@ samp {
 }
 
 :root[data-theme="dark"] .codemini-workspace-panel,
-:root[data-theme="dark"] .codemini-workspace-rail,
-:root[data-theme="dark"] .codewiki-sidebar,
-:root[data-theme="dark"] .codewiki-main,
-:root[data-theme="dark"] .codewiki-question-panel {
+:root[data-theme="dark"] .codemini-workspace-rail {
   background: var(--bg-primary);
 }
 
@@ -4429,9 +3954,9 @@ samp {
   border-right: 1px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
-.codemini-terminal-resizer:hover .codewiki-resizer-handle,
-.codemini-terminal-resizer:active .codewiki-resizer-handle,
-.codemini-terminal-resizer:focus-visible .codewiki-resizer-handle {
+.codemini-terminal-resizer:hover .codemini-resizer-handle,
+.codemini-terminal-resizer:active .codemini-resizer-handle,
+.codemini-terminal-resizer:focus-visible .codemini-resizer-handle {
   border-color: color-mix(in srgb, var(--text-primary) 16%, transparent);
   background: var(--bg-hover);
   color: var(--text-primary);
