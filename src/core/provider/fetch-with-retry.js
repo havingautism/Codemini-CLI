@@ -19,12 +19,28 @@ if (process.platform === 'win32'
 // fetch to Undici 8 and passes modern handlers through.
 const providerDispatcher = new Dispatcher1Wrapper(new Agent({ allowH2: false }));
 
+// Node only applies HTTP(S)_PROXY when NODE_USE_ENV_PROXY/--use-env-proxy is enabled, and an
+// explicit dispatcher bypasses that proxy entirely. Prefer Node's global dispatcher whenever a
+// proxy is configured so provider calls keep working behind corporate or sandbox proxies.
+function shouldDeferToEnvProxy() {
+  const enabled = /^(1|true|yes)$/i.test(String(process.env.NODE_USE_ENV_PROXY || '').trim())
+    || process.execArgv.some((arg) => arg === '--use-env-proxy' || arg.startsWith('--use-env-proxy='));
+  if (!enabled) return false;
+  return [
+    process.env.HTTPS_PROXY, process.env.https_proxy,
+    process.env.HTTP_PROXY, process.env.http_proxy,
+    process.env.ALL_PROXY, process.env.all_proxy,
+  ].some((value) => String(value || '').trim());
+}
+
 export async function fetchWithRetry(url, init, { maxRetries = 2 } = {}) {
   const retries = Number.isFinite(Number(maxRetries)) ? Math.max(0, Math.min(10, Math.floor(Number(maxRetries)))) : 2;
+  const dispatcher = init?.dispatcher || (shouldDeferToEnvProxy() ? null : providerDispatcher);
+  const requestInit = dispatcher ? { ...init, dispatcher } : { ...init };
   for (let attempt = 0; ; attempt++) {
     let waitMs = Math.min(30000, 250 * 2 ** attempt);
     try {
-      const response = await fetch(url, { ...init, dispatcher: init?.dispatcher || providerDispatcher });
+      const response = await fetch(url, requestInit);
       if (response.ok || ![408, 409, 425, 429].includes(response.status) && response.status < 500 || attempt >= retries) return response;
       const retryAfter = response.headers.get('retry-after');
       if (retryAfter) {

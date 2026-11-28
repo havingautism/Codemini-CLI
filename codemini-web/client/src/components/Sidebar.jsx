@@ -23,7 +23,6 @@ import {
   Monitor,
   Moon,
   Notebook,
-  PencilLine,
   PlugsConnected,
   Plus,
   SidebarSimple,
@@ -1333,7 +1332,7 @@ export function Sidebar({
                         {projectTree.isGit ? (
                           <GitBranchPlus size={14} />
                         ) : (
-                          <PencilLine size={13} />
+                          <Plus size={14} strokeWidth={2.1} />
                         )}
                       </button>
                     )}
@@ -1480,7 +1479,7 @@ export function Sidebar({
                                       )
                                     }
                                   >
-                                    <PencilLine size={12} />
+                                    <Plus size={12} strokeWidth={1.9} />
                                   </button>
                                   {canRemoveWorktree ? (
                                     <Popover
