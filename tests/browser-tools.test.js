@@ -252,8 +252,8 @@ test('doctor reports Chrome or Edge and skips the check when none is installed',
       checkGatewayFn: async () => ({ ok: true, reason: 'reachable' }),
       commandExistsFn: async () => true,
       findInstalledBrowsersFn: () => [],
-      checkMicrosandboxDoctorFn: async () => ({ ok: true, reason: 'unused' }),
-      shouldCheckMicrosandboxFn: () => false,
+      checkOsSandboxDoctorFn: async () => ({ ok: true, reason: 'unused' }),
+      shouldCheckOsSandboxFn: () => false,
       writeLine: (line) => lines.push(line),
     });
     assert.match(lines.join('\n'), /\[SKIP\] Local Chrome\/Edge: Chrome, Edge, or Chromium not found/);
@@ -271,7 +271,7 @@ test('doctor reports Chrome or Edge and skips the check when none is installed',
     checkGatewayFn: async () => ({ ok: true, reason: 'reachable' }),
     commandExistsFn: async () => true,
     findInstalledBrowsersFn: () => [{ name: 'Chrome', channel: 'chrome', path: 'C:\\Chrome\\chrome.exe' }],
-    shouldCheckMicrosandboxFn: () => false,
+    shouldCheckOsSandboxFn: () => false,
     writeLine: (line) => found.push(line),
   });
   assert.match(found.join('\n'), /\[OK\] Local Chrome\/Edge: Chrome: C:\\Chrome\\chrome.exe/);

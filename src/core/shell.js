@@ -36,6 +36,7 @@ const INSTALL_COMMAND_PATTERNS = [
 const BUILD_COMMAND_RE = /\b(?:build|compile|bundle|pack|transpile)\b/i;
 const TEST_COMMAND_PATTERNS = [
   /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|lint|check|typecheck)\b/i,
+  /\bnode(?:\.exe)?\s+--test(?:\s|$)/i,
   /\b(?:jest|vitest|mocha|ava|pytest|go\s+test|cargo\s+test|dotnet\s+test)\b/i
 ];
 const FRONTEND_SERVICE_PATTERNS = [
@@ -339,6 +340,8 @@ export async function runShellCommand({
 
   return new Promise((resolve, reject) => {
     const child = sandboxChild || spawnShellChild({ shellSpec, shellCommand, cwd });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
 
     let stdout = '';
     let stderr = '';

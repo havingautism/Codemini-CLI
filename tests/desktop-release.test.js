@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { buildLoginUrl as webLoginUrl } from '../codemini-web/lib/web-security.js';
 
 const require = createRequire(import.meta.url);
@@ -53,6 +55,114 @@ test('findFreePort returns a loopback port', async () => {
   assert.ok(port > 0 && port < 65536);
 });
 
+test('closing or reopening the desktop window preserves the server until quitting', async () => {
+  const app = new EventEmitter();
+  const child = new EventEmitter();
+  let stopped = 0;
+  let window;
+  let tray;
+  let startup;
+  const closeWindow = () => {
+    let prevented = false;
+    window.emit('close', { preventDefault() { prevented = true; } });
+    if (!prevented) window.emit('closed');
+    return prevented;
+  };
+  Object.assign(app, {
+    requestSingleInstanceLock: () => true,
+    setAppUserModelId() {},
+    getAppPath: () => root,
+    getPath: () => root,
+    getLocale: () => 'en-US',
+    whenReady: () => ({ then(callback) { startup = callback(); } }),
+    quit() {
+      app.emit('before-quit');
+      if (!closeWindow()) app.emit('will-quit');
+    },
+  });
+  Object.assign(child, { exitCode: null, kill() { stopped += 1; this.killed = true; } });
+  const electron = {
+    app,
+    BrowserWindow: class extends EventEmitter {
+      constructor(options) {
+        super();
+        window = this;
+        this.options = options;
+        this.webContents = { setWindowOpenHandler() {}, on() {}, ipc: new EventEmitter() };
+      }
+      loadURL(url) {
+        this.webContents.mainFrame = { origin: new URL(url).origin };
+      }
+      setTitleBarOverlay(overlay) { this.overlay = overlay; }
+      show() { this.visible = true; }
+      hide() { this.visible = false; }
+      focus() { this.focused = true; }
+      isMinimized() { return this.minimized; }
+      restore() { this.minimized = false; }
+      isDestroyed() { return false; }
+    },
+    dialog: { showErrorBox(_title, message) { assert.fail(message); } },
+    nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+    nativeTheme: { shouldUseDarkColors: false },
+    Menu: { buildFromTemplate: (items) => items },
+    Tray: class extends EventEmitter {
+      constructor() { super(); tray = this; }
+      setToolTip() {}
+      setContextMenu(menu) { this.menu = menu; }
+      destroy() { this.destroyed = true; }
+    },
+  };
+  const modules = {
+    electron,
+    'node:child_process': {
+      spawn() {
+        setImmediate(() => child.emit('message', { type: 'web:ready', tokenPath: 'token' }));
+        return child;
+      },
+    },
+    'node:fs': { existsSync: () => true, readFileSync: () => 'test-token', mkdirSync() {}, appendFileSync() {} },
+    './runtime-plan.cjs': { ...plan, findFreePort: async () => 3210 },
+  };
+  runInNewContext(fs.readFileSync(path.join(root, 'desktop', 'main.cjs'), 'utf8'), {
+    require: (name) => modules[name] || require(name),
+    process: { ...process, platform: 'win32' },
+    __dirname: path.join(root, 'desktop'),
+    setTimeout,
+    clearTimeout,
+    URL,
+  });
+  await startup;
+  assert.equal(window.options.titleBarStyle, 'hidden');
+  assert.equal(window.options.titleBarOverlay.height, 32);
+  assert.equal(window.options.titleBarOverlay.color, '#00000000');
+  const frame = window.webContents.mainFrame;
+  window.webContents.ipc.emit('desktop:titlebar-theme', { senderFrame: { ...frame } }, 'dark');
+  assert.equal(window.overlay, undefined);
+  window.webContents.ipc.emit('desktop:titlebar-theme', { senderFrame: frame }, 'dark');
+  assert.equal(window.overlay.symbolColor, '#ededed');
+  window.emit('ready-to-show');
+  assert.equal(closeWindow(), true);
+  assert.equal(window.visible, false);
+  assert.equal(stopped, 0);
+
+  tray.emit('click');
+  assert.equal(window.visible, true);
+  assert.equal(window.focused, true);
+  closeWindow();
+  window.minimized = true;
+  app.emit('second-instance');
+  assert.equal(window.visible, true);
+  assert.equal(window.minimized, false);
+
+  closeWindow();
+  tray.menu.find((item) => item.label === 'Open Codemini').click();
+  assert.equal(window.visible, true);
+  assert.equal(stopped, 0);
+  tray.menu.find((item) => item.label === 'Quit Codemini').click();
+  assert.equal(tray.destroyed, true);
+  assert.equal(stopped, 1);
+});
+
 test('electron-builder config ships unsigned win and mac artifacts', () => {
   assert.equal(builder.forceCodeSigning, false);
   assert.equal(builder.appId, 'dev.codemini.desktop');
@@ -78,8 +188,8 @@ test('electron-builder config ships unsigned win and mac artifacts', () => {
 
 test('release tag check follows package.json', () => {
   const script = path.join(root, 'scripts', 'check-release-tag.js');
-  assert.equal(pkg.version, '0.11.0');
-  const match = spawnSync(process.execPath, [script, 'v0.11.0'], { encoding: 'utf8' });
+  assert.equal(pkg.version, '0.12.0');
+  const match = spawnSync(process.execPath, [script, 'v0.12.0'], { encoding: 'utf8' });
   assert.equal(match.status, 0, match.stderr);
   const mismatch = spawnSync(process.execPath, [script, 'v0.0.0-not-a-release'], { encoding: 'utf8' });
   assert.notEqual(mismatch.status, 0);

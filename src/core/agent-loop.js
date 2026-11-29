@@ -8,6 +8,7 @@ import { isVerificationCommand, shouldSkipFailureRecall } from './memory-policy.
 import {
   isRoutineProjectCommand,
   isLowRiskCommandApproval,
+  isSandboxCommandApproval,
   requiresCommandModelReview,
   requiresApprovalEvaluation,
   requiresDeterministicCommandApproval,
@@ -32,6 +33,7 @@ import {
 } from './context-compact.js';
 import { normalizeModelUsage } from './model-usage.js';
 import {
+  hasSandboxEscalationApproval,
   markOutsideWorkspaceMutationApproved,
   markRunCommandSafeModeApproved,
   markSandboxEscalationApproved,
@@ -45,7 +47,7 @@ import {
   toolRequiresUserApproval
 } from './approval-policy.js';
 import { remapCrewToolArguments, crewLedgerArgumentBlock } from './crew-worktree.js';
-import { validateSandboxEscalationArgs } from './sandbox-policy.js';
+import { normalizeSandboxMode, requiresSandboxNetworkGrant, validateSandboxEscalationArgs } from './sandbox-policy.js';
 import { resolveShellContext } from './shell-profile.js';
 import { fireSkillHookEvent, formatHookContextLines } from './skill-hooks-runtime.js';
 import {
@@ -530,9 +532,14 @@ export function resolveShellApprovalStrategy({
   const policyHardGate = !policyCheck.allowed && /^(?:absolute path outside|relative path escapes|cd escapes|blocked protected system path|blocked command:)/i.test(policyCheck.reason || '');
   const deterministicGate = policyHardGate || requiresDeterministicCommandApproval(command);
   const modelReviewRequired = requiresCommandModelReview(command);
-  const sandboxFirst = Boolean(osSandboxConfining && approvalMode !== 'review' && !deterministicGate && !modelReviewRequired && policyCheck.allowed);
+  const shell = resolveShellContext(config, { cwd: workspaceRoot, platform }).shell;
+  const sandboxFirst = osSandboxConfining && approvalMode === 'auto' && policyCheck.allowed
+    && !deterministicGate && !modelReviewRequired
+    && (policyCheck.readOnlyPowerShellProbe || (!/[<>(){}]/.test(command)
+      && (!requiresApprovalEvaluation(command, shell, platform) || isRoutineProjectCommand(command))));
   const windowsFastLane = Boolean(
     platform === 'win32'
+    && !osSandboxConfining
     && projectIsGit
     && approvalMode !== 'review'
     && !deterministicGate
@@ -549,11 +556,11 @@ export function resolveShellApprovalStrategy({
     sandboxFirst,
     windowsFastLane,
     policyBlocked,
-    needsLlmReview: approvalMode !== 'full_access' && config?.policy?.safe_mode !== false
-      && !deterministicGate
-      && !sandboxFirst
-      && !windowsFastLane
-      && (policyBlocked || requiresApprovalEvaluation(command, resolveShellContext(config, { cwd: workspaceRoot, platform }).shell)),
+    needsLlmReview: !deterministicGate && (osSandboxConfining
+      ? approvalMode === 'auto' && !sandboxFirst
+      : approvalMode !== 'full_access' && config?.policy?.safe_mode !== false
+        && !windowsFastLane
+        && (policyBlocked || requiresApprovalEvaluation(command, shell, platform))),
   };
 }
 
@@ -1099,6 +1106,7 @@ export async function runAgentLoop({
     };
     const osSandboxConfining = sandboxPolicy.enabled && sandboxPolicy.backend !== 'none';
     const readOnlySandbox = osSandboxConfining && sandboxPolicy.mode === 'read-only';
+    const sandboxNetworkNeedsGrant = requiresSandboxNetworkGrant(sandboxPolicy, config);
 
     const completionTruncated = isCompletionTruncated(completion?.finishReason);
     const {
@@ -1226,8 +1234,9 @@ export async function runAgentLoop({
           error: `Could not inspect file mutation target: ${error instanceof Error ? error.message : String(error)}`
         }, toolResultMaxChars);
       }
-      const deferredNetworkReview = isShellToolName(toolName) && args?.network_access === true && !isSandboxEscalation && !outsideWorkspaceApproval;
-      const routineReadOnlyCall = readOnlySandbox && !isSandboxEscalation && !isDeterministicCommandGate;
+      const deferredNetworkReview = sandboxNetworkNeedsGrant && isShellToolName(toolName)
+        && args?.network_access === true && !isSandboxEscalation && !outsideWorkspaceApproval;
+      const routineReadOnlyCall = readOnlySandbox && !isShellToolName(toolName) && !isSandboxEscalation;
       const needsApproval = Boolean(preflightErrorContent) || !deferredNetworkReview && !routineReadOnlyCall && toolRequiresUserApproval({
         approvalMode: normalizedApprovalMode,
         projectIsGit,
@@ -1258,6 +1267,12 @@ export async function runAgentLoop({
         }
         /* Escalations always get LLM risk advice; other commands keep the existing review policy. */
         if (isShellToolName(toolName) && (isSafeModeRun || isDeterministicCommandGate || isSandboxEscalation) && !preflightErrorContent) {
+          approvalArgs = {
+            ...approvalArgs,
+            _policyBlock: isSafeModePolicyBlocked
+              ? { reason: runPolicyCheck.reason, suggestion: runPolicyCheck.suggestion || '' }
+              : null,
+          };
           if (isSafeModeRun || isSandboxEscalation) {
             try {
               const evaluateCommandFn = typeof evaluateCommand === 'function'
@@ -1294,11 +1309,8 @@ export async function runAgentLoop({
                 ...approvalArgs,
                 _risk: evaluation.failed ? '' : evaluation.risk,
                 _evaluation: evaluation,
-                _policyBlock: isSafeModePolicyBlocked
-                  ? { reason: runPolicyCheck.reason, suggestion: runPolicyCheck.suggestion || '' }
-                  : null
               };
-              if (!isSandboxEscalation && shouldDenyHighRiskRunEvaluation(config, evaluation)) {
+              if (!osSandboxConfining && !isSandboxEscalation && shouldDenyHighRiskRunEvaluation(config, evaluation)) {
                 preflightErrorContent = clipToolResult({
                   error: 'Command blocked by safe mode: high-risk command denied because dangerous commands are disabled',
                   evaluation
@@ -1310,19 +1322,18 @@ export async function runAgentLoop({
                 });
                 continue;
               }
-              /* Only a successful, certain low-risk allow verdict can skip the panel. */
               if (
                 !isSandboxEscalation
                 && !isDeterministicCommandGate
-                && projectIsGit
-                && normalizedApprovalMode !== 'review'
-                && isLowRiskCommandApproval(evaluation)
+                && normalizedApprovalMode === 'auto'
+                && (osSandboxConfining
+                  ? isSandboxCommandApproval(evaluation, config)
+                  : projectIsGit && isLowRiskCommandApproval(evaluation))
               ) {
                 if (isSafeModePolicyBlocked) {
                   approvalArgs = markRunCommandSafeModeApproved(approvalArgs);
                 }
-                approvalResults.set(call.id, { approved: true, args: approvalArgs });
-                continue;
+                approved = true;
               }
             } catch (_) {
               approvalArgs = {
@@ -1336,18 +1347,17 @@ export async function runAgentLoop({
                   failed: true,
                   failureReason: 'evaluator_error'
                 },
-                _policyBlock: isSafeModePolicyBlocked
-                  ? { reason: runPolicyCheck.reason, suggestion: runPolicyCheck.suggestion || '' }
-                  : null
               };
             }
           }
-          try {
-            const approval = await toolRuntime.prepareApproval(toolName, approvalArgs);
-            if (approval !== undefined) {
-              approvalArgs = { ...approvalArgs, approval };
-            }
-          } catch (_) { /* skip */ }
+          if (!approved) {
+            try {
+              const approval = await toolRuntime.prepareApproval(toolName, approvalArgs);
+              if (approval !== undefined) {
+                approvalArgs = { ...approvalArgs, approval };
+              }
+            } catch (_) { /* skip */ }
+          }
         }
         if (preflightErrorContent) {
           approvalResults.set(call.id, {
@@ -1357,7 +1367,7 @@ export async function runAgentLoop({
           });
           continue;
         }
-        if (typeof requestToolApproval === 'function') {
+        if (!approved && typeof requestToolApproval === 'function') {
           const normalApprovalDetails = toolName === 'delete'
             ? approvalArgs.approval
             : (isShellToolName(toolName) ? approvalArgs.approval : undefined);
@@ -1553,7 +1563,7 @@ export async function runAgentLoop({
               status: 'blocked'
             };
           }
-          hookRequiresApproval = hookRequiresApproval || (!readOnlySandbox || updatedShellApproval?.deterministicGate === true) && toolRequiresUserApproval({
+          hookRequiresApproval = hookRequiresApproval || (!readOnlySandbox || isShellToolName(toolName)) && toolRequiresUserApproval({
             approvalMode: normalizedApprovalMode,
             projectIsGit,
             toolName,
@@ -1634,16 +1644,21 @@ export async function runAgentLoop({
       }
 
       let networkAccessApproved = false;
-      if (isShellToolName(toolName) && effectiveArgs?.network_access === true) {
+      const approvedHostEscalation = hasSandboxEscalationApproval(effectiveArgs)
+        && normalizeSandboxMode(effectiveArgs?.sandbox_permissions) === 'danger-full-access';
+      if (sandboxNetworkNeedsGrant && isShellToolName(toolName)
+          && effectiveArgs?.network_access === true && !approvedHostEscalation) {
         const decision = skipReview
           ? {
-              approved: !sandboxPolicy.enabled || config?.sandbox?.network === 'allow-all',
+              approved: false,
               reason: 'Network access is disabled by the active sandbox settings.',
             }
           : await reviewCommandAccess({
               command: effectiveArgs.command, config: shellReviewConfig, workspaceRoot,
               capability: 'Network access for this command and its child processes only',
               requestApproval: requestToolApproval, evaluate: evaluateCommand, signal,
+              forceHuman: normalizedApprovalMode === 'review',
+              canAutoApprove: isSandboxCommandApproval,
               onReview: details => onEvent?.({ type: 'access:review', ...details }),
             });
         if (!decision.approved) {
@@ -1659,7 +1674,9 @@ export async function runAgentLoop({
       let captureScope = null;
       if (!isParallelSafe && changeTracker && typeof changeTracker.begin === 'function') {
         try {
-          captureScope = await changeTracker.begin({ toolName, args: effectiveArgs });
+          const skipNonGitDeleteBackup = toolName === 'delete' && osSandboxConfining
+            && sandboxPolicy.mode === 'workspace-write';
+          captureScope = await changeTracker.begin({ toolName, args: effectiveArgs, skipNonGitDeleteBackup });
         } catch {}
       }
 

@@ -3,12 +3,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { getConfigFilePath, getSessionsDir, getSkillsDir } from '../core/paths.js';
 import { loadConfig } from '../core/config-store.js';
-import { resolveSandboxPolicy } from '../core/sandbox-policy.js';
 import {
-  checkMicrosandboxDoctor,
+  checkOsSandboxDoctor,
   describeSandboxDoctorSkip,
-  describeSandboxDoctorUnavailable,
-  shouldCheckMicrosandbox,
+  shouldCheckOsSandbox,
 } from '../core/doctor-sandbox.js';
 import { findInstalledBrowsers } from '../core/browser/locate-browser.js';
 
@@ -55,8 +53,8 @@ export async function handleDoctor({
   checkGatewayFn = checkGateway,
   commandExistsFn = commandExists,
   findInstalledBrowsersFn = findInstalledBrowsers,
-  checkMicrosandboxDoctorFn = checkMicrosandboxDoctor,
-  shouldCheckMicrosandboxFn = shouldCheckMicrosandbox,
+  checkOsSandboxDoctorFn = checkOsSandboxDoctor,
+  shouldCheckOsSandboxFn = shouldCheckOsSandbox,
   platform = process.platform,
   writeLine = (line) => console.log(line)
 } = {}) {
@@ -134,28 +132,19 @@ export async function handleDoctor({
     detail: hasFff ? 'found fff-mcp' : 'fff-mcp not found in PATH'
   });
 
-  if (shouldCheckMicrosandboxFn(config, { platform })) {
-    const sandbox = await checkMicrosandboxDoctorFn();
+  if (shouldCheckOsSandboxFn(config, { platform })) {
+    const sandbox = await checkOsSandboxDoctorFn({ config, platform });
     checks.push({
-      name: 'Microsandbox host runtime',
+      name: 'OS sandbox runtime',
       ok: sandbox.ok,
       detail: sandbox.reason,
     });
   } else {
-    const policy = resolveSandboxPolicy({ config, platform });
-    if (policy.enabled && policy.backend === 'none') {
-      checks.push({
-        name: 'Microsandbox host runtime',
-        ok: false,
-        detail: describeSandboxDoctorUnavailable(config, { platform }),
-      });
-    } else {
-      checks.push({
-        name: 'Microsandbox host runtime',
-        skip: true,
-        detail: describeSandboxDoctorSkip(config, { platform }),
-      });
-    }
+    checks.push({
+      name: 'OS sandbox runtime',
+      skip: true,
+      detail: describeSandboxDoctorSkip(config, { platform }),
+    });
   }
 
   for (const check of checks) {

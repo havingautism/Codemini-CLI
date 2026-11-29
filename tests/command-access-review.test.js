@@ -5,8 +5,12 @@ import { createReviewedTerminal } from '../codemini-web/lib/reviewed-terminal.js
 import { runShellCommand } from '../src/core/shell.js';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 import { getBuiltinTools, markRunCommandSafeModeApproved, markSandboxEscalationApproved, hasRunCommandSafeModeApproval, hasSandboxEscalationApproval } from '../src/core/tools.js';
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 
 const config = { memory: { enabled: false }, shell: { default: 'bash' }, policy: { safe_mode: true, command_allowlist: ['echo'], blocked_command_patterns: ['rm -rf /'] }, sandbox: { enabled: false, network: 'none' } };
+const offlineSandbox = { ...config, sandbox: { enabled: true, mode: 'workspace-write', network: 'none' } };
+test.before(() => __setSandboxProbeTestHooks({ osConfineReady: () => true }));
+test.after(() => __setSandboxProbeTestHooks(null));
 const allow = async () => ({ risk: 'low', recommendation: 'allow' });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -109,19 +113,24 @@ test('terminal approval is bound to one command; rejection, stale IDs, concurren
 test('agent networking reviews final arguments and grants only the reviewed invocation', async () => {
   let requests = 0;
   let evaluations = 0;
+  let humanNetworkApprovals = 0;
   const grants = [];
-  await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config, approvalMode: 'review', skipAnalysisNudge: true,
+  await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config: offlineSandbox, approvalMode: 'review', skipAnalysisNudge: true,
     toolDefinitions: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { command: { type: 'string' }, network_access: { type: 'boolean' } } } } }],
     toolHandlers: { run: async (args, context) => { grants.push({ args, granted: context.networkAccessApproved }); return { ok: true }; } },
     evaluateCommand: async ({ command }) => { evaluations++; assert.equal(command, 'echo network'); return allow(); },
-    requestToolApproval: async () => ({ approved: true }),
+    requestToolApproval: async ({ arguments: args }) => {
+      if (args.capability) humanNetworkApprovals++;
+      return { approved: true };
+    },
     requestCompletion: async () => ++requests < 3 ? { toolCalls: [{ id: `call-${requests}`, name: 'run', arguments: JSON.stringify({ command: requests === 1 ? 'echo network' : 'echo offline', network_access: requests === 1 }) }] } : { text: 'done' },
   });
   assert.equal(evaluations, 1); assert.equal(grants.length, 2);
+  assert.equal(humanNetworkApprovals, 1);
   assert.equal(grants[0].granted, true); assert.equal(grants[1].granted, false);
 });
 
-test('agent auto mode reviews opaque commands and only auto-allows certain low-risk verdicts', async () => {
+test('agent auto mode uses the verdict for opaque sandbox commands and keeps host auto stricter', async () => {
   const command = 'echo $(printf ok)';
   for (const network of [false, true]) {
     for (const evaluation of [
@@ -136,9 +145,10 @@ test('agent auto mode reviews opaque commands and only auto-allows certain low-r
       let reviews = 0;
       let prompts = 0;
       const executions = [];
-      const autoAllowed = evaluation.risk === 'low' && evaluation.recommendation === 'allow'
+      const autoAllowed = (evaluation.risk === 'low' || (network && evaluation.risk === 'medium'))
+        && evaluation.recommendation === 'allow'
         && !evaluation.failed && !evaluation.uncertain;
-      await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config,
+      await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config: network ? offlineSandbox : config,
         projectIsGit: true, approvalMode: 'auto', skipAnalysisNudge: true,
         toolDefinitions: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { command: { type: 'string' }, network_access: { type: 'boolean' } } } } }],
         toolHandlers: { run: async (args, context) => {
@@ -175,8 +185,8 @@ test('agent networking uses the configured model when no evaluator is injected',
   let granted = false;
   await runAgentLoop({
     systemPrompt: 'test', userPrompt: 'test', model: 'test',
-    config: { ...config, gateway: { base_url: 'https://example.test/v1', api_key: 'test' }, model: { name: 'test' } },
-    approvalMode: 'review', skipAnalysisNudge: true,
+    config: { ...offlineSandbox, gateway: { base_url: 'https://example.test/v1', api_key: 'test' }, model: { name: 'test' } },
+    approvalMode: 'auto', skipAnalysisNudge: true,
     toolDefinitions: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { command: { type: 'string' }, network_access: { type: 'boolean' } } } } }],
     toolHandlers: { run: async (_args, context) => { granted = context.networkAccessApproved; return { ok: true }; } },
     requestToolApproval: async () => { throw new Error('safe network review should not ask the user'); },
@@ -189,7 +199,7 @@ test('agent networking uses the configured model when no evaluator is injected',
 });
 
 test('tool schema exposes network requests and multiple approval markers survive composition', async () => {
-  const tools = await getBuiltinTools({ workspaceRoot: process.cwd(), config });
+  const tools = await getBuiltinTools({ workspaceRoot: process.cwd(), config: offlineSandbox });
   const definitions = tools.definitions;
   assert.ok(definitions.find(d => /^(run|bash|powershell)$/i.test(d.function.name)).function.parameters.properties.network_access);
   const args = markRunCommandSafeModeApproved(markSandboxEscalationApproved({ command: 'echo ok' }));
@@ -198,9 +208,37 @@ test('tool schema exposes network requests and multiple approval markers survive
 });
 
 test('model-supplied approval flags cannot authorize network in a direct tool invocation', async () => {
-  const tools = await getBuiltinTools({ workspaceRoot: process.cwd(), config });
+  const tools = await getBuiltinTools({ workspaceRoot: process.cwd(), config: offlineSandbox });
   const name = tools.definitions.find(d => /^(run|bash|powershell)$/i.test(d.function.name)).function.name;
   await assert.rejects(tools.handlers[name]({ command: 'echo ok', network_access: true, networkAccessApproved: true }), /requires command review/);
+});
+
+test('a redundant network request cannot bypass ordinary command confirmation', async (t) => {
+  const onlineSandbox = { ...offlineSandbox, sandbox: { ...offlineSandbox.sandbox, network: 'allow-all' } };
+  for (const [label, executionConfig, approvalMode] of [
+    ['host review', config, 'review'],
+    ['non-Git host auto', config, 'auto'],
+    ['online sandbox review', onlineSandbox, 'review'],
+  ]) {
+    await t.test(label, async () => {
+      let completions = 0;
+      let prompts = 0;
+      await runAgentLoop({
+        systemPrompt: 'test', userPrompt: 'test', model: 'test',
+        config: executionConfig, approvalMode, projectIsGit: false, skipAnalysisNudge: true,
+        toolHandlers: { run: async () => assert.fail('command must await confirmation') },
+        evaluateCommand: async ({ capability }) => {
+          assert.equal(capability, 'shell command');
+          return allow();
+        },
+        requestToolApproval: async () => { prompts++; return { approved: false }; },
+        requestCompletion: async () => ++completions === 1
+          ? { toolCalls: [{ id: 'review-run', name: 'run', arguments: JSON.stringify({ command: 'custom-inspect', network_access: true }) }] }
+          : { text: 'done' },
+      });
+      assert.equal(prompts, 1);
+    });
+  }
 });
 
 

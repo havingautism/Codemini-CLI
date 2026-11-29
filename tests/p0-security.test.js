@@ -103,3 +103,39 @@ test('shared fetch retry retries 429 and obeys cancellation during backoff', asy
   globalThis.fetch = async () => { controller.abort(); return new Response('', { status: 503 }); };
   await assert.rejects(fetchWithRetry('https://example.com', { signal: controller.signal }), { name: 'AbortError' });
 });
+
+test('shared fetch retry defers to a configured environment proxy instead of pinning a dispatcher', async t => {
+  const previousFetch = globalThis.fetch;
+  const envKeys = [
+    'NODE_USE_ENV_PROXY',
+    'HTTPS_PROXY', 'https_proxy',
+    'HTTP_PROXY', 'http_proxy',
+    'ALL_PROXY', 'all_proxy',
+  ];
+  const previousEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  t.after(() => {
+    globalThis.fetch = previousFetch;
+    for (const key of envKeys) {
+      if (previousEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnv[key];
+    }
+  });
+
+  const dispatchers = [];
+  globalThis.fetch = async (_url, init) => { dispatchers.push(init?.dispatcher); return new Response('ok'); };
+
+  process.env.NODE_USE_ENV_PROXY = '1';
+  for (const key of envKeys) {
+    if (key !== 'NODE_USE_ENV_PROXY') delete process.env[key];
+  }
+  await fetchWithRetry('https://example.com', {});
+  assert.ok(dispatchers[0], 'keeps the pinned HTTP/1.1 dispatcher when no proxy is configured');
+
+  process.env.HTTPS_PROXY = 'http://proxy.local:8080';
+  await fetchWithRetry('https://example.com', {});
+  assert.equal(dispatchers[1], undefined, 'lets Node route the request through the environment proxy');
+
+  const explicit = { dispatch() {} };
+  await fetchWithRetry('https://example.com', { dispatcher: explicit });
+  assert.equal(dispatchers[2], explicit, 'an explicit caller dispatcher still wins');
+});

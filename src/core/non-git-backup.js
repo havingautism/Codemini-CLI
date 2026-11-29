@@ -2,14 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { normalizePath } from './string-utils.js';
 
-function normalizeRelativePath(value) {
-  const text = normalizePath(String(value || '').trim()).replace(/:\d+(?:-\d+)?$/, '');
-  if (!text || text === '.' || path.isAbsolute(text) || text.startsWith('../')) return '';
-  return text;
-}
-
 function safeBackupRelativePath(relativePath) {
-  return normalizeRelativePath(relativePath)
+  return relativePath
     .split('/')
     .map((part) => part.replace(/[<>:"\\|?*\x00-\x1F]/g, '_'))
     .join('/');
@@ -43,18 +37,19 @@ export async function createNonGitBackupManager({ workspaceRoot = process.cwd(),
     files: {}
   });
 
-  async function backupOnce(relativePath) {
-    const normalized = normalizeRelativePath(relativePath);
-    if (!normalized) return { ok: false, reason: 'invalid-path' };
+  async function backupOnce(filePath) {
+    const input = normalizePath(String(filePath || '').trim()).replace(/:\d+(?:-\d+)?$/, '');
+    if (!input) return { ok: false, reason: 'invalid-path' };
+    const target = path.resolve(root, input);
+    const relative = path.relative(root, target);
+    if (!relative) return { ok: false, reason: 'invalid-path' };
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return { ok: false, reason: 'outside-workspace' };
+    }
+    const normalized = normalizePath(relative);
     const existing = manifest.files?.[normalized];
     if (existing) {
       return { ...existing, ok: true, reused: true, created: false };
-    }
-
-    const target = path.resolve(root, normalized);
-    const rel = path.relative(root, target);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) {
-      return { ok: false, path: normalized, reason: 'outside-workspace' };
     }
 
     let stat;

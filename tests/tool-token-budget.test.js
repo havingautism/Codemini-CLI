@@ -13,9 +13,9 @@ const MODE_SENT_CEILINGS = {
   'win32:normal': 3260,
   'win32:plan': 3840,
   'win32:crew': 4340,
-  'win32-vm:normal': 3920,
-  'win32-vm:plan': 3920,
-  'win32-vm:crew': 4800,
+  'win32-os:normal': 3450,
+  'win32-os:plan': 4050,
+  'win32-os:crew': 4390,
 };
 
 test('model-facing tool tokens stay within the trimmed ceilings', () => {

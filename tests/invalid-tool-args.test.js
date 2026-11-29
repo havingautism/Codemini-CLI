@@ -88,8 +88,6 @@ test('buildInvalidToolArgumentsResult covers large-payload tools with specific s
     'tasks',
     'request_user_input',
     'save_memory',
-    'add_code_comment',
-    'update_code_comment',
   ]) {
     const truncated = buildInvalidToolArgumentsResult(toolName, {
       _parseError: 'Unterminated string in JSON at position 99',

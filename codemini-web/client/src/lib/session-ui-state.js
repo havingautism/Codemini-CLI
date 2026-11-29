@@ -44,14 +44,23 @@ export function buildVisibleProjectGroups({
   sessions = [],
   activeProjectDirs = [],
   ready = true,
+  worktreeParentByKey = null,
 } = {}) {
   const groups = new Map();
   for (const session of Array.isArray(sessions) ? sessions : []) {
     if (session?.isGeneral) continue;
     if (Number(session.messageCount || 0) <= 0 && !session.scheduledStatus) continue;
-    const key = normalizeProjectDirKey(
+    const rawKey = normalizeProjectDirKey(
       session.projectKey || session.projectDir,
     );
+    const explicitGroupKey = session.groupKey && session.groupKey !== "__codemini_general__"
+      ? normalizeProjectDirKey(session.groupKey)
+      : "";
+    const mappedParent =
+      worktreeParentByKey instanceof Map && rawKey
+        ? worktreeParentByKey.get(rawKey)
+        : "";
+    const key = explicitGroupKey || mappedParent || rawKey;
     if (!key || key === "unknown") continue;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(session);
@@ -247,11 +256,11 @@ export function mergeFetchedSessions(
   return [...addedDuringRequest, ...mergedFetched];
 }
 
-/** Insert or refresh a sidebar session so started chats appear immediately. */
-export function mergeSessionPage(current = [], fetched = [], groupKeys = null) {
-  const allowed = groupKeys ? new Set(groupKeys) : null;
+/** Retain paginated sessions only for workspaces still present in the sidebar. */
+export function mergeSessionPage(current = [], fetched = [], pageKeys = null) {
+  const allowed = pageKeys ? new Set(pageKeys) : null;
   const retained = allowed ? current.filter((session) => allowed.has(session.isGeneral
-    ? '__codemini_general__' : normalizeProjectDirKey(session.projectKey || session.projectDir))) : current;
+    ? '__codemini_general__' : normalizeProjectDirKey(session.projectKey || session.projectDir || session.groupKey))) : current;
   return mergeFetchedSessions(retained, fetched).sort((a, b) =>
     String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || String(b.id).localeCompare(String(a.id)));
 }

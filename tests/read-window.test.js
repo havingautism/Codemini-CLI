@@ -74,7 +74,7 @@ test('line-count limit and small Unicode budgets advance without broken surrogat
 });
 
 for (const platform of ['win32', 'linux', 'darwin']) {
-  const backends = platform === 'win32' ? ['microsandbox'] : ['os', 'microsandbox'];
+  const backends = ['os'];
   for (const backend of backends) {
     for (const mode of ['disabled', 'read-only', 'workspace-write']) {
       test(`${platform}/${backend}/${mode}: continuous reads, rereads and mutation boundaries`, async (t) => {

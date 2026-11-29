@@ -1,6 +1,10 @@
 # Codemini Desktop
 
-The desktop app is an Electron window around the same local Web UI as `codemini web`. It does not replace the npm CLI. Closing the window stops the local server.
+The desktop app is an Electron window around the same local Web UI as `codemini web`. It does not replace the npm CLI.
+
+On Windows, closing the window hides it in the taskbar notification area and keeps the local server running. Click the Codemini tray icon or launch Codemini again to restore the window. If the tray icon is in the overflow area, look under the arrow next to the clock.
+
+On macOS, reopen the hidden window from the Dock or choose **Open Codemini** from its menu bar icon. To stop both the app and the local server, choose **Quit Codemini** from the tray or menu bar icon.
 
 Builds are unsigned unless the signing secrets below are configured. `forceCodeSigning` is false, so a machine without certificates still produces installers.
 

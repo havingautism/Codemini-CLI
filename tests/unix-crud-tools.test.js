@@ -7,6 +7,7 @@ import {
   getBuiltinTools,
   markSandboxEscalationApproved,
 } from '../src/core/tools.js';
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 import { createToolRuntime } from '../src/core/tool-runtime.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 
@@ -20,6 +21,43 @@ function exposedNames(bundle) {
     ...Object.keys(bundle.deferredDefinitions || {}),
   ]);
 }
+
+test('Windows, Linux and macOS expose shell and file arguments matching sandbox policy', () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  try {
+    for (const [platform, commandName, backend] of [
+      ['win32', 'Powershell', /srt-win/],
+      ['linux', 'Bash', /bubblewrap\/Landlock/],
+      ['darwin', 'Bash', /Seatbelt/],
+    ]) {
+      for (const [sandbox, approvalMode, expectedEscalation, networkRequest] of [
+        [{ enabled: false }, 'auto', undefined, false],
+        [{ enabled: true, mode: 'workspace-write', network: 'none' }, 'auto', ['danger-full-access'], true],
+        [{ enabled: true, mode: 'read-only', network: 'allow-all' }, 'review', ['workspace-write', 'danger-full-access'], false],
+        [{ enabled: true, mode: 'workspace-write', network: 'none' }, 'full_access', undefined, false],
+      ]) {
+        const bundle = getBuiltinTools({
+          platform, config: { sandbox, execution: { approval_mode: approvalMode } },
+        });
+        const definitions = new Map(bundle.definitions.map(({ function: fn }) => [fn.name, fn]));
+        const command = definitions.get(commandName);
+        assert.deepEqual(command.parameters.required, ['command']);
+        assert.equal(Object.keys(command.parameters.properties).at(-1), 'command');
+        assert.equal(Boolean(command.parameters.properties.network_access), networkRequest);
+        assert.deepEqual(command.parameters.properties.sandbox_permissions?.enum, expectedEscalation);
+        assert.equal(Boolean(command.parameters.properties.justification), Boolean(expectedEscalation));
+        if (sandbox.enabled) assert.match(command.description, backend);
+        for (const name of ['read', 'edit', 'write']) {
+          assert.ok(definitions.get(name).parameters.properties[platform === 'win32' ? 'path' : 'file_path']);
+        }
+        assert.equal(exposedNames(bundle).has('begin_write'), platform === 'win32');
+        assert.equal(exposedNames(bundle).has('apply_patch'), platform === 'win32');
+      }
+    }
+  } finally {
+    __setSandboxProbeTestHooks(null);
+  }
+});
 
 test('writes report bounded syntax warnings while keeping the file change successful', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-syntax-'));
@@ -39,18 +77,18 @@ test('writes report bounded syntax warnings while keeping the file change succes
   assert.doesNotMatch(formatters.edit(edit), /syntax warnings/);
 });
 
-test('shell tool name follows the configured shell instead of the host platform', () => {
-  const bash = getBuiltinTools({
+test('shell tool name follows the host on Windows and the configured shell elsewhere', () => {
+  const windows = getBuiltinTools({
     workspaceRoot: process.cwd(),
     config: {
       shell: { default: 'bash' },
-      sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
+      sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
     },
     platform: 'win32',
   });
-  assert.ok(names(bash.definitions).includes('Bash'));
-  assert.equal(typeof bash.handlers.Bash, 'function');
-  assert.equal(bash.handlers.run, undefined);
+  assert.ok(names(windows.definitions).includes('Powershell'));
+  assert.equal(typeof windows.handlers.Powershell, 'function');
+  assert.equal(windows.handlers.run, undefined);
 
   const powershell = getBuiltinTools({
     workspaceRoot: process.cwd(),
@@ -66,25 +104,23 @@ test('shell tool name follows the configured shell instead of the host platform'
 });
 
 test('Windows command tool description and feedback follow sandbox state', () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  try {
   const confined = getBuiltinTools({
     workspaceRoot: process.cwd(),
     config: {
       shell: { default: 'bash' },
-      sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
+      sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
     },
     platform: 'win32',
   });
-  const bash = confined.definitions.find((d) => d?.function?.name === 'Bash');
-  assert.match(bash.function.description, /Linux microVM sandbox \(workspace-write\)/);
-  for (const name of ['read', 'edit', 'write', 'delete']) {
-    const tool = confined.definitions.find((d) => d?.function?.name === name);
-    assert.match(tool.function.description, /project-relative path/i, name);
-  }
-  assert.match(confined.deferredDefinitions.list.function.description, /project-relative path/i);
-  assert.ok(bash.function.parameters.properties.sandbox_permissions);
+  const confinedShell = confined.definitions.find((d) => d?.function?.name === 'Powershell');
+  assert.match(confinedShell.function.description, /OS confinement \(Windows Sandbox \(srt-win\), workspace-write\)/);
+  assert.doesNotMatch(confinedShell.function.description, /microVM|project-relative/i);
+  assert.ok(confinedShell.function.parameters.properties.sandbox_permissions);
   assert.match(
-    confined.formatters.Bash({ command: 'pwd', code: 0, stdout: '/workspace\n', sandbox: { wrapped: true, mode: 'workspace-write' } }),
-    /^\[shell: bash \| sandbox: workspace-write \| cwd: project root\]/,
+    confined.formatters.Powershell({ command: 'pwd', code: 0, stdout: process.cwd(), sandbox: { wrapped: true, mode: 'workspace-write', backend: 'os' } }),
+    new RegExp(`\\[shell: powershell \\| sandbox: workspace-write \\| cwd: ${process.cwd().replace(/[\\.^$*+?()[\]{}|]/g, '\\$&')}`),
   );
 
   const unrestricted = getBuiltinTools({
@@ -96,7 +132,7 @@ test('Windows command tool description and feedback follow sandbox state', () =>
     platform: 'win32',
   });
   const powershell = unrestricted.definitions.find((d) => d?.function?.name === 'Powershell');
-  assert.match(powershell.function.description, /directly on the Windows system without microVM confinement/);
+  assert.match(powershell.function.description, /directly on the Windows system without OS sandbox confinement/);
   assert.equal(powershell.function.parameters.properties.sandbox_permissions, undefined);
   assert.match(
     unrestricted.formatters.Powershell({ command: 'Get-Location', code: 0, stdout: 'C:\\repo\n' }),
@@ -112,7 +148,7 @@ test('Windows command tool description and feedback follow sandbox state', () =>
     platform: 'win32',
   });
   const nativeShell = disabled.definitions.find((d) => d?.function?.name === 'Powershell');
-  assert.match(nativeShell.function.description, /directly on the Windows system without microVM confinement/);
+  assert.match(nativeShell.function.description, /directly on the Windows system without OS sandbox confinement/);
   assert.equal(nativeShell.function.parameters.properties.sandbox_permissions, undefined);
   const nativeEdit = disabled.definitions.find((d) => d?.function?.name === 'edit');
   const nativeRead = disabled.definitions.find((d) => d?.function?.name === 'read');
@@ -126,6 +162,9 @@ test('Windows command tool description and feedback follow sandbox state', () =>
   }
   assert.ok(deferred.has('grep'));
   assert.ok(deferred.has('glob'));
+  } finally {
+    __setSandboxProbeTestHooks(null);
+  }
 });
 
 test('OS confinement command tool keeps host paths', () => {
@@ -162,10 +201,30 @@ test('OS confinement command tool keeps host paths', () => {
   );
 });
 
-test('Windows Microsandbox keeps staged writes and promotes Linux search tools', () => {
+test('PowerShell Node test failures retain assertion details in the tool output', () => {
+  const bundle = getBuiltinTools({ workspaceRoot: process.cwd(), config: {}, platform: 'win32' });
+  const stdout = [
+    '✖ empty average (0.7ms)',
+    'ℹ tests 1', 'ℹ suites 0', 'ℹ pass 0', 'ℹ fail 1',
+    'ℹ cancelled 0', 'ℹ skipped 0', 'ℹ todo 0', 'ℹ duration_ms 68',
+    '', '✖ failing tests:', '', 'test at probe.test.cjs:1:21',
+    '✖ empty average (0.7ms)',
+    '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+    '', '  NaN !== null', '',
+    ...Array.from({ length: 8 }, (_, index) => `    at stackFrame${index} (node:internal/test_runner/test:1:1)`),
+    '    actual: NaN,', '    expected: null,',
+  ].join('\n');
+  const formatted = bundle.formatters.Powershell({ command: 'node --test probe.test.cjs', code: 1, stdout });
+  assert.match(formatted, /\[test failure: exit 1\]/);
+  assert.match(formatted, /AssertionError/);
+  assert.match(formatted, /actual: NaN/);
+  assert.match(formatted, /expected: null/);
+});
+
+test('Windows OS sandbox keeps staged writes and defers search tools', () => {
   const bundle = getBuiltinTools({
     workspaceRoot: process.cwd(),
-    config: { sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' } },
+    config: { sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' } },
     platform: 'win32',
   });
   const active = new Set(names(bundle.definitions));
@@ -174,21 +233,21 @@ test('Windows Microsandbox keeps staged writes and promotes Linux search tools',
     assert.ok(active.has(name), `${name} should be active on win32`);
     assert.ok(!deferred.has(name), `${name} should not be deferred on win32`);
   }
-  assert.ok(active.has('grep'));
-  assert.ok(active.has('glob'));
-  assert.ok(!deferred.has('grep'));
-  assert.ok(!deferred.has('glob'));
+  assert.ok(deferred.has('grep'));
+  assert.ok(deferred.has('glob'));
+  assert.ok(!active.has('grep'));
+  assert.ok(!active.has('glob'));
   const edit = bundle.definitions.find((d) => d?.function?.name === 'edit');
   assert.deepEqual(edit?.function?.parameters?.required, ['path']);
   assert.ok(edit?.function?.parameters?.properties?.sandbox_permissions);
   const write = bundle.definitions.find((d) => d?.function?.name === 'write');
   assert.deepEqual(write?.function?.parameters?.required, ['path', 'content']);
   assert.ok(write?.function?.parameters?.properties?.sandbox_permissions);
-  const shell = bundle.definitions.find((d) => d?.function?.name === 'Bash');
+  const shell = bundle.definitions.find((d) => d?.function?.name === 'Powershell');
   assert.ok(shell?.function?.parameters?.properties?.sandbox_permissions);
 });
 
-test('approved Windows Microsandbox shell escalation runs npm on host PowerShell', async (t) => {
+test('approved Windows shell escalation runs npm on host PowerShell', async (t) => {
   if (process.platform !== 'win32') return t.skip('Windows host escalation');
   const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-host-escalation-'));
   await fs.writeFile(
@@ -202,15 +261,15 @@ test('approved Windows Microsandbox shell escalation runs npm on host PowerShell
     config: {
       policy: { allowed_paths: [] },
       shell: { default: 'bash', timeout_ms: 15_000 },
-      sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
+      sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
     },
     platform: 'win32',
   });
   try {
-    const result = await bundle.handlers.Bash(markSandboxEscalationApproved({
+    const result = await bundle.handlers.Powershell(markSandboxEscalationApproved({
       command: 'npm test',
       sandbox_permissions: 'danger-full-access',
-      justification: 'The Linux guest cannot load Windows native dependencies.',
+      justification: 'The command needs to run outside the sandbox.',
     }));
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.shell, 'powershell');
@@ -229,7 +288,7 @@ test('Windows file mutations can use an approved sandbox escalation', async () =
     config: {
       policy: { allowed_paths: [] },
       shell: { default: 'bash' },
-      sandbox: { enabled: true, mode: 'read-only', backend: 'microsandbox' },
+      sandbox: { enabled: true, mode: 'read-only', backend: 'os' },
     },
     platform: 'win32',
   });
@@ -298,7 +357,7 @@ test('Linux promotes grep/glob and drops staged write + apply_patch', () => {
 test('Linux keeps Codemini tools and removes Windows-only tools', () => {
   const windows = exposedNames(getBuiltinTools({
     workspaceRoot: process.cwd(),
-    config: { sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' } },
+    config: { sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' } },
     platform: 'win32',
   }));
   const linux = exposedNames(getBuiltinTools({
@@ -309,6 +368,7 @@ test('Linux keeps Codemini tools and removes Windows-only tools', () => {
   assert.deepEqual(
     [...windows].filter((name) => !linux.has(name)).sort(),
     [
+      'Powershell',
       'abort_write',
       'apply_patch',
       'begin_write',
@@ -316,7 +376,7 @@ test('Linux keeps Codemini tools and removes Windows-only tools', () => {
       'write_chunk',
     ],
   );
-  assert.deepEqual([...linux].filter((name) => !windows.has(name)), []);
+  assert.deepEqual([...linux].filter((name) => !windows.has(name)), ['Bash']);
 });
 
 test('Linux file_path aliases validate and sandbox escalation is approval-bound', async () => {
@@ -391,6 +451,9 @@ test('Linux CRUD follows DSH read windows and observed-version mutation policy',
   try {
     await bundle.handlers.write({ file_path: 'created.txt', content: 'created\n' });
     assert.equal(await fs.readFile(path.join(workspaceRoot, 'created.txt'), 'utf8'), 'created\n');
+    await bundle.handlers.write({ path: 'canonical.txt', file_path: 'other.txt', content: 'canonical\n' });
+    assert.equal(await fs.readFile(path.join(workspaceRoot, 'canonical.txt'), 'utf8'), 'canonical\n');
+    await assert.rejects(fs.access(path.join(workspaceRoot, 'other.txt')), { code: 'ENOENT' });
 
     await assert.rejects(
       bundle.handlers.write({ file_path: 'existing.txt', content: 'nope\n' }),
@@ -453,34 +516,5 @@ test('Linux grep/glob use the DSH search contract', async () => {
     await bundle.dispose?.();
     closeSqliteDatabasesForTests();
     await fs.rm(workspaceRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-  }
-});
-
-test('CodeWiki comment mutations obey a read-only sandbox', async () => {
-  const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-comment-sandbox-'));
-  await fs.writeFile(path.join(workspaceRoot, 'sample.js'), 'const value = 1;\n');
-  const bundle = getBuiltinTools({
-    workspaceRoot,
-    config: {
-      policy: { allowed_paths: [] },
-      sandbox: { enabled: true, mode: 'read-only' },
-      runtime: { codewiki_comment_tools: true },
-    },
-    platform: 'linux',
-  });
-  try {
-    await assert.rejects(
-      bundle.handlers.add_code_comment({
-        path: 'sample.js',
-        line: 1,
-        comment: 'documentation',
-      }),
-      (error) => error?.code === 'FS_SANDBOX_DENIED',
-    );
-    assert.equal(await fs.readFile(path.join(workspaceRoot, 'sample.js'), 'utf8'), 'const value = 1;\n');
-  } finally {
-    await bundle.dispose?.();
-    closeSqliteDatabasesForTests();
-    await fs.rm(workspaceRoot, { recursive: true, force: true });
   }
 });

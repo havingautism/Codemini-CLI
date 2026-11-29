@@ -48,8 +48,6 @@ import { CHAT_ACTIONS } from '../../src/core/chat-action-dispatcher.js';
 import { parseCrewWakeHeadline } from '../../src/core/crew-snapshot.js';
 import { isVisualFeedbackUserMessage, visualFeedbackUserMessageFields } from '../client/src/lib/visual-feedback-message.js';
 
-const CODEWIKI_GENERATE_TIMEOUT_MS = 35 * 60 * 1000;
-
 /** Tools rendered as plan/subagent cards (one card per tool call, planRun steps). */
 const PLAN_CARD_TOOL_NAMES = new Set(["create_plan", "run_subagent", "fork_task"]);
 function isPlanCardToolName(name) {
@@ -222,96 +220,6 @@ export function loadPersistedUiMessages(sessionId) {
   }
 }
 
-function toCodeWikiGenerateProgress(event) {
-  if (!event?.type) return null;
-  const now = new Date().toISOString();
-  if (event.type === 'step:start') {
-    return {
-      type: 'codewiki:generate_progress',
-      phase: 'agent_step',
-      timestamp: now,
-      step: 1,
-      total: 1,
-      status: 'running',
-      summary: `Analyzing project (round ${Number(event.step || 1)})`
-    };
-  }
-  if (event.type === 'assistant:start') {
-    return {
-      type: 'codewiki:generate_progress',
-      phase: 'model_start',
-      timestamp: now,
-      step: 1,
-      total: 1,
-      status: 'running',
-      summary: event.model ? `Waiting for ${event.model}` : 'Waiting for model response'
-    };
-  }
-  if (event.type === 'tool:start' || event.type === 'tool:end' || event.type === 'tool:error' || event.type === 'tool:blocked') {
-    const label = event.displayName || event.name || 'tool';
-    return {
-      type: 'codewiki:generate_progress',
-      phase: event.type.replace(':', '_'),
-      timestamp: now,
-      step: 1,
-      total: 1,
-      status: 'running',
-      summary: event.type === 'tool:start'
-        ? `Running ${label}`
-        : (event.summary || `${label} finished`)
-    };
-  }
-  if (event.type === 'plan:steps') {
-    return {
-      type: 'codewiki:generate_progress',
-      phase: 'steps',
-      timestamp: now,
-      steps: (Array.isArray(event.steps) ? event.steps : []).map((step, index) => ({
-        index: Number(step.index || index + 1),
-        title: step.title || '',
-        role: step.role || 'general',
-        status: step.status || 'pending'
-      }))
-    };
-  }
-  if (event.type === 'plan:step_start') {
-    return {
-      type: 'codewiki:generate_progress',
-      phase: 'step_start',
-      timestamp: now,
-      step: Number(event.step || 0),
-      total: Number(event.total || 0),
-      role: event.role || 'general',
-      title: event.title || '',
-      status: 'running'
-    };
-  }
-  if (event.type === 'plan:step_done' || event.type === 'plan:progress') {
-    return {
-      type: 'codewiki:generate_progress',
-      phase: event.type === 'plan:step_done' ? 'step_done' : 'step_progress',
-      timestamp: now,
-      step: Number(event.step || 0),
-      total: Number(event.total || 0),
-      role: event.role || 'general',
-      title: event.title || '',
-      status: event.status || (event.type === 'plan:step_done' ? 'done' : 'running'),
-      summary: event.summary || ''
-    };
-  }
-  if (event.type === 'skill:start' || event.type === 'skill:end' || event.type === 'skill:error') {
-    return {
-      type: 'codewiki:generate_progress',
-      phase: event.type.replace('skill:', 'skill_'),
-      timestamp: now,
-      name: event.name || 'project-requirements',
-      status: event.type === 'skill:error' ? 'failed' : event.type === 'skill:end' ? 'done' : 'running',
-      summary: event.summary || ''
-    };
-  }
-  return null;
-}
-
 function createPlanStepUiMessage(event) {
   return {
     id: `plan-step-${event.step}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -362,7 +270,6 @@ export class RuntimeBridge {
   #approvalRequests = new Map();
   #userInput = new UserInputManager();
   #busy = false;
-  #codeWikiGenerating = false;
   #startupConsumed = false;
   #uiMessages = [];
   #uiActiveMsgId = null;
@@ -738,7 +645,6 @@ export class RuntimeBridge {
       busy: turnActive,
       requestInFlight: this.#busy,
       crewWorkersInFlight: this.#runtime.getCrewWorkersInFlight?.() ?? 0,
-      codeWikiGenerating: this.#codeWikiGenerating,
       pendingReflectSkill: serializableState.pendingReflectSkill,
       pendingSpecApproval: serializableState.pendingSpecApproval,
       pendingUserInput: this.#userInput.current
@@ -1454,7 +1360,7 @@ export class RuntimeBridge {
     this.#ensureUiTranscriptLoaded();
     this.#resetActiveAssistantTarget();
     const trimmed = String(line || '').trim();
-    if (!options?.readOnlyCodeWiki && trimmed && !isWorkflowControlLine(trimmed, this.getState())) {
+    if (trimmed && !isWorkflowControlLine(trimmed, this.getState())) {
       this.#addUiMessage({
         role: 'you',
         text: line,
@@ -1704,127 +1610,6 @@ export class RuntimeBridge {
     );
   }
 
-  handleCodeWikiGenerate(line, { operationId = '' } = {}) {
-    if (this.#sessionTurnActive()) return { error: true, message: 'A request is already in progress' };
-    const operationMeta = operationId ? { operationId } : {};
-    this.#busy = true;
-    this.#publishLifecycle('running');
-    const submitToken = this.#invalidateSubmit();
-    const requestRuntime = this.#runtime;
-    this.#codeWikiGenerating = true;
-    this.#publish({
-      type: 'codewiki:generate_progress',
-      ...operationMeta,
-      phase: 'preparing',
-      timestamp: new Date().toISOString(),
-      step: 1,
-      total: 1,
-      status: 'running',
-      title: 'Generate project requirements report'
-    });
-    let terminalPublished = false;
-    const publishTerminal = (status) => {
-      if (terminalPublished) return;
-      terminalPublished = true;
-      this.#publishLifecycle(status);
-    };
-    this.#broadcastRuntimeState();
-    const emitProgress = (event) => {
-      if (timedOut || !this.#isSubmitActive(submitToken)) return;
-      try {
-        const progress = toCodeWikiGenerateProgress(event);
-        if (progress) this.#publish({ ...progress, ...operationMeta });
-      } catch {}
-    };
-    // Keep this above the model gateway timeout used by the runtime. Large CodeWiki
-    // generations can legitimately exceed ten minutes.
-    let timedOut = false;
-    const safetyTimer = setTimeout(() => {
-      if (!this.#busy || !this.#isSubmitActive(submitToken)) return;
-      timedOut = true;
-      publishTerminal('failed');
-      this.#invalidateSubmit();
-      try { requestRuntime.abort?.(); } catch {}
-      this.#busy = false;
-      this.#codeWikiGenerating = false;
-      this.#publish({
-        type: 'codewiki:generate_error',
-        ...operationMeta,
-        message: 'CodeWiki generation timed out'
-      });
-      this.#broadcastRuntimeState();
-    }, CODEWIKI_GENERATE_TIMEOUT_MS);
-    const clearSafetyTimer = () => clearTimeout(safetyTimer);
-    requestRuntime.submitCodeWiki(line, emitProgress, { codeWikiGenerate: true }).then((result) => {
-      clearSafetyTimer();
-      if (timedOut || !this.#isSubmitActive(submitToken)) return;
-      if (result?.aborted) {
-        this.#broadcast({
-          type: 'codewiki:generate_error',
-          ...operationMeta,
-          message: result?.text || 'CodeWiki generation failed'
-        });
-        publishTerminal('aborted');
-        return;
-      }
-      this.#broadcast({
-        type: 'codewiki:generate_done',
-        ...operationMeta,
-        result: {
-          type: result?.type || 'assistant',
-          aborted: !!result?.aborted,
-          text: result?.text || ''
-        }
-      });
-      publishTerminal('completed');
-    }).catch((err) => {
-      clearSafetyTimer();
-      if (timedOut || !this.#isSubmitActive(submitToken)) return;
-      this.#broadcast({
-        type: 'codewiki:generate_error',
-        ...operationMeta,
-        message: err?.message || 'CodeWiki generation failed'
-      });
-      publishTerminal(isAbortLikeError(err) ? 'aborted' : 'failed');
-    }).finally(() => {
-      clearSafetyTimer();
-      if (timedOut || !this.#isSubmitActive(submitToken)) return;
-      this.#busy = false;
-      this.#codeWikiGenerating = false;
-      this.#broadcastRuntimeState();
-    });
-    return { accepted: true };
-  }
-
-  async handleCodeWikiAsk(line, onEvent = null) {
-    if (this.#sessionTurnActive()) return { error: true, message: 'A request is already in progress' };
-    this.#busy = true;
-    const submitToken = this.#invalidateSubmit();
-    const emit = (event) => {
-      if (!this.#isSubmitActive(submitToken)) return;
-      if (typeof onEvent === 'function' && event?.type) onEvent(event);
-    };
-    try {
-      const result = await this.#runtime.submitCodeWiki(line, emit, { readOnlyCodeWiki: true });
-      if (!this.#isSubmitActive(submitToken)) return { error: true, stale: true, message: 'Request superseded' };
-      const payload = {
-        ok: true,
-        type: result?.type || 'assistant',
-        text: result?.text || '',
-        aborted: !!result?.aborted
-      };
-      emit({ type: 'codewiki:done', result: payload });
-      return payload;
-    } catch (err) {
-      if (!this.#isSubmitActive(submitToken)) return { error: true, stale: true, message: 'Request superseded' };
-      const payload = { error: true, message: err?.message || 'Request failed' };
-      emit({ type: 'codewiki:error', message: payload.message });
-      return payload;
-    } finally {
-      if (this.#isSubmitActive(submitToken)) this.#busy = false;
-    }
-  }
-
   isBusy() {
     return this.#busy;
   }
@@ -1855,7 +1640,6 @@ export class RuntimeBridge {
         });
       }
       this.#busy = false;
-      this.#codeWikiGenerating = false;
       this.#activeSubmitLine = '';
       this.#publishLifecycle('aborted');
       this.#broadcastRuntimeState();

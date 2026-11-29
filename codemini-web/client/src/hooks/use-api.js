@@ -126,6 +126,10 @@ export async function fetchSessionSidebar() {
   return readJsonOrThrow(await api('/api/sessions/sidebar'));
 }
 
+export async function setupWindowsSandbox() {
+  return readJsonOrThrow(await api('/api/sandbox/windows/setup', { method: 'POST' }));
+}
+
 export async function fetchSessionPage(groupKey, cursor) {
   const params = new URLSearchParams({ groupKey });
   if (cursor) params.set('cursor', cursor);
@@ -169,7 +173,6 @@ export async function submitLine(sessionId, line, options = {}) {
     body: JSON.stringify({
       sessionId,
       line,
-      ...(options.readOnlyCodeWiki ? { readOnlyCodeWiki: true } : {}),
       ...(Array.isArray(options.attachmentIds) && options.attachmentIds.length
         ? { attachmentIds: options.attachmentIds }
         : {})
@@ -395,6 +398,11 @@ export async function fetchConfigStatus() {
   return res.json();
 }
 
+export async function fetchWindowsSandboxPowerShellVersions(signal) {
+  const res = await api('/api/sandbox/windows/powershell', { signal });
+  return (await readJsonOrThrow(res)).versions;
+}
+
 export async function fetchStorageInfo() {
   const res = await api('/api/storage');
   return readJsonResponse(res);
@@ -525,20 +533,63 @@ export async function undoSessionChanges(sessionId, ids) {
   return res.json();
 }
 
-export async function fetchGitBatch(dirs) {
+export async function fetchGitBatch(dirs, { includeWorktrees = true } = {}) {
   const res = await api('/api/git-batch', {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ dirs })
+    body: JSON.stringify({ dirs, includeWorktrees: includeWorktrees !== false })
   });
   return res.json();
 }
 
-export async function openProject(path, { newSession = false } = {}) {
+export async function createGitWorktree({ projectDir, name, baseRef = '' }) {
+  return readJsonOrThrow(await api('/api/git/worktrees', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ projectDir, name, baseRef }),
+  }));
+}
+
+export async function fetchGitBranches(projectDir) {
+  const qs = new URLSearchParams({ projectDir: String(projectDir || '') });
+  return readJsonOrThrow(await api(`/api/git/branches?${qs.toString()}`));
+}
+
+export async function removeGitWorktree({
+  projectDir,
+  worktreePath,
+  force = false,
+  deleteBranch = false,
+}) {
+  const res = await api('/api/git/worktrees', {
+    method: 'DELETE',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      projectDir,
+      worktreePath,
+      force: Boolean(force),
+      deleteBranch: Boolean(deleteBranch),
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    const err = new Error(data?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.dirty = Boolean(data?.dirty);
+    throw err;
+  }
+  return data;
+}
+
+export async function openProject(path, { newSession = false, activateProject = true } = {}) {
   const res = await api('/api/project/open', {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ path, newSession: Boolean(newSession) })
+    body: JSON.stringify({
+      path,
+      newSession: Boolean(newSession),
+      activateProject: activateProject !== false,
+    })
   });
   return res.json();
 }
@@ -1061,28 +1112,6 @@ export async function activateSoul(name, category) {
   return readJsonOrThrow(res);
 }
 
-// ── CodeWiki ──
-function codeWikiProjectQuery(project = '') {
-  return project ? `?project=${encodeURIComponent(project)}` : '';
-}
-
-export async function fetchCodeWikiReports(project = '') {
-  const res = await api(`/api/codewiki/reports${codeWikiProjectQuery(project)}`);
-  return res.json();
-}
-
-export async function fetchCodeWikiSymbolGraph(project = '', options = {}) {
-  const params = new URLSearchParams(project ? { project } : {});
-  for (const [key, value] of Object.entries(options || {})) {
-    if (value === undefined || value === null || value === '') continue;
-    if (Array.isArray(value)) value.forEach((item) => params.append(key, item));
-    else params.set(key, String(value));
-  }
-  const query = params.toString();
-  const res = await api(`/api/codewiki/symbol-graph${query ? `?${query}` : ''}`);
-  return res.json();
-}
-
 export async function openWorkspaceFile(path, action = 'open') {
   const res = await api('/api/files/open', {
     method: 'POST',
@@ -1090,63 +1119,6 @@ export async function openWorkspaceFile(path, action = 'open') {
     body: JSON.stringify({ path, action }),
   });
   return readJsonResponse(res);
-}
-
-export async function fetchCodeWikiReportText(file, project = '') {
-  const res = await api(`/api/codewiki/report/${encodeURIComponent(file)}${codeWikiProjectQuery(project)}`);
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data?.message || 'CodeWiki 文档加载失败');
-  }
-  return res.text();
-}
-
-export async function generateCodeWikiReport(depth = 'standard', project = '', format = 'html') {
-  const res = await api(`/api/codewiki/generate${codeWikiProjectQuery(project)}`, {
-    method: 'POST',
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ depth, format })
-  });
-  return res.json();
-}
-
-export async function streamCodeWikiAsk({ question, reportFile = '', project = '', history = [], onEvent } = {}) {
-  const res = await api(`/api/codewiki/ask${codeWikiProjectQuery(project)}`, {
-    method: 'POST',
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ question, reportFile, history: Array.isArray(history) ? history : [] })
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data?.message || 'CodeWiki 问答失败');
-  }
-  if (!res.body) throw new Error('当前浏览器不支持流式响应');
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let newlineIndex = buffer.indexOf('\n');
-    while (newlineIndex !== -1) {
-      const line = buffer.slice(0, newlineIndex).trim();
-      buffer = buffer.slice(newlineIndex + 1);
-      if (line) onEvent?.(JSON.parse(line));
-      newlineIndex = buffer.indexOf('\n');
-    }
-  }
-
-  buffer += decoder.decode();
-  const tail = buffer.trim();
-  if (tail) onEvent?.(JSON.parse(tail));
-}
-
-export async function deleteCodeWikiReport(file, project = '') {
-  const res = await api(`/api/codewiki/report/${encodeURIComponent(file)}${codeWikiProjectQuery(project)}`, { method: 'DELETE' });
-  return res.json();
 }
 
 export function openTerminalStream(sessionId, terminalId = '') {

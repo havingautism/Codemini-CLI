@@ -11,7 +11,7 @@ import {
 } from './constants.js';
 import { normalizeReasoningAuto, normalizeReasoningEffort } from './provider/reasoning-effort.js';
 import { normalizeSkillContexts } from './skill-contexts.js';
-import { normalizeSandboxMode } from './sandbox-policy.js';
+import { normalizeSandboxMode, normalizeSandboxPowerShellVersion } from './sandbox-policy.js';
 import { normalizeSandboxBackend } from './sandbox-probe.js';
 import { resolveBrowserConfig } from './browser/schema.js';
 
@@ -232,16 +232,14 @@ const DEFAULT_CONFIG = {
     blocked_path_patterns: [],
     blocked_command_patterns: ['rm -rf /', 'format c:', 'del /f /s /q C:\\']
   },
-  // Cross-platform Linux microVM when available; Linux/macOS fall back to OS confinement.
+  // Cross-platform OS confinement (Seatbelt on macOS, Landlock/bubblewrap on Linux, srt-win on Windows).
   sandbox: {
     network: 'none',
+    powershell_version: 'auto',
     enabled: 'auto',
     backend: 'auto',
     mode: 'workspace-write',
-    workspace_root: '',
-    image: 'node:22-bookworm',
-    cpus: 2,
-    memory_mb: 2048
+    workspace_root: ''
   },
   skills: {
     enabled: {},
@@ -554,11 +552,12 @@ function normalizePolicyLists(config) {
       : 'auto';
   }
   next.sandbox.mode = normalizeSandboxMode(next.sandbox.mode);
+  next.sandbox.powershell_version = normalizeSandboxPowerShellVersion(next.sandbox.powershell_version);
   next.sandbox.backend = normalizeSandboxBackend(next.sandbox.backend);
   next.sandbox.workspace_root = String(next.sandbox.workspace_root || '').trim();
-  next.sandbox.image = String(next.sandbox.image || DEFAULT_CONFIG.sandbox.image).trim() || DEFAULT_CONFIG.sandbox.image;
-  next.sandbox.cpus = normalizedNumber(next.sandbox.cpus, DEFAULT_CONFIG.sandbox.cpus, 1, { integer: true });
-  next.sandbox.memory_mb = normalizedNumber(next.sandbox.memory_mb, DEFAULT_CONFIG.sandbox.memory_mb, 128, { integer: true });
+  delete next.sandbox.image;
+  delete next.sandbox.cpus;
+  delete next.sandbox.memory_mb;
   next.crew = next.crew || {};
   next.crew.max_workers = Math.min(
     32,

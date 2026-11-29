@@ -8,9 +8,6 @@ import {
   normalizeSandboxMode,
   normalizeSandboxNetwork,
   readonlySandboxRoots,
-  readonlySandboxVolumes,
-  toSandboxSkillPath,
-  resolveApprovalUiEnabled,
   resolveSandboxPolicy,
   validateSandboxEscalationArgs,
   writableRootsForMode,
@@ -69,34 +66,32 @@ test('isSandboxEnabled auto is on on every platform', () => {
   assert.equal(isSandboxEnabled({ sandbox: { enabled: false } }, { platform: 'linux' }), false);
 });
 
-test('resolveSandboxPolicy enables workspace-write on Windows', () => {
-  const policy = resolveSandboxPolicy({
-    config: { sandbox: { mode: 'workspace-write', enabled: 'auto' } },
-    cwd: '/tmp/ws',
-    platform: 'win32',
-  });
-  assert.equal(policy.enabled, true);
-  assert.equal(policy.mode, 'workspace-write');
+test('resolveSandboxPolicy enables workspace-write on Windows when OS confine is ready', () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  try {
+    const policy = resolveSandboxPolicy({
+      config: { sandbox: { mode: 'workspace-write', enabled: 'auto' } },
+      cwd: '/tmp/ws',
+      platform: 'win32',
+    });
+    assert.equal(policy.enabled, true);
+    assert.equal(policy.mode, 'workspace-write');
+    assert.equal(policy.backend, 'os');
+  } finally {
+    __setSandboxProbeTestHooks(null);
+  }
 });
 
-test('resolveSandboxPolicy records vm, os, and none backends', () => {
-  __setSandboxProbeTestHooks({ resolveMsbBinary: () => null });
+test('resolveSandboxPolicy records os and none backends', () => {
+  __setSandboxProbeTestHooks({ osConfineReady: (platform) => platform !== 'win32' });
   try {
-    assert.equal(
-      resolveSandboxPolicy({
-        config: { sandbox: { enabled: 'auto', mode: 'workspace-write' } },
-        cwd: '/tmp/ws',
-        platform: 'darwin',
-      }).backend,
-      'os',
-    );
     assert.equal(
       resolveSandboxPolicy({
         config: { sandbox: { enabled: 'auto', mode: 'workspace-write', backend: 'microsandbox' } },
         cwd: '/tmp/ws',
         platform: 'darwin',
       }).backend,
-      'vm',
+      'os',
     );
     const win = resolveSandboxPolicy({
       config: { sandbox: { enabled: true, mode: 'workspace-write' } },
@@ -119,33 +114,6 @@ test('resolveSandboxPolicy enables workspace-write on linux', () => {
   assert.equal(policy.enabled, true);
   assert.equal(policy.mode, 'workspace-write');
   assert.equal(policy.workspaceRoot, path.resolve('/tmp/ws'));
-});
-
-test('approval UI is hidden for read-only sandbox on every platform', () => {
-  assert.equal(
-    resolveApprovalUiEnabled({
-      config: { sandbox: { mode: 'read-only', enabled: 'auto' } },
-      cwd: '/tmp/ws',
-      platform: 'linux',
-    }),
-    false,
-  );
-  assert.equal(
-    resolveApprovalUiEnabled({
-      config: { sandbox: { mode: 'workspace-write', enabled: 'auto' } },
-      cwd: '/tmp/ws',
-      platform: 'linux',
-    }),
-    true,
-  );
-  assert.equal(
-    resolveApprovalUiEnabled({
-      config: { sandbox: { mode: 'read-only', enabled: 'auto' } },
-      cwd: '/tmp/ws',
-      platform: 'win32',
-    }),
-    false,
-  );
 });
 
 test('assertSandboxWriteAllowed fences read-only and workspace-write', () => {
@@ -257,27 +225,6 @@ test('readonly sandbox roots expose global skills but not sessions or writes', (
         platform: 'darwin',
       }) || ''),
       /sandbox: file access denied/,
-    );
-    assert.deepEqual(readonlySandboxVolumes({ ...policy, platform: 'darwin' }), [{
-      hostPath: getSkillsDir(),
-      guestPath: '/codemini-skills',
-      readonly: true,
-    }]);
-    assert.deepEqual(readonlySandboxVolumes({ ...policy, platform: 'win32' }), [{
-      hostPath: getSkillsDir(),
-      guestPath: '/codemini-skills',
-      readonly: true,
-    }]);
-    assert.equal(
-      toSandboxSkillPath(path.join(getSkillsDir(), 'demo', 'scripts', 'score.py'), {
-        ...policy,
-        platform: 'win32',
-      }),
-      '/codemini-skills/demo/scripts/score.py',
-    );
-    assert.equal(
-      toSandboxSkillPath(path.join(getSkillsDir(), 'demo', 'scripts', 'score.py'), policy),
-      '/codemini-skills/demo/scripts/score.py',
     );
   } finally {
     if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;

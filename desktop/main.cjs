@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, nativeTheme, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -19,8 +19,8 @@ const {
 const READY_TIMEOUT_MS = 60_000;
 let serverProcess = null;
 let mainWindow = null;
+let tray = null;
 let shuttingDown = false;
-let loginUrl = '';
 
 function appRoot() {
   return resolveAppRoot({
@@ -125,7 +125,12 @@ async function startServer() {
   return buildLoginUrl(`http://127.0.0.1:${port}`, token);
 }
 
+function windowControlsOverlay(dark) {
+  return { height: 32, color: '#00000000', symbolColor: dark ? '#ededed' : '#252525' };
+}
+
 function createWindow(url) {
+  const customTitleBar = process.platform === 'win32';
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -135,6 +140,10 @@ function createWindow(url) {
     title: 'Codemini',
     backgroundColor: '#fafafa',
     autoHideMenuBar: true,
+    ...(customTitleBar ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: windowControlsOverlay(nativeTheme.shouldUseDarkColors),
+    } : {}),
     icon: path.join(appRoot(), 'codemini-web', 'codemini_logo.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -143,7 +152,25 @@ function createWindow(url) {
       sandbox: true,
     },
   });
+  if (customTitleBar) {
+    const window = mainWindow;
+    const origin = new URL(url).origin;
+    window.webContents.ipc.on('desktop:titlebar-theme', (event, theme) => {
+      const frame = event.senderFrame;
+      if (!frame || frame !== window.webContents.mainFrame || frame.origin !== origin) return;
+      if (theme === 'dark' || theme === 'light') {
+        window.setTitleBarOverlay(windowControlsOverlay(theme === 'dark'));
+      }
+    });
+  }
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.on('close', (event) => {
+    if (shuttingDown || !tray) return;
+    event.preventDefault();
+    mainWindow.hide();
+  });
+  mainWindow.once('closed', () => { mainWindow = null; });
+  mainWindow.on('session-end', stopServer);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (!isLocalAppUrl(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -156,29 +183,62 @@ function createWindow(url) {
   mainWindow.loadURL(url);
 }
 
+function showMainWindow() {
+  if (shuttingDown || !mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray() {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  try {
+    const webRoot = path.join(appRoot(), 'codemini-web');
+    const icon = process.platform === 'win32'
+      ? nativeImage.createFromPath(path.join(webRoot, 'dist', 'favicon.ico'))
+      : nativeImage.createFromPath(path.join(webRoot, 'codemini_logo.png')).resize({ width: 18 });
+    if (icon.isEmpty()) throw new Error('Tray icon is missing.');
+    const chinese = app.getLocale().startsWith('zh');
+    const menu = Menu.buildFromTemplate([
+      { label: chinese ? '打开 Codemini' : 'Open Codemini', click: showMainWindow },
+      { type: 'separator' },
+      { label: chinese ? '退出 Codemini' : 'Quit Codemini', click: () => app.quit() },
+    ]);
+    tray = new Tray(icon);
+    tray.setToolTip('Codemini');
+    tray.setContextMenu(menu);
+    if (process.platform === 'win32') tray.on('click', showMainWindow);
+  } catch (error) {
+    tray?.destroy();
+    tray = null;
+    writeLog(`tray unavailable: ${error.message}`);
+  }
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
   if (process.platform === 'win32') app.setAppUserModelId('dev.codemini.desktop');
-  app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  });
+  app.on('second-instance', showMainWindow);
+  app.on('activate', showMainWindow);
   app.whenReady().then(async () => {
     try {
-      loginUrl = await startServer();
+      const loginUrl = await startServer();
+      if (shuttingDown) return;
       createWindow(loginUrl);
+      createTray();
     } catch (error) {
       writeLog(error && error.stack ? error.stack : String(error));
       dialog.showErrorBox('Codemini', error && error.message ? error.message : String(error));
       app.quit();
     }
   });
-  app.on('before-quit', stopServer);
-  app.on('window-all-closed', () => {
+  app.on('before-quit', () => { shuttingDown = true; });
+  app.on('will-quit', () => {
+    tray?.destroy();
+    tray = null;
     stopServer();
-    app.quit();
   });
+  app.on('window-all-closed', () => app.quit());
 }

@@ -83,10 +83,10 @@ test('bash safe-mode allowlist accepts the same ordinary read-only commands', ()
   assert.deepEqual(evaluateCommandPolicy(command, config, process.cwd(), 'linux'), { allowed: true });
 });
 
-test('Microsandbox relies on the microVM boundary instead of the host command allowlist', () => {
+test('OS sandbox keeps the host shell allowlist, including an explicit block', () => {
   const config = {
     shell: { default: 'powershell' },
-    sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
+    sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
     policy: {
       safe_mode: true,
       allow_dangerous_commands: false,
@@ -98,21 +98,19 @@ test('Microsandbox relies on the microVM boundary instead of the host command al
     },
   };
 
-  for (const command of [
-    'curl -I https://example.com',
-    'echo hello >/workspace/sandbox_test.txt && cat /workspace/sandbox_test.txt',
-    'pwd && whoami && uname -a || ver',
-  ]) {
-    assert.deepEqual(evaluateCommandPolicy(command, config), { allowed: true }, command);
-  }
+  assert.deepEqual(evaluateCommandPolicy('Get-Location', config, process.cwd(), 'win32'), { allowed: true });
+  assert.match(
+    evaluateCommandPolicy('curl -I https://example.com', config, process.cwd(), 'win32').reason,
+    /command not in allowlist: curl/,
+  );
 
   const explicitlyBlocked = {
     ...config,
-    policy: { ...config.policy, blocked_commands: ['curl'] },
+    policy: { ...config.policy, blocked_commands: ['git'] },
   };
   assert.match(
-    evaluateCommandPolicy('curl -I https://example.com', explicitlyBlocked).reason,
-    /blocked command: curl/,
+    evaluateCommandPolicy('git status', explicitlyBlocked, process.cwd(), 'win32').reason,
+    /blocked command: git/,
   );
 });
 

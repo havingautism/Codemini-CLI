@@ -183,7 +183,7 @@ export function WorkspaceRail({
           }
         }}
       >
-        <span className="codewiki-resizer-handle">
+        <span className="codemini-resizer-handle">
           <DotsSixVertical size={10} aria-hidden="true" />
         </span>
       </div>

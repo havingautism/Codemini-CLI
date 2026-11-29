@@ -129,13 +129,10 @@ function callbacksFor({ engineering, crewActive }) {
   };
 }
 
-function loadBundle({ platform, config, crewActive, engineering, workspaceRoot, codewiki = false, executionMode }) {
+function loadBundle({ platform, config, crewActive, engineering, workspaceRoot, executionMode }) {
   const nextConfig = { ...config };
   if (executionMode) {
     nextConfig.execution = { ...(config?.execution || {}), mode: executionMode };
-  }
-  if (codewiki) {
-    nextConfig.runtime = { ...(config?.runtime || {}), codewiki_comment_tools: true };
   }
   return getBuiltinTools({
     workspaceRoot: workspaceRoot || AUDIT_CWD,
@@ -193,11 +190,11 @@ const HOSTS = [
     config: { sandbox: { enabled: false }, shell: { default: 'powershell' }, web: { search_enabled: true } },
   },
   {
-    id: 'win32-vm',
+    id: 'win32-os',
     platform: 'win32',
     config: {
-      sandbox: { enabled: true, mode: 'workspace-write', backend: 'microsandbox' },
-      shell: { default: 'bash' },
+      sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
+      shell: { default: 'powershell' },
       web: { search_enabled: true },
     },
   },
@@ -292,13 +289,6 @@ export function measureRoles() {
       crewActive: false,
       engineering: false,
     });
-    const codewikiBundle = loadBundle({
-      platform: host.platform,
-      config: host.config,
-      crewActive: false,
-      engineering: false,
-      codewiki: true,
-    });
     const workerBundle = loadBundle({
       platform: host.platform,
       config: { ...host.config, runtime: { crew_session: true } },
@@ -307,7 +297,7 @@ export function measureRoles() {
       workspaceRoot: CREW_WORKER_CWD,
     });
     for (const role of Object.keys(ROLE_TOOL_POLICY)) {
-      pushRole(roles, host, role, role === 'codewiki' ? codewikiBundle : bundle);
+      pushRole(roles, host, role, bundle);
     }
     for (const role of ['coder', 'survey', 'reviewer']) {
       pushRole(roles, host, role, workerBundle, { crewSession: true, idPrefix: `${host.id}:crew-worker` });

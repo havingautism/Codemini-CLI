@@ -114,22 +114,25 @@ function summarizeTestFailure(command, code, stdout, stderr) {
 
   const lines = sanitizePreviewLines([stdout, stderr].filter(Boolean).join('\n'), { maxLineLength: 220 });
   const kept = [];
+  const locations = [];
 
   for (const line of lines) {
     if (
       /^FAIL\b/.test(line) ||
+      /^not ok\b|^✖ (?!failing tests:)/.test(line) ||
       /^Test Suites:/.test(line) ||
       /^Tests:/.test(line) ||
-      /AssertionError|Error:|Expected|expected .* to /i.test(line) ||
-      /^\s*at\b/.test(line) ||
-      /:\d+:\d+\)?$/.test(line)
+      /AssertionError|Error:|Expected|expected .* to |^(?:actual|expected):/i.test(line)
     ) {
       kept.push(line);
+    } else if (/^(?:at|test at)\b/.test(line) || /:\d+:\d+\)?$/.test(line)) {
+      locations.push(line);
     }
   }
 
-  if (kept.length === 0) return '';
-  return [`[test failure: exit ${code ?? 1}]`, ...kept.slice(0, 8)].join('\n');
+  const details = [...new Set([...kept, ...locations])].slice(0, 8);
+  if (details.length === 0) return '';
+  return [`[test failure: exit ${code ?? 1}]`, ...details].join('\n');
 }
 
 function summarizeInstallOutput(command, code, stdout) {

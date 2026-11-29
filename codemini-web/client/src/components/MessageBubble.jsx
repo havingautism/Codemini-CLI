@@ -68,7 +68,7 @@ import {
 } from "@/lib/user-skill-prompt.js";
 import { formatTimestamp } from "../../utils/time.js";
 import { isVisualFeedbackUserMessage } from "@/lib/visual-feedback-message.js";
-import { t } from "../../i18n/index.js";
+import { getLocale, t } from "../../i18n/index.js";
 import {
   hookEventI18nKey,
   isHookSegment,
@@ -178,10 +178,6 @@ const ROLE_STYLES = {
     badge: NEUTRAL_ROLE_BADGE,
     label: "Plan",
   },
-  codewiki: {
-    badge: NEUTRAL_ROLE_BADGE,
-    label: "CodeWiki",
-  },
   system: {
     badge: NEUTRAL_ROLE_BADGE,
     label: "System",
@@ -262,6 +258,7 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
   const runtimeMode = useRuntimeMode();
   const streaming = Boolean(segment.isStreaming);
   const thinkingPhrases = resolveModeHintPhrases("thinking", runtimeMode);
+  const preview = open || streaming ? "" : segment.text.trimStart().split(/\r?\n/, 1)[0];
   useEffect(() => {
     setOpen(pinnedOpen);
   }, [pinnedOpen]);
@@ -274,13 +271,20 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
         onClick={() => setOpen((value) => !value)}
         icon={streaming ? <SessionOrb state="thinking" /> : <Brain size={14} />}
       >
-        {streaming ? (
-          <span className="codemini-shimmer-label">
+        <span className={cn(
+          streaming && "codemini-shimmer-label",
+          preview && "shrink-0",
+        )}>
+          {streaming ? (
             <RotatingStatusLabel phrases={thinkingPhrases} active />
+          ) : t("thought")}
+          {preview ? (getLocale() === "zh" ? "：" : ":") : null}
+        </span>
+        {preview ? (
+          <span className="msg-process-meta__detail min-w-0 truncate text-xs font-normal">
+            {renderInlineMarkdownPreview(preview)}
           </span>
-        ) : (
-          <span>{t("thought")}</span>
-        )}
+        ) : null}
       </DisclosureRowButton>
       {open && (
         <div className="codemini-disclosure-body codemini-thinking-body">

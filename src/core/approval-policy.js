@@ -52,6 +52,7 @@ export function toolRequiresUserApproval({
   );
 
   if (normalizedApprovalMode === 'full_access') return false;
+  if (osSandboxConfining && name === 'run' && normalizedApprovalMode === 'review') return true;
   // Outside the opened project is a soft trust boundary on Windows / when OS sandbox is off.
   // When OS sandbox is confining, the fence already blocks those writes — skip the prompt.
   if (isOutsideWorkspaceMutation && !osSandboxConfining) return true;
@@ -69,9 +70,7 @@ const FILE_MUTATION_TOOLS = new Set([
   'write',
   'commit_write',
   'apply_patch',
-  'delete',
-  'add_code_comment',
-  'update_code_comment'
+  'delete'
 ]);
 
 function pathIsWithin(root, candidate) {
@@ -115,7 +114,10 @@ export function getFileMutationPaths(toolName, args = {}) {
     return [args?.path || args?.file || args?.file_path || args?.target];
   }
   if (name === 'edit') {
-    return [args?.path || args?.ast_target?.path];
+    return [args?.path || args?.file_path || args?.ast_target?.path];
+  }
+  if (name === 'write') {
+    return [args?.path || args?.file_path];
   }
   return [args?.path];
 }

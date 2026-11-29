@@ -13,6 +13,9 @@ import {
 } from '../src/core/git-oplog-change-tracker.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 import { getBuiltinTools } from '../src/core/tools.js';
+import { createNonGitBackupManager } from '../src/core/non-git-backup.js';
+import { runAgentLoop } from '../src/core/agent-loop.js';
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 
 test('non-git file checkpoints use the Web UI change-set contract and undo safely', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-non-git-checkpoint-'));
@@ -131,4 +134,82 @@ test('non-git mutations stop before writing when the backup checkpoint fails', a
     /non-Git checkpoint failed: disk-full/
   );
   await assert.rejects(fs.stat(path.join(root, 'blocked.txt')), { code: 'ENOENT' });
+});
+
+test('sandboxed delete reports a non-Git workspace change without either backup', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-sandbox-delete-'));
+  const config = { sandbox: { enabled: true, mode: 'workspace-write' }, memory: { enabled: false } };
+  const tracker = await createGitOplogChangeTracker({ workspaceRoot: root, sessionId: 'sandbox-delete' });
+  assert.equal(tracker.mode, 'file-oplog');
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  const backupManager = {
+    backupOnce: async () => assert.fail('workspace delete should skip the non-Git checkpoint'),
+  };
+  const tools = getBuiltinTools({ workspaceRoot: root, config, backupManager });
+  t.after(async () => {
+    __setSandboxProbeTestHooks(null);
+    await tools.dispose();
+    closeSqliteDatabasesForTests();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  const target = path.join(root, 'note.txt');
+  await fs.writeFile(target, 'delete me\n');
+  let completions = 0;
+  const events = [];
+  await runAgentLoop({
+    systemPrompt: 'test', userPrompt: 'test', model: 'test-model', config,
+    workspaceRoot: root, approvalMode: 'auto', skipAnalysisNudge: true,
+    toolHandlers: tools.handlers,
+    changeTracker: {
+      begin: (meta) => beginGitOplogCapture(tracker, meta),
+      capture: (scope, meta) => captureGitOplogChanges(tracker, scope, meta),
+    },
+    requestCompletion: async () => completions++ ? { text: 'done' } : {
+      toolCalls: [{ id: 'delete-test', name: 'delete', arguments: JSON.stringify({ path: 'note.txt', file_path: 'note.txt' }) }],
+    },
+    onEvent: (event) => events.push(event),
+  });
+  await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readdir(tracker.patchesDir), []);
+  assert.deepEqual(await fs.readdir(tracker.opsDir), []);
+  const event = events.find((item) => item.type === 'tool:end' && item.name === 'delete');
+  assert.equal(event.fileChange.path, 'note.txt');
+  assert.equal(event.fileChange.action, 'delete');
+  assert.equal(event.fileChange.changeSetId, '');
+});
+
+test('non-Git checkpoints accept workspace-absolute paths for direct and staged writes', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-non-git-absolute-'));
+  const backupManager = await createNonGitBackupManager({ workspaceRoot: root, sessionId: 'absolute-write' });
+  const tools = getBuiltinTools({
+    workspaceRoot: root,
+    sessionId: 'absolute-write',
+    platform: 'win32',
+    config: { sandbox: { enabled: false } },
+    backupManager,
+  });
+  t.after(async () => {
+    await tools.dispose();
+    closeSqliteDatabasesForTests();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  const direct = path.join(root, 'direct.txt');
+  await fs.writeFile(direct, 'original', 'utf8');
+  await tools.handlers.write({ path: direct, content: 'updated', overwrite: true });
+  assert.equal(await fs.readFile(direct, 'utf8'), 'updated');
+  const original = await backupManager.backupOnce('direct.txt');
+  assert.equal(original.reused, true);
+  assert.equal(await fs.readFile(original.backupPath, 'utf8'), 'original');
+
+  const staged = path.join(root, 'staged.txt');
+  const begun = await tools.handlers.begin_write({ path: staged });
+  await tools.handlers.write_chunk({ write_id: begun.write_id, sequence: 0, content: 'staged' });
+  await tools.handlers.commit_write({ write_id: begun.write_id, path: staged, total_chunks: 1 });
+  assert.equal(await fs.readFile(staged, 'utf8'), 'staged');
+  assert.equal((await backupManager.backupOnce('staged.txt')).existed, false);
+
+  const outside = path.join(root, '..', 'outside.txt');
+  assert.deepEqual(await backupManager.backupOnce(outside), { ok: false, reason: 'outside-workspace' });
 });
