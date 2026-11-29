@@ -438,7 +438,7 @@ function Shell() {
       <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
         <SheetContent
           side="left"
-          className="w-[300px] max-w-[86vw] gap-0 border-r p-0 md:hidden"
+          className="w-[272px] max-w-[86vw] gap-0 border-r p-0 md:hidden"
           showCloseButton
         >
           <SheetTitle className="sr-only">{t("brand")}</SheetTitle>

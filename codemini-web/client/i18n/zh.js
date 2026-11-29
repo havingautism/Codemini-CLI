@@ -744,7 +744,6 @@ export const zh = {
   worktreeCrewHint: "Crew 隔离工作树",
   worktreeEmptySessions: "暂无会话",
   worktreeActiveEmpty: "当前新对话",
-  loadMoreProjectHistory: "加载更多历史会话",
   compactTimeNow: "刚刚",
   collapseProject: "折叠项目",
   expandProject: "展开项目",

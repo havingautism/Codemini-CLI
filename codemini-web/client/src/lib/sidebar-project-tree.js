@@ -111,16 +111,17 @@ export function buildProjectWorktreeSections({
   currentView = "chat",
 } = {}) {
   const list = Array.isArray(sessions) ? sessions : [];
+  const normalizedProjectKey = normalizeProjectDirKey(projectKey || projectPath);
   if (!git?.isGit) {
     return {
       isGit: false,
       branch: null,
       worktrees: [],
-      looseSessions: list,
+      looseSessions: list.filter((session) =>
+        normalizeProjectDirKey(session?.projectDir || session?.projectKey) === normalizedProjectKey),
     };
   }
 
-  const normalizedProjectKey = normalizeProjectDirKey(projectKey || projectPath);
   const rawWorktrees = Array.isArray(git.worktrees) && git.worktrees.length > 0
     ? git.worktrees
     : [
@@ -169,8 +170,7 @@ export function buildProjectWorktreeSections({
 
   for (const session of list) {
     const sessionKey = normalizeProjectDirKey(session?.projectDir || session?.projectKey);
-    const target = byKey.get(sessionKey) || primarySection;
-    target.sessions.push(session);
+    byKey.get(sessionKey)?.sessions.push(session);
   }
 
   for (const section of sections) {

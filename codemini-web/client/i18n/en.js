@@ -747,7 +747,6 @@ export const en = {
   worktreeCrewHint: "Crew isolated worktree",
   worktreeEmptySessions: "No sessions yet",
   worktreeActiveEmpty: "Current new chat",
-  loadMoreProjectHistory: "Load more history",
   compactTimeNow: "now",
   collapseProject: "Collapse Project",
   expandProject: "Expand Project",

@@ -22,23 +22,33 @@ function extraKeysForGroup(groupKey, extraDirsByGroup) {
   return raw.map(normalizeProjectDirKey).filter(Boolean);
 }
 
+function getSessionGroupOwners(active, extraDirsByGroup) {
+  const activeKeys = new Set(active.map(normalizeProjectDirKey).filter(Boolean));
+  const owners = new Map([...activeKeys].map((key) => [key, key]));
+  for (const parentKey of activeKeys) {
+    for (const key of extraKeysForGroup(parentKey, extraDirsByGroup)) {
+      if (!owners.has(key)) owners.set(key, parentKey);
+    }
+  }
+  return owners;
+}
+
 export function getSessionGroupPage({
   groupKey,
   active,
   cursor = null,
   projectDirs = sessionProjectDirsFromSqlite(),
   extraDirsByGroup = null,
+  owners = getSessionGroupOwners(active, extraDirsByGroup),
 }) {
   const key = groupKey === GENERAL_SESSION_GROUP ? groupKey : normalizeProjectDirKey(groupKey);
-  if (key !== GENERAL_SESSION_GROUP && !active.some((dir) => normalizeProjectDirKey(dir) === key)) {
+  const owner = key === GENERAL_SESSION_GROUP ? key : owners.get(key);
+  if (!owner) {
     return { sessions: [], hasMore: false, nextCursor: null };
   }
-  const allowedKeys = key === GENERAL_SESSION_GROUP
-    ? null
-    : new Set([key, ...extraKeysForGroup(key, extraDirsByGroup)]);
   const dirs = projectDirs.filter((dir) => key === GENERAL_SESSION_GROUP
     ? isGeneralWorkspaceProjectDir(dir)
-    : !isGeneralWorkspaceProjectDir(dir) && allowedKeys.has(normalizeProjectDirKey(dir)));
+    : !isGeneralWorkspaceProjectDir(dir) && normalizeProjectDirKey(dir) === key);
   const page = listSessionPageFromSqlite({ projectDirs: dirs, limit: key === GENERAL_SESSION_GROUP ? 10 : 5, cursor });
   return {
     ...page,
@@ -47,7 +57,7 @@ export function getSessionGroupPage({
       ...session,
       scheduledTask: Boolean(session.scheduledStatus),
       projectKey: normalizeProjectDirKey(session.projectDir),
-      groupKey: key,
+      groupKey: owner,
       isGeneral: key === GENERAL_SESSION_GROUP,
     })),
   };
@@ -55,11 +65,12 @@ export function getSessionGroupPage({
 
 export function getSessionSidebarSnapshot(active, { extraDirsByGroup = null } = {}) {
   const projectDirs = sessionProjectDirsFromSqlite();
-  const keys = [...new Set([GENERAL_SESSION_GROUP, ...active.map(normalizeProjectDirKey)])];
+  const owners = getSessionGroupOwners(active, extraDirsByGroup);
+  const keys = [GENERAL_SESSION_GROUP, ...owners.keys()];
   const pages = {};
   const sessions = [];
   for (const groupKey of keys) {
-    const page = getSessionGroupPage({ groupKey, active, projectDirs, extraDirsByGroup });
+    const page = getSessionGroupPage({ groupKey, projectDirs, owners });
     pages[groupKey] = { hasMore: page.hasMore, nextCursor: page.nextCursor };
     sessions.push(...page.sessions);
   }
@@ -68,19 +79,11 @@ export function getSessionSidebarSnapshot(active, { extraDirsByGroup = null } = 
 }
 
 export function searchSessionSidebar({ active, query, cursor = null, extraDirsByGroup = null }) {
-  const activeKeys = new Set(active.map(normalizeProjectDirKey));
-  const extraToParent = new Map();
-  for (const parentKey of activeKeys) {
-    for (const extraKey of extraKeysForGroup(parentKey, extraDirsByGroup)) {
-      if (!activeKeys.has(extraKey) && !extraToParent.has(extraKey)) {
-        extraToParent.set(extraKey, parentKey);
-      }
-    }
-  }
+  const owners = getSessionGroupOwners(active, extraDirsByGroup);
   const projectDirs = sessionProjectDirsFromSqlite().filter((dir) => {
     if (isGeneralWorkspaceProjectDir(dir)) return true;
     const key = normalizeProjectDirKey(dir);
-    return activeKeys.has(key) || extraToParent.has(key);
+    return owners.has(key);
   });
   const page = listSessionPageFromSqlite({ projectDirs, searchQuery: query, limit: 30, cursor });
   return {
@@ -93,7 +96,7 @@ export function searchSessionSidebar({ active, query, cursor = null, extraDirsBy
         ...session,
         scheduledTask: Boolean(session.scheduledStatus),
         projectKey,
-        groupKey: isGeneral ? GENERAL_SESSION_GROUP : (extraToParent.get(projectKey) || projectKey),
+        groupKey: isGeneral ? GENERAL_SESSION_GROUP : owners.get(projectKey),
         isGeneral,
       };
     }),

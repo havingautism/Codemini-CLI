@@ -1470,20 +1470,30 @@ export function AppProvider({ children }) {
     const promise = (async () => {
       try {
         const result = await api.fetchSessionPage(groupKey, page.nextCursor);
-        setState((prev) => ({ ...prev, sessions: mergeSessionPage(prev.sessions, result.sessions),
-          sessionPages: { ...prev.sessionPages, [groupKey]: { hasMore: result.hasMore,
-            nextCursor: result.nextCursor, expanded: true, loading: false, error: false } } }));
-        loadGitBatch(result.sessions);
+        setState((prev) => {
+          if (!prev.sessionPages[groupKey]?.loading) return prev;
+          return {
+            ...prev,
+            sessions: mergeSessionPage(prev.sessions, result.sessions),
+            sessionPages: {
+              ...prev.sessionPages,
+              [groupKey]: {
+                hasMore: result.hasMore, nextCursor: result.nextCursor,
+                expanded: true, loading: false, error: false,
+              },
+            },
+          };
+        });
         return result.sessions.length;
       } catch {
-        setState((prev) => ({ ...prev, sessionPages: { ...prev.sessionPages,
+        setState((prev) => !prev.sessionPages[groupKey]?.loading ? prev : ({ ...prev, sessionPages: { ...prev.sessionPages,
           [groupKey]: { ...prev.sessionPages[groupKey], loading: false, error: true } } }));
         return null;
       } finally { sessionPagePromisesRef.current.delete(groupKey); }
     })();
     sessionPagePromisesRef.current.set(groupKey, promise);
     return promise;
-  }, [loadGitBatch]);
+  }, []);
 
   const loadSkills = useCallback(async ({ isAlive = () => true } = {}) => {
     try {

@@ -944,6 +944,7 @@ export function Sidebar({
       } else {
         setPendingRemoveWorktree(null);
       }
+      await onRefreshSessions?.({ force: true });
       if (wasActive && projectDir) {
         await onOpenProject?.(projectDir, {
           view: "chat",
@@ -951,7 +952,6 @@ export function Sidebar({
           activateProject: true,
         });
       }
-      await onRefreshSessions?.({ force: true });
     } catch (err) {
       if (err?.dirty) {
         setRemoveWorktreeNeedsForce(true);
@@ -964,12 +964,16 @@ export function Sidebar({
     }
   };
 
-  const loadMoreWorktreeSessions = (worktreeKey, total) => {
+  const loadMoreWorktreeSessions = async (worktreeKey, total, limit) => {
+    if (limit + PROJECT_SESSION_PREVIEW_LIMIT > total && sessionPages[worktreeKey]?.hasMore) {
+      const added = await onLoadMoreSessions?.(worktreeKey);
+      if (added == null) return;
+    }
     setWorktreeSessionLimits((prev) => {
       const current = prev[worktreeKey] || PROJECT_SESSION_PREVIEW_LIMIT;
       return {
         ...prev,
-        [worktreeKey]: Math.min(current + PROJECT_SESSION_PREVIEW_LIMIT, total),
+        [worktreeKey]: current + PROJECT_SESSION_PREVIEW_LIMIT,
       };
     });
   };
@@ -990,9 +994,8 @@ export function Sidebar({
   };
 
   return (
-    <aside className="codemini-sidebar h-full w-[288px] shrink-0 flex flex-col" aria-label={t("brand")}>
-      {/* Fixed top action buttons */}
-      <GlideMenu className="codemini-sidebar-actions shrink-0 px-2.5 pt-2.5 flex flex-col gap-0.5">
+    <aside className="codemini-sidebar h-full w-full shrink-0 flex flex-col md:w-[272px]" aria-label={t("brand")}>
+      <div className="shrink-0 px-2.5 pt-2.5">
         <div className="mb-1.5 flex h-9 items-center gap-2 px-2">
           <img
             src="/logos/codemini_logo.png"
@@ -1015,128 +1018,32 @@ export function Sidebar({
             </button>
           ) : null}
         </div>
-        <button
-          data-menu-row
-          className="codemini-sidebar-action codemini-sidebar-action--new w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px] text-(--text-primary)"
-          onClick={openGeneralNewSession}
-        >
-          <Plus
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("newChat")}</span>
-        </button>
-
-        <button
-          data-menu-row
-          className={cn(
-            "codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px]",
-            currentView === "scrapbook" ? "bg-(--bg-active) text-(--text-primary)" : "text-(--text-primary)",
-          )}
-          onClick={onOpenScrapbook}
-        >
-          <Notebook
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("scrapbook")}</span>
-        </button>
-        <button
-          data-menu-row
-          className={cn(
-            "codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px]",
-            currentView === "research" ? "bg-(--bg-active) text-(--text-primary)" : "text-(--text-primary)",
-          )}
-          onClick={onOpenResearch}
-        >
-          <Compass
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("deepResearch")}</span>
-        </button>
-
-        <button
-          data-menu-row
-          className={cn(
-            "codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px] text-(--text-primary)",
-            currentView === "scheduled-tasks" && "bg-(--bg-active)",
-          )}
-          onClick={onOpenScheduledTasks}
-        >
-          <Clock size={15} strokeWidth={2} className="text-(--text-secondary) shrink-0" />
-          <span className="truncate">{t("scheduledTasks")}</span>
-        </button>
+        <div className="codemini-sidebar-actions grid grid-cols-3 auto-rows-fr gap-1">
+          {[
+            { label: "newChat", Icon: Plus, onClick: openGeneralNewSession },
+            { label: "scrapbook", Icon: Notebook, onClick: onOpenScrapbook, view: "scrapbook" },
+            { label: "deepResearch", Icon: Compass, onClick: onOpenResearch, view: "research" },
+            { label: "scheduledTasks", Icon: Clock, onClick: onOpenScheduledTasks, view: "scheduled-tasks" },
+            { label: "skills", Icon: Hammer, onClick: onOpenSkills },
+            { label: "mcp", Icon: PlugsConnected, onClick: onOpenMcp },
+            { label: "hooks", Icon: Lightning, onClick: onOpenHooks },
+            { label: "souls", Icon: MaskHappy, onClick: onOpenSouls },
+            { label: "memory", Icon: Brain, onClick: onOpenMemory },
+          ].map(({ label, Icon, onClick, view }) => (
+            <button
+              key={label}
+              type="button"
+              aria-current={view && currentView === view ? "page" : undefined}
+              className="codemini-sidebar-action"
+              onClick={onClick}
+            >
+              <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+              <span>{t(label)}</span>
+            </button>
+          ))}
+        </div>
         <Separator className="mx-2 my-2 bg-(--border-default)/40" />
-
-        <button
-          data-menu-row
-          className="codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px] text-(--text-primary)"
-          onClick={onOpenSkills}
-        >
-          <Hammer
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("skills")}</span>
-        </button>
-
-        <button
-          data-menu-row
-          className="codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px] text-(--text-primary)"
-          onClick={onOpenMcp}
-        >
-          <PlugsConnected
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("mcp")}</span>
-        </button>
-
-        <button
-          data-menu-row
-          className="codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px] text-(--text-primary)"
-          onClick={onOpenHooks}
-        >
-          <Lightning
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("hooks")}</span>
-        </button>
-
-        <button
-          data-menu-row
-          className="codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px] text-(--text-primary)"
-          onClick={onOpenSouls}
-        >
-          <MaskHappy
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("souls")}</span>
-        </button>
-        <button
-          data-menu-row
-          className="codemini-sidebar-action w-full border-0 bg-transparent flex items-center gap-2.5 h-9 px-2.5 rounded-lg cursor-pointer text-left text-[13px] text-(--text-primary)"
-          onClick={onOpenMemory}
-        >
-          <Brain
-            size={15}
-            strokeWidth={2}
-            className="text-(--text-secondary) shrink-0"
-          />
-          <span className="truncate">{t("memory")}</span>
-        </button>
-        <Separator className="mx-2 my-2 bg-(--border-default)/40" />
-      </GlideMenu>
+      </div>
 
       <SidebarSessionSearch
         currentSessionId={currentSessionId}
@@ -1229,9 +1136,6 @@ export function Sidebar({
             const hasMoreNonGitSessions =
               projectSessionLimit < projectSessions.length ||
               Boolean(sessionPages[projectKey]?.hasMore);
-            const hasMoreServerHistory = Boolean(
-              sessionPages[projectKey]?.hasMore,
-            );
             const renderLoadMoreButton = (className) =>
               hasMoreNonGitSessions ? (
                 <button
@@ -1398,8 +1302,9 @@ export function Sidebar({
                             0,
                             wtLimit,
                           );
+                          const wtPage = sessionPages[worktree.key];
                           const hasMoreWtSessions =
-                            worktree.sessions.length > wtLimit;
+                            worktree.sessions.length > wtLimit || wtPage?.hasMore;
                           return (
                             <div
                               key={worktree.key}
@@ -1548,7 +1453,7 @@ export function Sidebar({
                                   </span>
                                 </div>
                               ) : null}
-                              {visibleWtSessions.length > 0 ? (
+                              {visibleWtSessions.length > 0 || hasMoreWtSessions ? (
                                 <GlideMenu className="mt-1 flex flex-col gap-0.5 pl-1.5">
                                   {visibleWtSessions.map((session) => (
                                     <ProjectSessionRow
@@ -1568,15 +1473,19 @@ export function Sidebar({
                                     <button
                                       type="button"
                                       data-menu-row
+                                      disabled={wtPage?.loading}
                                       className="h-[26px] w-full rounded-md border-0 bg-transparent pl-[26px] pr-1.5 text-left text-[11.5px] font-medium text-(--text-muted) cursor-pointer hover:text-(--text-primary)"
                                       onClick={() =>
                                         loadMoreWorktreeSessions(
                                           worktree.key,
                                           worktree.sessions.length,
+                                          wtLimit,
                                         )
                                       }
                                     >
-                                      {t("showMoreSessions")}
+                                      {wtPage?.loading ? <Spinner className="size-3" /> : t(
+                                        wtPage?.error ? "loadMoreSessionsError" : "showMoreSessions",
+                                      )}
                                     </button>
                                   ) : null}
                                 </GlideMenu>
@@ -1590,24 +1499,6 @@ export function Sidebar({
                             </div>
                           );
                         })}
-                        {hasMoreServerHistory ? (
-                          <button
-                            type="button"
-                            disabled={sessionPages[projectKey]?.loading}
-                            className="h-[26px] w-full rounded-md border-0 bg-transparent px-2 text-left text-[11.5px] font-medium text-(--text-muted) cursor-pointer hover:text-(--text-primary)"
-                            onClick={() => onLoadMoreSessions?.(projectKey)}
-                          >
-                            {sessionPages[projectKey]?.loading ? (
-                              <Spinner className="size-3" />
-                            ) : (
-                              t(
-                                sessionPages[projectKey]?.error
-                                  ? "loadMoreSessionsError"
-                                  : "loadMoreProjectHistory",
-                              )
-                            )}
-                          </button>
-                        ) : null}
                       </>
                     ) : (
                       <GlideMenu className="flex flex-col gap-0.5 pl-1">

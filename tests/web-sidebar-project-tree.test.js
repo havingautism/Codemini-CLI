@@ -225,8 +225,7 @@ test('buildWorktreeParentMap and buildProjectWorktreeSections group sessions cle
   assert.equal(primary.title, 'checkout-flow-v2');
   assert.equal(primary.branchLabel, 'feature/checkout-flow-v2');
   assert.equal(primary.hasRunning, true);
-  // s1 belongs to primary; s4 (removed worktree) falls back to primary.
-  assert.deepEqual(primary.sessions.map((s) => s.id), ['s1', 's4']);
+  assert.deepEqual(primary.sessions.map((s) => s.id), ['s1']);
 
   assert.equal(linked.key, 'e:/Projects/eu-promo');
   assert.equal(linked.isActive, true);
@@ -281,17 +280,16 @@ test('session pagination, search, and merge retain linked worktree sessions unde
   assert.deepEqual(searched.sessions.map((s) => s.id), ['wt-s1']);
   assert.equal(searched.sessions[0].groupKey, 'e:/repo');
 
-  // mergeSessionPage preserves worktree sessions whose groupKey is in allowed groupKeys.
-  const merged = mergeSessionPage(snapshot.sessions, [], ['e:/repo']);
+  const merged = mergeSessionPage(snapshot.sessions, [], Object.keys(snapshot.pages));
   assert.deepEqual(merged.map((s) => s.id), ['wt-s1', 'main-s1']);
 
-  // Runtime API wires resolveProjectWorktreeDirs cleanly.
+  let currentWorktrees = extraDirsByGroup;
   const handle = createWebRuntimeApi({
     pool: { getSessionState: () => null },
     ensureSession: async () => {},
     loadActiveProjects: async () => ({ active }),
     listSessions: async () => [],
-    resolveProjectWorktreeDirs: async () => extraDirsByGroup,
+    resolveProjectWorktreeDirs: async () => currentWorktrees,
   });
   let status;
   let data;
@@ -302,6 +300,37 @@ test('session pagination, search, and merge retain linked worktree sessions unde
   await handle({ method: 'GET', url: '/api/sessions/sidebar', headers: {} }, res);
   assert.equal(status, 200);
   assert.deepEqual(data.sessions.map((s) => s.id), ['wt-s1', 'main-s1']);
+
+  for (let i = 2; i <= 6; i++) {
+    const stamp = `2026-11-28T00:0${i}:00.000Z`;
+    insert.run(`wt-s${i}`, stamp, stamp, 'Worktree', 'e:/repo-wt', 'gpt-5.4', 1);
+    if (i < 6) insert.run(`main-s${i}`, stamp, stamp, 'Main', 'e:/repo', 'gpt-5.4', 1);
+  }
+  await handle({ method: 'GET', url: '/api/sessions/sidebar', headers: {} }, res);
+  const beforeRemoval = data;
+  assert.equal(beforeRemoval.pages['e:/repo'].hasMore, false);
+  assert.equal(beforeRemoval.pages['e:/repo-wt'].hasMore, true);
+  assert.equal(beforeRemoval.sessions.filter((session) => session.projectKey === 'e:/repo').length, 5);
+  const worktreePageUrl = `/api/sessions/page?groupKey=e%3A%2Frepo-wt&cursor=${beforeRemoval.pages['e:/repo-wt'].nextCursor}`;
+  await handle({ method: 'GET', url: worktreePageUrl, headers: {} }, res);
+  assert.deepEqual(data.sessions.map((session) => session.id), ['wt-s1']);
+  assert.equal(data.hasMore, false);
+  const expanded = mergeSessionPage(beforeRemoval.sessions, data.sessions);
+
+  const older = '2026-11-28T00:00:00.000Z';
+  insert.run('main-older', older, older, 'Older', 'e:/repo', 'gpt-5.4', 1);
+  currentWorktrees = {};
+  await handle({ method: 'GET', url: '/api/sessions/sidebar', headers: {} }, res);
+  assert.equal(data.pages['e:/repo-wt'], undefined);
+  assert.equal(data.pages['e:/repo'].hasMore, true);
+  const refreshed = mergeSessionPage(expanded, data.sessions, Object.keys(data.pages));
+  assert.deepEqual(refreshed.map((session) => session.id), ['main-s5', 'main-s4', 'main-s3', 'main-s2', 'main-s1']);
+  const mainPageUrl = `/api/sessions/page?groupKey=e%3A%2Frepo&cursor=${data.pages['e:/repo'].nextCursor}`;
+  await handle({ method: 'GET', url: mainPageUrl, headers: {} }, res);
+  assert.deepEqual(data.sessions.map((session) => session.id), ['main-older']);
+  await handle({ method: 'GET', url: worktreePageUrl, headers: {} }, res);
+  assert.deepEqual(data, { sessions: [], hasMore: false, nextCursor: null });
+  assert.equal(db.prepare("SELECT count(*) AS count FROM sessions WHERE id LIKE 'wt-%'").get().count, 6);
 });
 
 test('sanitizeWorktreeFolderName normalizes slashes, invalid chars, and Windows reserved names', () => {
