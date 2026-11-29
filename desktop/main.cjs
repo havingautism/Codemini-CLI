@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, nativeTheme, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -125,7 +125,12 @@ async function startServer() {
   return buildLoginUrl(`http://127.0.0.1:${port}`, token);
 }
 
+function windowControlsOverlay(dark) {
+  return { height: 32, color: '#00000000', symbolColor: dark ? '#ededed' : '#252525' };
+}
+
 function createWindow(url) {
+  const customTitleBar = process.platform === 'win32';
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -135,6 +140,10 @@ function createWindow(url) {
     title: 'Codemini',
     backgroundColor: '#fafafa',
     autoHideMenuBar: true,
+    ...(customTitleBar ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: windowControlsOverlay(nativeTheme.shouldUseDarkColors),
+    } : {}),
     icon: path.join(appRoot(), 'codemini-web', 'codemini_logo.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -143,6 +152,17 @@ function createWindow(url) {
       sandbox: true,
     },
   });
+  if (customTitleBar) {
+    const window = mainWindow;
+    const origin = new URL(url).origin;
+    window.webContents.ipc.on('desktop:titlebar-theme', (event, theme) => {
+      const frame = event.senderFrame;
+      if (!frame || frame !== window.webContents.mainFrame || frame.origin !== origin) return;
+      if (theme === 'dark' || theme === 'light') {
+        window.setTitleBarOverlay(windowControlsOverlay(theme === 'dark'));
+      }
+    });
+  }
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('close', (event) => {
     if (shuttingDown || !tray) return;

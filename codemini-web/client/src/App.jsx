@@ -8,6 +8,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { installScrollEdgeObserver } from "@/lib/scroll-fade.js";
 import { createRoot } from "react-dom/client";
@@ -197,6 +198,16 @@ class ErrorBoundary extends Component {
 
 const EMPTY_AGENT_COMMANDS = [];
 
+function subscribeToWindowControls(callback) {
+  const overlay = navigator.windowControlsOverlay;
+  overlay?.addEventListener("geometrychange", callback);
+  return () => overlay?.removeEventListener("geometrychange", callback);
+}
+
+function windowControlsVisible() {
+  return navigator.windowControlsOverlay?.visible === true;
+}
+
 function useAgentCommandList(sessionId, revision) {
   const [snapshot, setSnapshot] = useState(null);
   useEffect(() => {
@@ -214,6 +225,7 @@ function Shell() {
   const [composerDraftStore] = useState(createComposerDraftStore);
   const composerInputRef = useRef(null);
   const { state, actions } = useApp();
+  const desktopTitleBar = useSyncExternalStore(subscribeToWindowControls, windowControlsVisible);
   const approvalRequest = interactiveRequestForSession(state, "approval");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [activateProject, setActivateProject] = useState({ dir: "", token: 0 });
@@ -421,6 +433,7 @@ function Shell() {
         onRegenerateSessionTitle={actions.regenerateSessionTitle}
         onDeleteSession={actions.deleteSession}
         onCollapseSidebar={handleCollapseSidebar}
+        hideHeader={desktopTitleBar}
         currentProjectDir={state.runtimeState?.cwd || ""}
         isGeneral={state.isGeneral}
         activateProjectDir={activateProject.dir}
@@ -429,7 +442,26 @@ function Shell() {
   );
 
   return (
-    <div className="codemini-app-shell flex h-screen overflow-hidden text-(--text-primary)">
+    <div className="codemini-app-shell flex h-screen flex-col overflow-hidden text-(--text-primary)">
+      {desktopTitleBar ? (
+        <div className="codemini-desktop-titlebar">
+          <div className="codemini-desktop-titlebar-inner">
+            <img src="/logos/codemini_logo.png" alt="" draggable={false} />
+            <span className="truncate">{t("brand")}</span>
+            <button
+              type="button"
+              className="codemini-desktop-sidebar-toggle"
+              aria-label={t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar")}
+              title={t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar")}
+              aria-expanded={!sidebarCollapsed}
+              onClick={() => setSidebarCollapsedAndPersist(!sidebarCollapsed)}
+            >
+              <SidebarSimple size={15} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1">
       {!sidebarCollapsed ? (
         <div className="hidden md:flex h-full shrink-0 py-2 pl-2 pr-0">
           {sidebar}
@@ -458,7 +490,7 @@ function Shell() {
               >
                 <List size={17} />
               </button>
-              {sidebarCollapsed ? (
+              {sidebarCollapsed && !desktopTitleBar ? (
                 <button
                   type="button"
                   className="hidden size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:inline-flex"
@@ -506,7 +538,7 @@ function Shell() {
               >
                 <List size={17} />
               </button>
-              {sidebarCollapsed ? (
+              {sidebarCollapsed && !desktopTitleBar ? (
                 <button
                   type="button"
                   className="hidden size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:inline-flex"
@@ -536,7 +568,7 @@ function Shell() {
               >
                 <List size={17} />
               </button>
-              {sidebarCollapsed ? (
+              {sidebarCollapsed && !desktopTitleBar ? (
                 <button
                   type="button"
                   className="hidden size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:inline-flex"
@@ -569,7 +601,7 @@ function Shell() {
                 >
                   <List size={17} />
                 </button>
-                {sidebarCollapsed ? (
+                {sidebarCollapsed && !desktopTitleBar ? (
                   <button
                     type="button"
                     className="hidden md:inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)"
@@ -815,6 +847,8 @@ function Shell() {
             ) : null}
           </div>
         )}
+      </div>
+
       </div>
 
       <ApprovalDialog

@@ -448,6 +448,7 @@ export function Sidebar({
   onRegenerateSessionTitle,
   onDeleteSession,
   onCollapseSidebar,
+  hideHeader = false,
   currentProjectDir = "",
   isGeneral = false,
   activateProjectDir = "",
@@ -996,7 +997,7 @@ export function Sidebar({
   return (
     <aside className="codemini-sidebar h-full w-full shrink-0 flex flex-col md:w-[272px]" aria-label={t("brand")}>
       <div className="shrink-0 px-2.5 pt-2.5">
-        <div className="mb-1.5 flex h-9 items-center gap-2 px-2">
+        {!hideHeader ? <div className="mb-1.5 flex h-9 items-center gap-2 px-2">
           <img
             src="/logos/codemini_logo.png"
             alt=""
@@ -1017,7 +1018,7 @@ export function Sidebar({
               <SidebarSimple size={15} />
             </button>
           ) : null}
-        </div>
+        </div> : null}
         <div className="codemini-sidebar-actions grid grid-cols-3 auto-rows-fr gap-1">
           {[
             { label: "newChat", Icon: Plus, onClick: openGeneralNewSession },

@@ -115,6 +115,58 @@ textarea, input {
 }
 
 /* Sidebar Nav: one sliding highlight per group, using the active palette. */
+.codemini-desktop-titlebar {
+  flex: none;
+  block-size: env(titlebar-area-height, 32px);
+  padding-inline-start: env(titlebar-area-x, 0px);
+  border-block-end: 1px solid var(--line);
+  user-select: none;
+}
+
+.codemini-desktop-titlebar-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: env(titlebar-area-width, 100%);
+  block-size: 100%;
+  padding-inline: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  app-region: drag;
+}
+
+.codemini-desktop-titlebar-inner img {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.codemini-desktop-sidebar-toggle {
+  display: grid;
+  width: 28px;
+  height: 26px;
+  flex: none;
+  margin-inline-start: 4px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  app-region: no-drag;
+}
+
+.codemini-desktop-sidebar-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.codemini-desktop-sidebar-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
 .codemini-sidebar {
   --sidebar-row-radius: 8px;
 }

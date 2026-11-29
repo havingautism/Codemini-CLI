@@ -84,12 +84,16 @@ test('closing or reopening the desktop window preserves the server until quittin
   const electron = {
     app,
     BrowserWindow: class extends EventEmitter {
-      constructor() {
+      constructor(options) {
         super();
         window = this;
-        this.webContents = { setWindowOpenHandler() {}, on() {} };
+        this.options = options;
+        this.webContents = { setWindowOpenHandler() {}, on() {}, ipc: new EventEmitter() };
       }
-      loadURL() {}
+      loadURL(url) {
+        this.webContents.mainFrame = { origin: new URL(url).origin };
+      }
+      setTitleBarOverlay(overlay) { this.overlay = overlay; }
       show() { this.visible = true; }
       hide() { this.visible = false; }
       focus() { this.focused = true; }
@@ -99,6 +103,7 @@ test('closing or reopening the desktop window preserves the server until quittin
     },
     dialog: { showErrorBox(_title, message) { assert.fail(message); } },
     nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+    nativeTheme: { shouldUseDarkColors: false },
     Menu: { buildFromTemplate: (items) => items },
     Tray: class extends EventEmitter {
       constructor() { super(); tray = this; }
@@ -124,8 +129,17 @@ test('closing or reopening the desktop window preserves the server until quittin
     __dirname: path.join(root, 'desktop'),
     setTimeout,
     clearTimeout,
+    URL,
   });
   await startup;
+  assert.equal(window.options.titleBarStyle, 'hidden');
+  assert.equal(window.options.titleBarOverlay.height, 32);
+  assert.equal(window.options.titleBarOverlay.color, '#00000000');
+  const frame = window.webContents.mainFrame;
+  window.webContents.ipc.emit('desktop:titlebar-theme', { senderFrame: { ...frame } }, 'dark');
+  assert.equal(window.overlay, undefined);
+  window.webContents.ipc.emit('desktop:titlebar-theme', { senderFrame: frame }, 'dark');
+  assert.equal(window.overlay.symbolColor, '#ededed');
   window.emit('ready-to-show');
   assert.equal(closeWindow(), true);
   assert.equal(window.visible, false);
