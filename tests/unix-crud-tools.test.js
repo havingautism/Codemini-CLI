@@ -201,6 +201,26 @@ test('OS confinement command tool keeps host paths', () => {
   );
 });
 
+test('PowerShell Node test failures retain assertion details in the tool output', () => {
+  const bundle = getBuiltinTools({ workspaceRoot: process.cwd(), config: {}, platform: 'win32' });
+  const stdout = [
+    '✖ empty average (0.7ms)',
+    'ℹ tests 1', 'ℹ suites 0', 'ℹ pass 0', 'ℹ fail 1',
+    'ℹ cancelled 0', 'ℹ skipped 0', 'ℹ todo 0', 'ℹ duration_ms 68',
+    '', '✖ failing tests:', '', 'test at probe.test.cjs:1:21',
+    '✖ empty average (0.7ms)',
+    '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+    '', '  NaN !== null', '',
+    ...Array.from({ length: 8 }, (_, index) => `    at stackFrame${index} (node:internal/test_runner/test:1:1)`),
+    '    actual: NaN,', '    expected: null,',
+  ].join('\n');
+  const formatted = bundle.formatters.Powershell({ command: 'node --test probe.test.cjs', code: 1, stdout });
+  assert.match(formatted, /\[test failure: exit 1\]/);
+  assert.match(formatted, /AssertionError/);
+  assert.match(formatted, /actual: NaN/);
+  assert.match(formatted, /expected: null/);
+});
+
 test('Windows OS sandbox keeps staged writes and defers search tools', () => {
   const bundle = getBuiltinTools({
     workspaceRoot: process.cwd(),
