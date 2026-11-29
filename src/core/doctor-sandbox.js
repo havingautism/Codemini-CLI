@@ -1,22 +1,22 @@
 import fs from 'node:fs';
-import path from 'node:path';
-import { createRequire } from 'node:module';
-import { spawnSync } from 'node:child_process';
-import { resolveSandboxPolicy } from './sandbox-policy.js';
+import { normalizeSandboxNetwork, resolveSandboxPolicy } from './sandbox-policy.js';
+import {
+  inspectWindowsSandboxDeps,
+  linuxBwrapReady,
+  linuxLandlockReady,
+} from './sandbox-probe.js';
 
-const require = createRequire(import.meta.url);
+const OPERATIONS_HINT = 'see OPERATIONS.md (OS sandbox setup)';
+const WINDOWS_INSTALL_CMD = 'npx @anthropic-ai/sandbox-runtime windows-install';
 
-const MICROSANDBOX_DOCTOR_TIMEOUT_MS = 90_000;
-const OPERATIONS_HINT = 'see OPERATIONS.md (Microsandbox troubleshooting)';
-
-export function shouldCheckMicrosandbox(config = {}, { cwd = process.cwd(), platform = process.platform } = {}) {
+export function shouldCheckOsSandbox(config = {}, { cwd = process.cwd(), platform = process.platform } = {}) {
   const policy = resolveSandboxPolicy({ config, cwd, platform });
-  return policy.enabled && policy.backend === 'vm';
+  return policy.enabled || policy.hostFallback === true;
 }
 
 export function describeSandboxDoctorSkip(config = {}, { cwd = process.cwd(), platform = process.platform } = {}) {
   const policy = resolveSandboxPolicy({ config, cwd, platform });
-  if (!policy.enabled) {
+  if (!policy.enabled && !policy.hostFallback) {
     const mode = String(config?.sandbox?.mode || policy.mode || '').trim();
     if (mode === 'danger-full-access') {
       return 'sandbox disabled (danger-full-access mode)';
@@ -27,83 +27,64 @@ export function describeSandboxDoctorSkip(config = {}, { cwd = process.cwd(), pl
     }
     return 'sandbox disabled';
   }
-  if (policy.backend === 'os') {
-    const kind = policy.platform === 'darwin' ? 'Seatbelt' : 'Landlock';
-    return `using OS confinement (${kind})`;
-  }
   return '';
 }
 
 export function describeSandboxDoctorUnavailable(config = {}, { cwd = process.cwd(), platform = process.platform } = {}) {
   const policy = resolveSandboxPolicy({ config, cwd, platform });
   if (policy.platform === 'win32') {
-    return 'msb binary not found and Windows has no Landlock/Seatbelt fallback; set sandbox.enabled false or install Microsandbox; see OPERATIONS.md';
+    return `Windows OS sandbox not installed; run \`${WINDOWS_INSTALL_CMD}\` once or set sandbox.enabled false; ${OPERATIONS_HINT}`;
   }
-  return 'no usable sandbox backend; see OPERATIONS.md';
+  return `no usable OS sandbox backend; ${OPERATIONS_HINT}`;
 }
 
-function commandExists(command) {
-  const probe = process.platform === 'win32' ? 'where' : 'which';
-  const result = spawnSync(probe, [command], { stdio: 'ignore' });
-  return result.status === 0;
-}
-
-export function resolveMicrosandboxDoctorCommand({
-  execPath = process.execPath,
-  existsSync = fs.existsSync,
+export async function checkOsSandboxDoctor({
+  config = {},
+  platform = process.platform,
+  inspectWindowsSandboxDepsFn = inspectWindowsSandboxDeps,
+  linuxBwrapReadyFn = linuxBwrapReady,
+  linuxLandlockReadyFn = linuxLandlockReady,
+  existsSyncFn = fs.existsSync,
 } = {}) {
-  try {
-    const entry = require.resolve('microsandbox');
-    const bin = path.join(path.dirname(entry), '..', 'bin', 'microsandbox.cjs');
-    if (existsSync(bin)) {
-      return { command: execPath, args: [bin, 'doctor'], label: 'microsandbox doctor' };
+  if (platform === 'darwin') {
+    if (existsSyncFn('/usr/bin/sandbox-exec')) {
+      return { ok: true, reason: 'macOS Seatbelt (/usr/bin/sandbox-exec) ready' };
     }
-  } catch {}
-
-  if (commandExists('msb')) {
-    return { command: 'msb', args: ['doctor'], label: 'msb doctor' };
-  }
-  if (commandExists('microsandbox')) {
-    return { command: 'microsandbox', args: ['doctor'], label: 'microsandbox doctor' };
-  }
-  return { command: 'npx', args: ['microsandbox', 'doctor'], label: 'npx microsandbox doctor' };
-}
-
-function summarizeDoctorOutput(stdout = '', stderr = '', status = 1) {
-  const output = [stdout, stderr]
-    .map((chunk) => String(chunk || '').trim())
-    .filter(Boolean)
-    .join('\n')
-    .trim();
-  if (!output) return `exit ${status}`;
-  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  return lines.slice(-2).join(' | ') || `exit ${status}`;
-}
-
-export async function checkMicrosandboxDoctor({
-  commandSpec,
-  spawnFn = spawnSync,
-  timeoutMs = MICROSANDBOX_DOCTOR_TIMEOUT_MS,
-} = {}) {
-  const spec = commandSpec ?? resolveMicrosandboxDoctorCommand();
-  const result = spawnFn(spec.command, spec.args, {
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    env: process.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-
-  if (result?.error) {
-    const message = result.error.code === 'ETIMEDOUT'
-      ? `timed out after ${timeoutMs}ms`
-      : result.error.message;
-    return { ok: false, reason: `${message}; ${OPERATIONS_HINT}` };
+    return { ok: false, reason: `macOS Seatbelt (/usr/bin/sandbox-exec) not found; ${OPERATIONS_HINT}` };
   }
 
-  const status = Number.isInteger(result?.status) ? result.status : 1;
-  const summary = summarizeDoctorOutput(result?.stdout, result?.stderr, status);
-  if (status === 0) {
-    return { ok: true, reason: summary || `${spec.label} passed` };
+  if (platform === 'win32') {
+    const deps = inspectWindowsSandboxDepsFn({ overridePath: config?.sandbox?.srt_win_path });
+    if (deps?.ready) {
+      return { ok: true, reason: 'Windows OS sandbox (srt-win) ready' };
+    }
+    const firstError = String(deps?.errors?.[0] || '').split(/\r?\n/)[0].trim();
+    const detail = firstError
+      ? `${firstError} — run \`${WINDOWS_INSTALL_CMD}\` once`
+      : `Windows OS sandbox not installed — run \`${WINDOWS_INSTALL_CMD}\` once`;
+    return { ok: false, reason: `${detail}; ${OPERATIONS_HINT}` };
   }
-  return { ok: false, reason: `${summary}; ${OPERATIONS_HINT}` };
+
+  if (platform === 'linux') {
+    const hasBwrap = Boolean(linuxBwrapReadyFn());
+    const hasLandlock = Boolean(linuxLandlockReadyFn());
+    if (!hasBwrap && normalizeSandboxNetwork(config?.sandbox?.network) === 'none') {
+      return { ok: false, reason: `Linux sandbox.network=none requires bubblewrap and socat; ${OPERATIONS_HINT}` };
+    }
+    if (hasBwrap && hasLandlock) {
+      return { ok: true, reason: 'Linux OS sandbox ready (bubblewrap + Landlock)' };
+    }
+    if (hasBwrap) {
+      return { ok: true, reason: 'Linux OS sandbox ready (bubblewrap)' };
+    }
+    if (hasLandlock) {
+      return { ok: true, reason: 'Linux OS sandbox ready (npm Landlock)' };
+    }
+    return {
+      ok: false,
+      reason: `Linux OS sandbox unavailable (neither Landlock nor bubblewrap+socat found); run npm install on Linux or install bubblewrap; ${OPERATIONS_HINT}`,
+    };
+  }
+
+  return { ok: false, reason: `unsupported sandbox platform (${platform}); ${OPERATIONS_HINT}` };
 }

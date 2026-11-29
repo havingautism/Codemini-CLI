@@ -405,6 +405,28 @@ export function closeTerminal(cwd, terminalId) {
   return { ok: true };
 }
 
+export function closeTerminalsUnderDir(targetDir) {
+  const raw = String(targetDir || '').trim();
+  if (!raw) return 0;
+  const resolvedTarget = path.resolve(raw);
+  const targetNorm = process.platform === 'win32'
+    ? resolvedTarget.toLowerCase()
+    : resolvedTarget;
+  const targetPrefix = targetNorm.endsWith(path.sep) ? targetNorm : `${targetNorm}${path.sep}`;
+  let closedCount = 0;
+  for (const [key, session] of [...sessions.entries()]) {
+    const cwdResolved = path.resolve(String(session?.cwd || ''));
+    const cwdNorm = process.platform === 'win32' ? cwdResolved.toLowerCase() : cwdResolved;
+    if (cwdNorm === targetNorm || cwdNorm.startsWith(targetPrefix)) {
+      sessions.delete(key);
+      for (const client of session.clients) client.end();
+      if (terminalHost) sendToHost({ type: 'close', key });
+      closedCount += 1;
+    }
+  }
+  return closedCount;
+}
+
 /** Close the interactive terminal host during server shutdown. */
 export async function disposeTerminals() {
   sessions.clear();

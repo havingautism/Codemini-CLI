@@ -60,12 +60,8 @@ export function getApprovalModeOptions() {
   ];
 }
 
-export function usesMicroVm({ sandboxMode, availability } = {}) {
-  return sandboxMode !== "danger-full-access" && availability?.backend === "vm";
-}
-
-export function usesWindowsHostShell({ sandboxMode, availability } = {}) {
-  return availability?.platform === "win32" && !usesMicroVm({ sandboxMode, availability });
+export function usesWindowsHostShell({ availability } = {}) {
+  return availability?.platform === "win32";
 }
 
 export function getSandboxModeOptions({ sandboxMode, availability = null } = {}) {
@@ -141,9 +137,8 @@ export function getSearchProviderOptions() {
   ];
 }
 
-export function getShellOptions({ sandboxMode = "danger-full-access", availability = null } = {}) {
-  const microVm = usesMicroVm({ sandboxMode, availability });
-  const windowsHost = usesWindowsHostShell({ sandboxMode, availability });
+export function getShellOptions({ availability = null } = {}) {
+  const windowsHost = usesWindowsHostShell({ availability });
   return [
     {
       value: "bash",
@@ -157,7 +152,7 @@ export function getShellOptions({ sandboxMode = "danger-full-access", availabili
       description: t("shellPowershellDesc"),
       icon: WindowsLogo,
     },
-  ].filter((option) => microVm ? option.value === "bash" : !windowsHost || option.value === "powershell");
+  ].filter((option) => !windowsHost || option.value === "powershell");
 }
 
 export function getReplyLanguageOptions() {
@@ -174,6 +169,15 @@ const OPTION_GETTERS = {
   provider: getProviderOptions,
   searchProvider: getSearchProviderOptions,
   shell: getShellOptions,
+  sandboxPowerShellVersion: ({ powerShellVersions = [] } = {}) => {
+    const installed = powerShellVersions.map(({ value, version, source }) => ({
+      value,
+      label: `${value === "5.1" ? "Windows PowerShell" : "PowerShell"} ${version}`,
+      description: source === "store" ? t("sandboxPowerShellStoreDesc") : undefined,
+    }));
+    if (installed.length < 2) return installed;
+    return [{ value: "auto", label: t("sandboxPowerShellAuto"), description: t("sandboxPowerShellAutoDesc").replace("{version}", installed[0].label) }, ...installed];
+  },
   replyLanguage: getReplyLanguageOptions,
   harnessProvider: () => [
     { value: "rules", label: t("harnessProviderRules") },

@@ -118,7 +118,7 @@ function OutsideWorkspaceNotice({ details }) {
   );
 }
 
-function ApprovalBody({ variant, args, details }) {
+function ApprovalBody({ variant, args, details, toolName }) {
   const parsed = parseArgs(args);
   if (variant === 'delete') {
     return (
@@ -140,6 +140,7 @@ function ApprovalBody({ variant, args, details }) {
         <ReviewSection label={t('approvalFieldCommand')}>
           <ReviewCommandBlock
             command={parsed.command || '-'}
+            language={String(toolName).toLowerCase() === 'powershell' ? 'powershell' : 'bash'}
             className="max-h-[min(42vh,24rem)] overflow-auto overscroll-contain"
           />
         </ReviewSection>
@@ -318,7 +319,7 @@ export function ApprovalDialog({ request, open, onDecision }) {
         </DialogHeader>
         <div className="codemini-approval-body min-h-0 overflow-y-auto py-1 pr-1">
           <OutsideWorkspaceNotice details={details} />
-          <ApprovalBody variant={variant} args={args} details={details} />
+          <ApprovalBody variant={variant} args={args} details={details} toolName={toolName} />
         </div>
         <div className="flex flex-col gap-3">
           {feedbackOpen && (

@@ -5,7 +5,7 @@
  * no tool-result disk persistence / 2KB preview, no aggressive prune,
  * no skill hooks, no approval graph, no analysis nudge.
  *
- * Chat / CodeWiki keep using runAgentLoop unchanged.
+ * Chat keeps using runAgentLoop unchanged.
  */
 
 const DEFAULT_TOOL_RESULT_MAX_CHARS = 12000;

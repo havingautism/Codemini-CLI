@@ -2,6 +2,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getShellSystemPrompt, resolveShellContext } from './shell-profile.js';
+import { describeOsSandbox, requiresSandboxNetworkGrant } from './sandbox-policy.js';
 import { getSearchFewShotBlock, getWebToolGuidance } from './provider/search-tool-registry.js';
 
 function resolvePromptCwd(options = {}) {
@@ -13,17 +14,10 @@ function resolvePromptCwd(options = {}) {
   }
 }
 
-function formatToolPath(cwd, ...segments) {
-  return JSON.stringify(path.join(cwd, ...segments));
-}
-
 function getToolFewShotBlock(config = {}, cwd = process.cwd(), platform = process.platform) {
   const shellContext = resolveShellContext(config, { cwd, platform });
-  const vm = shellContext.sandbox.backend === 'vm';
   const osConfine = shellContext.sandbox.backend === 'os';
-  const toolPath = (...segments) => vm
-    ? JSON.stringify(segments.join('/'))
-    : formatToolPath(cwd, ...segments);
+  const toolPath = (...segments) => JSON.stringify((platform === 'win32' ? path.win32 : path.posix).join(cwd, ...segments));
   const authServicePath = toolPath('src', 'auth', 'service.ts');
   const notesPath = toolPath('notes.txt');
   const isWin = shellContext.commandPlatform === 'win32';
@@ -42,29 +36,24 @@ Tool: grep({"pattern":"loginUser","path":"src"})`;
 Tool: apply_patch({"patch_text":"*** Begin Patch\\n*** Update File: ${path.join('src', 'auth', 'service.ts').replace(/\\/g, '/')}\\n@@\\n-export const enabled = false;\\n+export const enabled = true;\\n*** End Patch"})`
     : '';
   const unavailable = shellContext.sandbox.enabled && shellContext.sandbox.backend === 'none';
+  const canAskApproval = config.execution?.approval_mode !== 'full_access';
+  const escalationHint = canAskApproval
+    ? ' Request wider sandbox permissions with a justification only when the task explicitly requires them.'
+    : '';
   const accessRule = unavailable
     ? 'The requested shell sandbox is unavailable. Shell commands are blocked in this mode. Continue with available file tools or ask the user to choose full system access for host shell commands.'
     : shellContext.sandbox.mode === 'read-only'
-    ? 'The sandbox is read-only: inspect and verify only. Request wider sandbox permissions with a justification only when the user explicitly authorized a mutation.'
+    ? `The sandbox is read-only: inspect and verify only.${escalationHint}`
     : shellContext.sandbox.mode === 'workspace-write'
-      ? 'Writes are confined to the project workspace and temporary directory. Request wider sandbox permissions with a justification only when the task explicitly requires access outside them.'
+      ? `Writes are confined to the project workspace and temporary directory.${escalationHint}`
       : 'No filesystem sandbox is active. Keep writes and destructive commands narrowly scoped to the user request.';
-  const windowsVmEscalationHint = vm && platform === 'win32'
-    ? `Current environment uses a Windows host and a Linux microVM. Host-installed native dependencies (for example node_modules bindings, Python wheels, or compiled Rust/C/C++ tools) may fail in the guest because of an OS/ABI mismatch. ${config.execution?.approval_mode === 'full_access'
-      ? 'When that mismatch blocks verification, ask the user to choose host sandbox permissions before running Windows PowerShell.'
-      : 'When that mismatch blocks verification, request sandbox_permissions: "danger-full-access" with justification to run the command in Windows PowerShell after approval.'} Treat ordinary code failures, missing project dependencies, and timeouts as separate issues.`
-    : '';
-  const sandboxHint = vm
-    ? `Shell commands run inside a Linux microVM sandbox (${shellContext.sandbox.mode}); use project-relative paths and treat [sandbox: ...] errors as confinement failures. ${accessRule} ${windowsVmEscalationHint}`.trim()
-    : osConfine
-      ? `Shell commands run on the host under OS confinement (${platform === 'darwin' ? 'Seatbelt' : 'Landlock'}, ${shellContext.sandbox.mode}); use host paths and treat [sandbox: ...] errors as confinement failures. ${accessRule}`
-      : unavailable ? accessRule : `Shell commands run directly on the host. ${accessRule}`;
+  const sandboxHint = osConfine
+    ? `Shell commands run under OS confinement (${describeOsSandbox(platform)}, ${shellContext.sandbox.mode}). Use workspace-relative or absolute host paths.${isWin ? ' PowerShell reports the host path via (Get-Location).ProviderPath.' : ''} ${accessRule}`
+    : unavailable ? accessRule : `Shell commands run directly on the host. ${accessRule}`;
   const patchHint = [patchToolHint, sandboxHint].filter(Boolean).join('\n');
 
   return `# Tool call examples
-${vm
-  ? 'Use project-relative paths such as src/app.ts; never add a sandbox mount path.'
-  : 'Prefer absolute paths when available.'}
+Prefer absolute paths when available.
 Tool arguments must be valid JSON; escape newlines inside string values.
 
 Tool: search_code({"query":"auth flow","path":"src","max_results":3})
@@ -87,26 +76,17 @@ function getEnvBlock(cwd = process.cwd(), config = {}, platform = process.platfo
   } catch {}
 
   const context = resolveShellContext(config, { cwd, platform });
-  const vm = context.sandbox.backend === 'vm';
   const osConfine = context.sandbox.backend === 'os';
-  const commandPlatform = vm ? 'linux (Microsandbox guest)' : context.commandPlatform;
+  const commandPlatform = context.commandPlatform;
   const sandboxLabel = osConfine
-    ? `${context.sandbox.mode} (${platform === 'darwin' ? 'Seatbelt' : 'Landlock'})`
+    ? `${context.sandbox.mode} (${describeOsSandbox(platform)})`
     : context.sandbox.enabled && context.sandbox.backend === 'none'
       ? `${context.sandbox.mode} (unavailable)`
       : context.sandbox.mode;
 
-  if (vm) {
-    return `<environment>
-Working directory: project root
-Is directory a git repo: ${isGitRepo ? 'Yes' : 'No'}
-Host platform: ${platform}
-Platform: ${commandPlatform}
-Shell: bash
-Network: ${config.sandbox?.network === 'allow-all' ? 'unrestricted outbound access' : 'restricted'}
-Sandbox: ${context.sandbox.mode}
-</environment>`;
-  }
+  const network = osConfine
+    ? (requiresSandboxNetworkGrant(context.sandbox, config) ? 'denied by default' : 'outbound allowed by the sandbox policy')
+    : context.sandbox.enabled ? 'sandbox unavailable' : 'host networking';
 
   return `<environment>
 Working directory: ${cwd}
@@ -116,6 +96,7 @@ Command platform: ${commandPlatform}
 Shell: ${context.shell || os.userInfo().shell || 'unknown'}
 Shell working directory: ${context.commandCwd}
 OS Version: ${os.version || os.release()}
+Network: ${network}
 Sandbox: ${sandboxLabel}
 </environment>`;
 }

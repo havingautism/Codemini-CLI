@@ -62,7 +62,7 @@ It can refactor a codebase, drive a Git workflow, run a multi-step pipeline, res
 Codemini provides two interfaces powered by the same runtime:
 
 - A terminal TUI for keyboard-first work.
-- A browser Web UI for sessions, files, diffs, terminals, research, CodeWiki, skills, hooks, and settings.
+- A browser Web UI for sessions, files, diffs, terminals, research, skills, hooks, and settings.
 
 ### Design
 
@@ -135,12 +135,12 @@ codemini run --pipeline "Run tests, fix failures, and summarize the result"
 
 | What | Why it matters |
 | --- | --- |
-| **Project Intelligence** | File and symbol indexing, Tree-sitter AST queries, dependency graphs, project knowledge graphs, and CodeWiki. |
+| **Project Intelligence** | File and symbol indexing, Tree-sitter AST queries, dependency graphs, and project knowledge graphs. |
 | **Structured Tool Runtime** | Validated tool schemas, deferred tools, parallel calls, plans, todos, subagents, and background tasks. |
-| **Microsandbox** | Linux microVM when `msb` is available; Linux/macOS fall back to Landlock/Seatbelt. |
+| **OS sandbox** | Host confinement on every platform: Seatbelt on macOS, Landlock or bubblewrap on Linux, and Windows Sandbox (`srt-win`) with PowerShell. No container image. |
 | **Approvals & Checkpoints** | Risk-aware approvals, file-change previews, Git-aware workflows, and checkpoints for non-Git projects. |
 | **Terminal TUI** | Interactive chat, streaming tool output, markdown rendering, and command shortcuts. |
-| **Web UI** | Concurrent sessions, file browsing, diffs, real PTY terminals, syntax-highlighted code, research, CodeWiki, and configuration. |
+| **Web UI** | Concurrent sessions, file browsing, diffs, real PTY terminals, syntax-highlighted code, research, and configuration. |
 | **Deep Research** | Parallel scouts, evidence collection, artifacts, research library, Scrapbook, and resource library. |
 | **Skills, Hooks & MCP** | Reusable workflows, Claude-compatible hooks, hook profiles, and external MCP servers. |
 | **Memory & Self-Evolution** | Capture, Dream, and Reflect turn useful work into curated memory and reusable skills. |
@@ -150,13 +150,13 @@ codemini run --pipeline "Run tests, fix failures, and summarize the result"
 
 ### Sandbox & Shell Behavior
 
-When the sandbox is enabled, Codemini prefers a [Microsandbox](https://github.com/superradcompany/microsandbox) Linux microVM. If the platform `msb` binary is missing or the VM cannot start, Linux and macOS fall back to host OS confinement (Landlock / Seatbelt). Windows has no OS fallback.
+When the sandbox is enabled, Codemini runs commands on the host under OS confinement. macOS uses Seatbelt. Linux requires `bwrap` and `socat` to enforce the default network policy and can use the npm Landlock launcher for filesystem confinement when network access is allowed. Windows uses the bundled `srt-win` helper from `@anthropic-ai/sandbox-runtime`. Nothing pulls a container image.
 
-- Microsandbox runs Bash at the project root. On Windows, host execution uses PowerShell 7 when available and Windows PowerShell otherwise.
-- OS fallback runs the host shell under Seatbelt or Landlock (not a Linux guest).
-- Network access is available inside the sandbox.
+- Windows sandboxed commands use a system-wide PowerShell 7 installation when available, and Windows PowerShell otherwise.
+- macOS and Linux keep the configured host shell.
+- Network access is denied unless `sandbox.network` is `allow-all` or a command is approved with network access.
 - The host project is the writable workspace in `workspace-write` mode.
-- If Microsandbox is unavailable on Windows, automatic workspace-write mode can fall back to PowerShell in Review or Auto approval mode. Read-only, required sandbox mode, and approval-free host execution require an explicit permissions change.
+- Windows needs one elevated setup: `npx @anthropic-ai/sandbox-runtime windows-install`. When the startup probe finds the sandbox unavailable, automatic workspace-write mode can select host PowerShell in Review or Auto approval mode. Read-only mode and an explicitly required sandbox require confinement.
 
 When the sandbox is explicitly disabled:
 
@@ -201,7 +201,7 @@ codemini
 codemini --web
 ```
 
-The Web UI includes concurrent sessions, file browsing and previews, Git changes, a real PTY terminal, syntax-highlighted code, CodeWiki, Deep Research, Scrapbook, resource management, skills, hooks, MCP, Souls, memories, and settings.
+The Web UI includes concurrent sessions, file browsing and previews, Git changes, a real PTY terminal, syntax-highlighted code, Deep Research, Scrapbook, resource management, skills, hooks, MCP, Souls, memories, and settings.
 
 Useful Web UI flags include `--port`, `--project`, `--session`, `--model`, and `--no-open`. The server binds `127.0.0.1` by default; pass `--host 0.0.0.0` to expose it on the LAN (no auth — do this only on trusted networks).
 
@@ -218,11 +218,9 @@ TUI slash commands include `/coding`, `/daily`, `/tools`, `/history`, and `/help
 
 The inbox is temporary by design. Dream promotes useful evidence; Reflect turns a repeatable workflow into an explicit tool that can be inspected and reused.
 
-### Project Index, Graph & CodeWiki
+### Project Index & Graph
 
-Codemini incrementally indexes project files and symbols. Tree-sitter-based parsing supports precise AST and symbol queries, while dependency and knowledge graphs connect callers, files, and architectural areas.
-
-CodeWiki presents this information as a navigable project map, and the knowledge graph supports change-impact queries before edits.
+Codemini incrementally indexes project files and symbols. Tree-sitter-based parsing supports precise AST and symbol queries, while dependency and knowledge graphs connect callers, files, and architectural areas and support change-impact queries before edits.
 
 ### Deep Research
 
@@ -285,7 +283,7 @@ Codemini 是一款**coding + tasks CLI**，支持 Windows、macOS 和 Linux，�
 Codemini 提供两个共享同一运行时的界面：
 
 - 适合键盘操作的终端 TUI。
-- 用于会话、文件、diff、终端、研究、CodeWiki、Skills、Hooks 和设置的浏览器 Web UI。
+- 用于会话、文件、diff、终端、研究、Skills、Hooks 和设置的浏览器 Web UI。
 
 ### 设计
 
@@ -358,12 +356,12 @@ codemini run --pipeline "运行测试、修复失败并总结结果"
 
 | 功能 | 说明 |
 | --- | --- |
-| **项目智能** | 文件与符号索引、Tree-sitter AST 查询、依赖图、项目知识图与 CodeWiki。 |
+| **项目智能** | 文件与符号索引、Tree-sitter AST 查询、依赖图与项目知识图。 |
 | **结构化工具运行时** | 工具 schema 校验、延迟工具、并行调用、计划、Todo、子 Agent 与后台任务。 |
-| **Microsandbox** | 有 `msb` 时使用 Linux microVM；Linux/macOS 可回退到 Landlock/Seatbelt。 |
+| **系统沙箱** | 三端都在宿主上隔离，不拉容器镜像：macOS 用 Seatbelt，Linux 用 Landlock 或 bubblewrap，Windows 用 `srt-win` 跑 PowerShell。 |
 | **审批与 Checkpoint** | 风险审批、文件变更预览、Git 工作流与非 Git 项目的 checkpoint。 |
 | **终端 TUI** | 交互式聊天、流式工具输出、Markdown 渲染与命令快捷方式。 |
-| **Web UI** | 并发会话、文件浏览、diff、真实 PTY 终端、代码语法高亮、研究、CodeWiki 与配置。 |
+| **Web UI** | 并发会话、文件浏览、diff、真实 PTY 终端、代码语法高亮、研究与配置。 |
 | **Deep Research** | 并行 scouts、证据收集、artifact、研究库、Scrapbook 与资源库。 |
 | **Skills、Hooks 与 MCP** | 可复用工作流、Claude-compatible Hooks、Hook Profiles 与外部 MCP 服务。 |
 | **Memory 与自我进化** | Capture、Dream 和 Reflect 将工作沉淀为记忆与可复用 Skills。 |
@@ -373,13 +371,13 @@ codemini run --pipeline "运行测试、修复失败并总结结果"
 
 ### 沙箱与 Shell 行为
 
-开启沙箱后，Codemini 优先通过 [Microsandbox](https://github.com/superradcompany/microsandbox) 的 Linux microVM 执行命令。若本机没有对应的 `msb` 二进制或虚拟机无法启动，Linux 与 macOS 会回退到宿主 OS 隔离（Landlock / Seatbelt）。Windows 没有这套 OS 回退。
+开启沙箱后，Codemini 在宿主上做系统级隔离。macOS 使用 Seatbelt。Linux 的默认网络策略依赖 `bwrap` 和 `socat`，允许联网的命令可以使用 npm 提供的 Landlock 限制文件系统访问。Windows 使用 `@anthropic-ai/sandbox-runtime` 自带的 `srt-win`。
 
-- Microsandbox 在项目根目录中使用 Bash。Windows 宿主执行优先使用 PowerShell 7（`pwsh`），缺少时使用系统 PowerShell。
-- OS 回退在宿主 shell 上套 Seatbelt 或 Landlock，不是 Linux guest。
-- 沙箱内允许网络访问。
-- `workspace-write` 模式下，宿主项目是可写工作区。
-- Windows 上 Microsandbox 不可用时，自动启用的工作区可写模式可在「审阅」或「自动」审批模式下回退到本机 PowerShell。只读、强制启用沙箱和宿主免审阅执行需要显式调整权限。
+- Windows 沙箱命令优先使用系统级安装的 PowerShell 7，其余情况使用系统自带的 Windows PowerShell。
+- macOS 与 Linux 沿用配置的宿主 shell。
+- 默认拒绝出网。只有 `sandbox.network` 设为 `allow-all`，或单条命令获批网络访问时才放行。
+- `workspace-write` 模式下，宿主项目目录是可写工作区。
+- Windows 需要一次提权安装 `npx @anthropic-ai/sandbox-runtime windows-install`。启动探测发现沙箱不可用时，自动启用的工作区可写模式可以在「审阅」或「自动」审批下选择本机 PowerShell。只读模式和显式开启的沙箱要求系统隔离。
 
 明确关闭沙箱后：
 
@@ -424,7 +422,7 @@ codemini
 codemini --web
 ```
 
-Web UI 包含并发会话、文件浏览与预览、Git 变更、真实 PTY 终端、代码语法高亮、CodeWiki、Deep Research、Scrapbook、资源管理、Skills、Hooks、MCP、Souls、Memory 与设置。
+Web UI 包含并发会话、文件浏览与预览、Git 变更、真实 PTY 终端、代码语法高亮、Deep Research、Scrapbook、资源管理、Skills、Hooks、MCP、Souls、Memory 与设置。
 
 常用 Web UI 参数包括 `--port`、`--project`、`--session`、`--model` 和 `--no-open`。服务器默认绑定 `127.0.0.1`；传入 `--host 0.0.0.0` 可暴露到局域网（无鉴权，仅限可信网络）。
 
@@ -441,11 +439,9 @@ TUI 斜杠命令还包括 `/coding`、`/daily`、`/tools`、`/history` 与 `/hel
 
 Inbox 被设计为临时区域。Dream 负责晋升有价值的证据；Reflect 将可重复的工作流变成可检查、可复用的明确工具。
 
-### 项目索引、项目图与 CodeWiki
+### 项目索引与项目图
 
-Codemini 会增量索引项目文件与符号。基于 Tree-sitter 的解析提供精确 AST 和符号查询，依赖图与知识图则连接调用方、文件和架构区域。
-
-CodeWiki 将这些信息展示为可导航的项目地图，知识图也支持在修改前进行变更影响查询。
+Codemini 会增量索引项目文件与符号。基于 Tree-sitter 的解析提供精确 AST 和符号查询，依赖图与知识图则连接调用方、文件和架构区域，并支持在修改前进行变更影响查询。
 
 ### Deep Research
 

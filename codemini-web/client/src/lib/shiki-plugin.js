@@ -115,6 +115,27 @@ function plainHighlight(code) {
 const HIGHLIGHT_CACHE_MAX = 64;
 const highlightCache = new Map();
 
+/**
+ * While a code fence is still open, every streaming delta would re-tokenize the whole
+ * block (about 20ms for 200 lines), which is what made finished blocks look late.
+ * Streaming repaints are therefore rate limited per language: the previous tokens stay
+ * on screen (so colours never disappear) and the next paint picks up the newest text.
+ */
+const STREAM_REPAINT_BASE_MS = 100;
+const STREAM_REPAINT_MAX_MS = 400;
+const streamPaints = new Map();
+
+function streamRepaintInterval(code) {
+  const extra = Math.floor(String(code || "").length / 4000) * 100;
+  return Math.min(STREAM_REPAINT_MAX_MS, STREAM_REPAINT_BASE_MS + extra);
+}
+
+function currentMs() {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
 function doHighlight(code, language) {
   if (!highlighterInstance) return null;
   const key = `${code}\u0000${language}`;
@@ -170,8 +191,80 @@ export async function highlightCodeLines(code, language = null) {
   return { lines: Array.isArray(result.tokens) ? result.tokens : plainHighlight(text).tokens };
 }
 
-export function createCodePlugin() {
+/** Grammars most chat code blocks need; fetched while the tab is idle so the first
+ * block in a language is highlighted straight away instead of flashing plain text. */
+const PRELOAD_LANGS = [
+  "javascript",
+  "typescript",
+  "jsx",
+  "tsx",
+  "json",
+  "bash",
+  "python",
+  "powershell",
+  "markdown",
+];
+
+function scheduleIdle(callback) {
+  if (typeof requestIdleCallback === "function") {
+    requestIdleCallback(callback, { timeout: 2000 });
+    return;
+  }
+  setTimeout(callback, 120);
+}
+
+let preloadStarted = false;
+function preloadCommonLanguages() {
+  if (preloadStarted) return;
+  preloadStarted = true;
+  let index = 0;
+  const next = () => {
+    if (index >= PRELOAD_LANGS.length) return;
+    const language = PRELOAD_LANGS[index];
+    index += 1;
+    Promise.resolve(ensureLang(language)).finally(() => scheduleIdle(next));
+  };
+  scheduleIdle(next);
+}
+
+export function createCodePlugin({ preload = true, now = currentMs } = {}) {
   getHighlighter().catch(() => {});
+  if (preload) preloadCommonLanguages();
+
+  const paintStreaming = (code, language) => {
+    const result = doHighlight(code, language);
+    if (!result) return null;
+    streamPaints.set(language, { tokens: result, updatedAt: now() });
+    return result;
+  };
+
+  // One pending language load per language: while the grammar downloads, only the
+  // newest code is kept so the first paint does not tokenize every intermediate delta.
+  const pendingLoads = new Map();
+  const highlightAfterLoad = (code, language, callback) => {
+    const pending = pendingLoads.get(language);
+    if (pending) {
+      pending.code = code;
+      pending.callback = callback;
+      return;
+    }
+    const entry = { code, callback };
+    pendingLoads.set(language, entry);
+    ensureLang(language).then(() => {
+      pendingLoads.delete(language);
+      if (entry.callback) entry.callback(doHighlight(entry.code, language) || plainHighlight(entry.code));
+    }).catch(() => {
+      pendingLoads.delete(language);
+    });
+  };
+
+  const highlightNow = (code, language, callback) => {
+    streamPaints.delete(language);
+    const result = doHighlight(code, language);
+    if (result) return result;
+    highlightAfterLoad(code, language, callback);
+    return plainHighlight(code);
+  };
 
   return {
     name: "shiki",
@@ -189,16 +282,25 @@ export function createCodePlugin() {
     },
 
     highlight: (options, callback) => {
-      const { code, language } = options;
-      const result = doHighlight(code, language);
+      const { code, language } = options || {};
+      const text = String(code ?? "");
+      if (!language) return plainHighlight(text);
 
-      if (result) return result;
+      // A closed fence always paints immediately; an open fence is rate limited so
+      // streaming stops re-tokenizing the whole block on every delta.
+      if (!options?.isIncomplete) return highlightNow(text, language, callback);
 
-      // Language not loaded yet — load async then callback
-      ensureLang(language).then(() => {
-        if (callback) callback(doHighlight(code, language) || plainHighlight(code));
-      });
-      return plainHighlight(code);
+      const previous = streamPaints.get(language);
+      if (previous && now() - previous.updatedAt < streamRepaintInterval(text)) {
+        return previous.tokens;
+      }
+      return paintStreaming(text, language) || highlightNow(text, language, callback);
     },
   };
+}
+
+/** Test seam: drop cached highlights and rate-limit state. */
+export function resetCodePluginState() {
+  highlightCache.clear();
+  streamPaints.clear();
 }

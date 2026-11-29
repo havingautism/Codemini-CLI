@@ -133,32 +133,41 @@ codemini config set execution.approval_mode full_access
 
 ### Sandbox (Windows / Linux / macOS)
 
-The default model-facing command tool is `Bash` when Microsandbox is available. When `sandbox.enabled` is `auto` or `true`, Codemini prefers a Microsandbox Linux microVM with the workspace bind-mounted at `/workspace`. If the matching `msb` binary is missing or the VM cannot start, Linux and macOS fall back to OS confinement (Landlock / Seatbelt) on the host. Windows has no OS fallback: install Microsandbox, or set `sandbox.enabled false` for native PowerShell.
+Commands run on the host under OS confinement. macOS uses Seatbelt. Linux requires `bwrap` and `socat` for the default deny-network policy. With network access enabled, Linux can use the npm Landlock launcher (`node-addon-landlock-run`) for filesystem confinement. Windows uses the `srt-win.exe` shipped inside `@anthropic-ai/sandbox-runtime` with a system-wide installation of PowerShell 7 or the built-in Windows PowerShell. No image pull is required.
+
+Windows needs one elevated setup per machine. In the local Web UI, choose **Enable Windows sandbox** in Terminal settings or in the composer's sandbox menu and approve the Windows prompt. The Web UI setup provisions the sandbox account and network rules. For CLI setup, run:
+
+```powershell
+npx @anthropic-ai/sandbox-runtime windows-install
+```
 
 ```bash
 codemini config set sandbox.mode workspace-write   # default on every platform
 codemini config set sandbox.mode read-only
 codemini config set sandbox.mode danger-full-access
 codemini config set sandbox.enabled false          # explicit host execution
-codemini config set sandbox.backend auto           # default: VM when msb exists, else OS confine on unix
-codemini config set sandbox.image node:22-bookworm
-codemini config set sandbox.network allow-all      # default; 'none' denies all VM egress
+codemini config set sandbox.backend auto           # OS confinement when the platform sandbox is ready
+codemini config set sandbox.network none           # default; 'allow-all' permits egress
 ```
 
 | Mode | Effect |
 | --- | --- |
-| `workspace-write` | VM or OS confine with a writable workspace |
-| `read-only` | VM or OS confine with a read-only workspace |
+| `workspace-write` | OS confine with a writable workspace |
+| `read-only` | OS confine with a read-only workspace |
 | `danger-full-access` | Explicit host execution without confinement |
 
 | Network | Effect |
 | --- | --- |
-| `allow-all` (default) | VM has unrestricted egress (npm/pip/git/curl keep working) |
-| `none` | VM denies all network egress (aliases: `deny-all`, `deny`) |
+| `none` (default) | Sandboxed commands have no egress |
+| `allow-all` | Sandboxed commands may use the network (npm/pip/git/curl keep working) |
 
-If an enabled sandbox cannot start and no OS fallback exists (Windows without `msb`), Codemini **refuses** to run the command on the host. `npm install` tries to select the matching Microsandbox platform package. Local microVMs require KVM on Linux, Apple Silicon on macOS, or Windows Hypervisor Platform on Windows 10+. Intel Macs typically use Seatbelt fallback. Run `npx microsandbox doctor` when the VM backend is selected. The first VM command pulls `sandbox.image`; later sandboxes reuse the image cache (a one-line pull notice is printed to stderr on first download). Cached sandbox VMs are stopped explicitly on clean process exit.
+If an enabled sandbox cannot start, Codemini refuses to run that command unconfined. On Windows, automatic `workspace-write` in Review or Auto approval can select host PowerShell when the startup probe finds the sandbox unavailable. Explicit `sandbox.enabled true` and read-only mode require confinement. Run `codemini doctor` to check the OS sandbox. PowerShell's `Invoke-WebRequest` and `System32\curl.exe` cannot complete HTTPS inside the Windows restricted token; Node, Python, and Git for Windows can.
 
-Approval and sandboxing remain separate: the microVM enforces the filesystem boundary, while approval mode controls whether an operation may be attempted. Windows keeps its staged write and `apply_patch` tools; only its default command surface changes from PowerShell to sandboxed Bash. When sandbox mode is `read-only`, soft approval is skipped and the approval selector is hidden.
+The OS sandbox enforces the filesystem boundary. Approval mode controls command review. Windows keeps its staged write and `apply_patch` tools, and sandboxed commands use PowerShell. The approval selector also applies to a read-only sandbox.
+
+With a sandbox, Review asks for confirmation before each shell command. Auto runs recognized safe commands directly and uses model review for other commands. A confident allow verdict can run within policy. Hard gates and sandbox escalations require confirmation. Full Access skips reviews and runs within the current sandbox limits.
+
+On Windows, PowerShell can show `CodeminiWorkspace:\\` as its current location when it cannot resolve the host profile's parent directories. This PowerShell drive points at the opened workspace for that command. `(Get-Location).ProviderPath` shows the underlying Windows path.
 
 ### Run diagnostics
 

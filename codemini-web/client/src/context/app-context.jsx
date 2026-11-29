@@ -228,8 +228,6 @@ function parseRoute() {
     };
   }
   if (path === "/research") return { view: "research" };
-  if (path === "/codewiki")
-    return { view: "codewiki", projectPath: params.get("project") || "" };
   return { view: "chat" };
 }
 
@@ -247,12 +245,6 @@ function routeFor(view, sessionId, options = {}) {
     return researchSessionId
       ? `/research/${encodeURIComponent(researchSessionId)}`
       : "/research";
-  }
-  if (view === "codewiki") {
-    const projectPath = String(options.projectPath || "").trim();
-    return projectPath
-      ? `/codewiki?project=${encodeURIComponent(projectPath)}`
-      : "/codewiki";
   }
   const messageId = String(options.messageId || "").trim();
   return sessionId
@@ -323,6 +315,7 @@ const initialState = {
   userInputRequest: null,
   config: null,
   configStatus: null,
+  windowsSandboxSetup: null,
   configOpen: false,
   projectOpen: false,
   skillsOpen: false,
@@ -341,8 +334,6 @@ const initialState = {
   skills: [],
   gitWorkspace: { status: "loading", sessionId: "" },
   gitBatch: {},
-  codewikiProjectPath: "",
-  codewikiGeneration: { status: "idle", updatedAt: null, error: "" },
   versionInfo: null,
   updateStatus: null,
   initialLoading: true,
@@ -1070,51 +1061,6 @@ function mergeStructuredUiPlans(processedMessages, uiMessages) {
   return merged;
 }
 
-function normalizeCodeWikiStep(step, index = 0) {
-  return {
-    index: Number(step?.index || step?.step || index + 1),
-    title: step?.title || "",
-    role: step?.role || "general",
-    status: step?.status || "pending",
-  };
-}
-
-function applyCodeWikiProgressToSteps(steps, event) {
-  const current = Array.isArray(steps) ? steps : [];
-  if (event.phase === "steps") {
-    return (Array.isArray(event.steps) ? event.steps : []).map(
-      normalizeCodeWikiStep,
-    );
-  }
-  const stepNumber = Number(event.step || 0);
-  if (!stepNumber) return current;
-  const status =
-    event.status || (event.phase === "step_done" ? "done" : "running");
-  let found = false;
-  const next = current.map((step, index) => {
-    const normalized = normalizeCodeWikiStep(step, index);
-    if (Number(normalized.index) !== stepNumber) return normalized;
-    found = true;
-    return {
-      ...normalized,
-      title: event.title || normalized.title,
-      role: event.role || normalized.role,
-      status,
-      summary: event.summary || normalized.summary || "",
-    };
-  });
-  if (!found) {
-    next.push({
-      index: stepNumber,
-      title: event.title || "",
-      role: event.role || "general",
-      status,
-      summary: event.summary || "",
-    });
-  }
-  return next.sort((a, b) => Number(a.index || 0) - Number(b.index || 0));
-}
-
 export function AppProvider({ children }) {
   const [state, rawSetState] = useState(initialState);
   const setState = useCallback((updater) => {
@@ -1144,6 +1090,7 @@ export function AppProvider({ children }) {
   const activeMsgRef = useRef(null);
   const pendingChangesRef = useRef([]);
   const sessionsLoadPromiseRef = useRef(null);
+  const windowsSandboxSetupPromiseRef = useRef(null);
   const scheduledSessionRevisionRef = useRef(null);
   const sessionPagePromisesRef = useRef(new Map());
   const pendingSkillBadgesRef = useRef([]);
@@ -1331,7 +1278,6 @@ export function AppProvider({ children }) {
       if (!isAlive()) return null;
       const reasoningPatch = cfg ? extractReasoningRuntimePatch(cfg) : {};
       const busy = !!rs.busy;
-      const codeWikiGenerating = !!rs.codeWikiGenerating;
       setState((prev) => ({
         ...prev,
         runtimeState: { ...prev.runtimeState, ...rs, ...reasoningPatch },
@@ -1360,13 +1306,6 @@ export function AppProvider({ children }) {
         live: busy,
         stage: busy ? "thinking" : "idle",
         stageLabel: busy ? t("waitingResponse") : "",
-        codewikiGeneration: codeWikiGenerating
-          ? {
-              status: "running",
-              updatedAt: new Date().toISOString(),
-              error: "",
-            }
-          : prev.codewikiGeneration,
         messages: removeTransientMessages(prev.messages, "plan-waiting-review"),
       }));
       return { ...rs, ...reasoningPatch };
@@ -1453,13 +1392,21 @@ export function AppProvider({ children }) {
   }, [update]);
 
   const loadGitBatch = useCallback(
-    async (sessions, { isAlive = () => true } = {}) => {
+    async (sessions, { isAlive = () => true, extraDirs = [] } = {}) => {
       const dirs = [
-        ...new Set((sessions || []).map((s) => s.projectDir).filter(Boolean)),
+        ...new Set([
+          ...(Array.isArray(extraDirs) ? extraDirs : []).filter(
+            (dir) => dir && dir !== "__codemini_general__" && dir !== "unknown",
+          ),
+          ...(sessions || [])
+            .filter((s) => !s?.isGeneral)
+            .map((s) => s.projectDir)
+            .filter(Boolean),
+        ]),
       ];
       if (!dirs.length) return;
       try {
-        const batch = await api.fetchGitBatch(dirs);
+        const batch = await api.fetchGitBatch(dirs, { includeWorktrees: true });
         if (isAlive()) update({ gitBatch: batch });
       } catch {}
     },
@@ -1496,7 +1443,12 @@ export function AppProvider({ children }) {
             sessionPages: mergeSessionPageMetadata(prev.sessionPages, snapshot.pages),
             sessionsLoading: false,
           }));
-          if (options.includeGit !== false) loadGitBatch(list, { isAlive });
+          if (options.includeGit !== false) {
+            loadGitBatch(list, {
+              isAlive,
+              extraDirs: Object.keys(snapshot.pages || {}),
+            });
+          }
         } catch {
           if (isAlive()) update({ sessionsLoading: false });
         } finally {
@@ -1518,49 +1470,30 @@ export function AppProvider({ children }) {
     const promise = (async () => {
       try {
         const result = await api.fetchSessionPage(groupKey, page.nextCursor);
-        setState((prev) => ({ ...prev, sessions: mergeSessionPage(prev.sessions, result.sessions),
-          sessionPages: { ...prev.sessionPages, [groupKey]: { hasMore: result.hasMore,
-            nextCursor: result.nextCursor, expanded: true, loading: false, error: false } } }));
-        loadGitBatch(result.sessions);
+        setState((prev) => {
+          if (!prev.sessionPages[groupKey]?.loading) return prev;
+          return {
+            ...prev,
+            sessions: mergeSessionPage(prev.sessions, result.sessions),
+            sessionPages: {
+              ...prev.sessionPages,
+              [groupKey]: {
+                hasMore: result.hasMore, nextCursor: result.nextCursor,
+                expanded: true, loading: false, error: false,
+              },
+            },
+          };
+        });
         return result.sessions.length;
       } catch {
-        setState((prev) => ({ ...prev, sessionPages: { ...prev.sessionPages,
+        setState((prev) => !prev.sessionPages[groupKey]?.loading ? prev : ({ ...prev, sessionPages: { ...prev.sessionPages,
           [groupKey]: { ...prev.sessionPages[groupKey], loading: false, error: true } } }));
         return null;
       } finally { sessionPagePromisesRef.current.delete(groupKey); }
     })();
     sessionPagePromisesRef.current.set(groupKey, promise);
     return promise;
-  }, [loadGitBatch]);
-
-  const openCodeWikiProjectFromRoute = useCallback(async (projectPath) => {
-    if (!projectPath) return null;
-    try {
-      const currentState = await api.fetchState(stateRef.current.currentSessionId);
-      if (currentState?.cwd === projectPath) return currentState;
-      const result = await api.openProject(projectPath);
-      if (result?.error) return null;
-      if (result?.sessionId) activateSessionView(result.sessionId);
-      if (result?.state) {
-        setState((prev) => ({
-          ...prev,
-          runtimeState: result.state,
-          sessionRuntimeById: {
-            ...prev.sessionRuntimeById,
-            [result.sessionId]: {
-              ...prev.sessionRuntimeById[result.sessionId],
-              ...result.state,
-            },
-          },
-          projectCwd: projectNameFromRuntimeState(result.state),
-          isGeneral: !!result.state.isGeneral,
-        }));
-      }
-      return result;
-    } catch {
-      return null;
-    }
-  }, [activateSessionView]);
+  }, []);
 
   const loadSkills = useCallback(async ({ isAlive = () => true } = {}) => {
     try {
@@ -2103,16 +2036,12 @@ export function AppProvider({ children }) {
           }
           return reduced;
         });
-        // CodeWiki generate may run on a dedicated idle session while chat is
-        // busy — still apply its progress/done events in the UI.
-        const isCodeWikiEvent = String(event.type || "").startsWith("codewiki:");
         const isCrossSessionUiEvent =
           event.type === "session:forked" ||
           event.type === "session:title" ||
           event.type === "session:title_status";
         if (
           event.sessionId !== stateRef.current.currentSessionId &&
-          !isCodeWikiEvent &&
           !isCrossSessionUiEvent
         ) {
           return;
@@ -2170,7 +2099,6 @@ export function AppProvider({ children }) {
           }
           if (
             s.currentView !== "chat" &&
-            s.currentView !== "codewiki" &&
             s.currentView !== "sessions"
           )
             update({ currentView: "chat" });
@@ -2993,75 +2921,6 @@ export function AppProvider({ children }) {
           break;
         }
 
-        case "codewiki:generate_progress": {
-          const label =
-            event.title ||
-            event.summary ||
-            event.name ||
-            stateRef.current.stageLabel ||
-            t("generatingCodeWiki");
-          const terminalStatus = ["done", "failed", "aborted"].includes(
-            String(event.status || "").toLowerCase(),
-          );
-          setState((prev) => ({
-            ...prev,
-            stage: terminalStatus ? "idle" : "tooling",
-            live: terminalStatus ? false : true,
-            busy: terminalStatus ? false : true,
-            stageLabel: terminalStatus ? "" : label,
-            planSteps: applyCodeWikiProgressToSteps(prev.planSteps, event),
-            codewikiGeneration: {
-              status: terminalStatus
-                ? String(event.status).toLowerCase() === "failed"
-                  ? "error"
-                  : "done"
-                : "running",
-              updatedAt: event.timestamp || new Date().toISOString(),
-              error:
-                terminalStatus &&
-                String(event.status).toLowerCase() === "failed"
-                  ? label
-                  : "",
-            },
-          }));
-          break;
-        }
-
-        case "codewiki:generate_done": {
-          setState((prev) => ({
-            ...prev,
-            stage: "idle",
-            live: false,
-            busy: false,
-            stageLabel: "",
-            planSteps: [],
-            codewikiGeneration: {
-              status: "done",
-              updatedAt: new Date().toISOString(),
-              error: "",
-            },
-          }));
-          loadSessions();
-          break;
-        }
-
-        case "codewiki:generate_error": {
-          setState((prev) => ({
-            ...prev,
-            stage: "idle",
-            live: false,
-            busy: false,
-            stageLabel: event.message || "",
-            planSteps: [],
-            codewikiGeneration: {
-              status: "error",
-              updatedAt: new Date().toISOString(),
-              error: event.message || "",
-            },
-          }));
-          break;
-        }
-
         case "session:title_status": {
           if (event.sessionId) {
             setState((prev) => ({
@@ -3188,15 +3047,7 @@ export function AppProvider({ children }) {
           route.view === "research"
             ? route.researchSessionId || null
             : stateRef.current.researchSessionId,
-        codewikiProjectPath:
-          route.view === "codewiki"
-            ? route.projectPath || ""
-            : stateRef.current.codewikiProjectPath,
       });
-      if (route.view === "codewiki" && route.projectPath) {
-        await openCodeWikiProjectFromRoute(route.projectPath);
-        if (!alive) return;
-      }
 
       const [, runtimeSessions] = await Promise.all([
         configStatusPromise,
@@ -3261,11 +3112,6 @@ export function AppProvider({ children }) {
           replace: true,
           messageId: route.targetMessageId || "",
         });
-      } else if (route.view === "codewiki") {
-        const projectPath = route.projectPath || rs?.cwd || "";
-        update({ currentView: "codewiki", codewikiProjectPath: projectPath });
-        if (projectPath)
-          updateRoute("codewiki", null, { replace: true, projectPath });
       }
       await finishInitialization({
         tasks: [
@@ -3301,10 +3147,6 @@ export function AppProvider({ children }) {
           route.view === "research"
             ? route.researchSessionId || null
             : stateRef.current.researchSessionId,
-        codewikiProjectPath:
-          route.view === "codewiki"
-            ? route.projectPath || ""
-            : stateRef.current.codewikiProjectPath,
       });
       if (route.sessionId) {
         try {
@@ -3323,14 +3165,6 @@ export function AppProvider({ children }) {
         } catch {
           update({ messagesLoading: false });
         }
-      } else if (route.view === "codewiki") {
-        if (route.projectPath)
-          await openCodeWikiProjectFromRoute(route.projectPath);
-        const rs = await loadState();
-        const projectPath = route.projectPath || rs?.cwd || "";
-        update({ currentView: "codewiki", codewikiProjectPath: projectPath });
-        loadSessions();
-        loadGitInfo({ sessionId: rs?.sessionId });
       }
     };
     window.addEventListener("popstate", handlePopState);
@@ -3361,7 +3195,6 @@ export function AppProvider({ children }) {
     loadRuntimeSessions,
     loadSkills,
     loadState,
-    openCodeWikiProjectFromRoute,
     update,
   ]);
 
@@ -4573,15 +4406,10 @@ export function AppProvider({ children }) {
         const openingGeneral =
           projectPath === "__codemini_general__" ||
           String(projectPath || "").trim() === "";
-        const pendingCodeWikiProjectPath =
-          nextView === "codewiki"
-            ? projectPath
-            : stateRef.current.codewikiProjectPath;
         update({
           currentView: nextView,
           projectOpen: false,
           messagesLoading: nextView === "chat",
-          codewikiProjectPath: pendingCodeWikiProjectPath,
           isGeneral: openingGeneral,
           targetMessageId: null,
           gitWorkspace: createGitWorkspaceLoading(""),
@@ -4589,23 +4417,14 @@ export function AppProvider({ children }) {
         try {
           const result = await api.openProject(projectPath, {
             newSession: Boolean(options.newSession),
+            activateProject: options.activateProject !== false,
           });
           if (result.ok) {
-            const nextCodeWikiProjectPath =
-              nextView === "codewiki"
-                ? result.cwd || projectPath
-                : stateRef.current.codewikiProjectPath;
             update({
               currentView: nextView,
               projectOpen: false,
-              codewikiProjectPath: nextCodeWikiProjectPath,
             });
-            if (nextView === "codewiki") {
-              updateRoute("codewiki", null, {
-                projectPath: nextCodeWikiProjectPath,
-              });
-              if (result.sessionId) activateSessionView(result.sessionId);
-            } else if (result.sessionId) {
+            if (result.sessionId) {
               updateRoute("chat", result.sessionId, { messageId: "" });
               activateSessionView(result.sessionId);
             }
@@ -4659,21 +4478,11 @@ export function AppProvider({ children }) {
       },
 
       switchView: (view, options = {}) => {
-        const codewikiProjectPath =
-          view === "codewiki"
-            ? options.projectPath ||
-              stateRef.current.codewikiProjectPath ||
-              stateRef.current.runtimeState?.cwd ||
-              ""
-            : stateRef.current.codewikiProjectPath;
         const scrapbookEntryId =
           view === "scrapbook" ? options.scrapbookEntryId || null : null;
         const researchSessionId =
           view === "research" ? options.researchSessionId || null : null;
-        update({ currentView: view, codewikiProjectPath, scrapbookEntryId, researchSessionId, targetMessageId: null });
-        if (view === "codewiki") {
-          updateRoute(view, null, { projectPath: codewikiProjectPath });
-        }
+        update({ currentView: view, scrapbookEntryId, researchSessionId, targetMessageId: null });
         if (view === "sessions") updateRoute(view, null);
           if (view === "scheduled-tasks") updateRoute(view, null);
         if (view === "scrapbook") {
@@ -4722,6 +4531,44 @@ export function AppProvider({ children }) {
       setConfigOpen: (open) => update({ configOpen: open }),
       refreshConfigStatus: () => loadConfigStatus(),
       refreshRuntimeState: () => loadState(),
+      setupWindowsSandbox: () => {
+        if (windowsSandboxSetupPromiseRef.current) return windowsSandboxSetupPromiseRef.current;
+        update({ windowsSandboxSetup: { status: "pending" } });
+        const operation = (async () => {
+          let setup;
+          try {
+            const result = await api.setupWindowsSandbox();
+            setup = { status: result.cancelled ? "cancelled" : "ready" };
+          } catch (error) {
+            setup = { status: "failed", message: error.message };
+          }
+          const sessionId = stateRef.current.currentSessionId;
+          const [, runtime] = await Promise.all([
+            loadConfigStatus(),
+            sessionId ? api.fetchState(sessionId).catch(() => null) : null,
+          ]);
+          if (runtime?.sandboxAvailability) {
+            const patch = {
+              sandboxAvailability: runtime.sandboxAvailability,
+              sandboxMode: runtime.sandboxMode,
+              approvalUiEnabled: runtime.approvalUiEnabled,
+            };
+            setState((prev) => ({
+              ...prev,
+              runtimeState: prev.currentSessionId === sessionId
+                ? { ...prev.runtimeState, ...patch }
+                : prev.runtimeState,
+              sessionRuntimeById: {
+                ...prev.sessionRuntimeById,
+                [sessionId]: { ...prev.sessionRuntimeById[sessionId], ...patch },
+              },
+            }));
+          }
+          update({ windowsSandboxSetup: setup });
+        })().finally(() => { windowsSandboxSetupPromiseRef.current = null; });
+        windowsSandboxSetupPromiseRef.current = operation;
+        return operation;
+      },
       patchRuntimeReasoning: (config) => {
         const patch = extractReasoningRuntimePatch(config);
         update({

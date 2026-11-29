@@ -37,6 +37,7 @@ import { getLocale, t } from "../../i18n/index.js";
 import { DOCUMENT_ACCEPT } from "../../../shared/document-formats.js";
 import * as api from "@/hooks/use-api";
 import { useApp } from "@/context/app-context.jsx";
+import { WindowsSandboxSetup } from "@/components/settings/WindowsSandboxSetup.jsx";
 import { useComposerDraft } from "@/hooks/use-composer-draft.js";
 import { splitWorkspaceFilePath } from "@/lib/composer-drafts.js";
 import { ReasoningQuickControl } from "@/components/ReasoningControls.jsx";
@@ -71,10 +72,7 @@ import {
 } from "@/lib/settings-options.js";
 
 const IMPLICIT_SKILLS = new Set();
-const INTERNAL_SKILLS = new Set([
-  "project-requirements",
-  "project-requirements-md",
-]);
+const INTERNAL_SKILLS = new Set();
 const EMPTY_PROJECT_DIRS = Object.freeze([]);
 
 const ACTION_COMMANDS = [
@@ -185,6 +183,7 @@ const COMPACT_POPOVER_ITEM_CLASS =
 function CompactOptionSection({
   title,
   notice,
+  children,
   options,
   value,
   onSelect,
@@ -199,6 +198,7 @@ function CompactOptionSection({
           {notice}
         </div>
       ) : null}
+      {children}
       <ToggleGroup
         type="single"
         value={value}
@@ -536,7 +536,9 @@ function AccessShuttle({
               onSelect={handleSandbox}
               disabled={disabled || switching}
               error={error}
-            />
+            >
+              <WindowsSandboxSetup availability={sandboxAvailability} disabled={disabled || switching} compact />
+            </CompactOptionSection>
           ) : null}
           {both ? <Separator className="my-1.5 bg-(--border-default)" /> : null}
           {showApproval ? (

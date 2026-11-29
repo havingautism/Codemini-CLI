@@ -6,7 +6,7 @@ const EXPANSION_GROUPS = Object.freeze([
   ['build', 'compile', 'bundle', '构建', '编译', '打包'],
   ['lint', 'format', 'eslint', '格式化', '检查'],
   ['windows', 'powershell', 'pwsh', 'win32'],
-  ['sandbox', 'microsandbox', 'microvm', '沙箱', '隔离'],
+  ['sandbox', 'seatbelt', 'landlock', 'srt-win', '沙箱', '隔离'],
   ['error', 'failure', 'failed', 'bug', 'fix', '报错', '失败', '错误', '修复'],
   ['start', 'run', 'launch', '启动', '运行'],
   ['config', 'configuration', 'setting', 'settings', '配置', '设置']

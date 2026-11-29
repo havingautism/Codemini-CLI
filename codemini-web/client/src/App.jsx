@@ -8,6 +8,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { installScrollEdgeObserver } from "@/lib/scroll-fade.js";
 import { createRoot } from "react-dom/client";
@@ -45,11 +46,6 @@ import "./focus.css";
 const SessionContextPanel = lazy(() => import("@/components/SessionContextPanel.jsx").then((module) => ({ default: module.SessionContextPanel })));
 const ScheduledTasksPanel = lazy(() => import("@/components/ScheduledTasksPanel.jsx"));
 
-const CodeWikiPanel = lazy(() =>
-  import("@/components/CodeWikiPanel.jsx").then((module) => ({
-    default: module.CodeWikiPanel,
-  })),
-);
 const ConfigDialog = lazy(() =>
   import("@/components/ConfigDialog.jsx").then((module) => ({
     default: module.ConfigDialog,
@@ -202,6 +198,16 @@ class ErrorBoundary extends Component {
 
 const EMPTY_AGENT_COMMANDS = [];
 
+function subscribeToWindowControls(callback) {
+  const overlay = navigator.windowControlsOverlay;
+  overlay?.addEventListener("geometrychange", callback);
+  return () => overlay?.removeEventListener("geometrychange", callback);
+}
+
+function windowControlsVisible() {
+  return navigator.windowControlsOverlay?.visible === true;
+}
+
 function useAgentCommandList(sessionId, revision) {
   const [snapshot, setSnapshot] = useState(null);
   useEffect(() => {
@@ -219,6 +225,7 @@ function Shell() {
   const [composerDraftStore] = useState(createComposerDraftStore);
   const composerInputRef = useRef(null);
   const { state, actions } = useApp();
+  const desktopTitleBar = useSyncExternalStore(subscribeToWindowControls, windowControlsVisible);
   const approvalRequest = interactiveRequestForSession(state, "approval");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [activateProject, setActivateProject] = useState({ dir: "", token: 0 });
@@ -266,18 +273,6 @@ function Shell() {
       : "";
     updateWorkspaceTabs((current) => openWorkspaceTool(current, type, id));
   }, [updateWorkspaceTabs]);
-  const openVisualFeedbackTool = useCallback((sessionId = workspaceSessionId) => {
-    const id = String(sessionId || workspaceSessionId || "").trim();
-    if (id) {
-      setWorkspaceTabsBySession((current) => ({
-        ...current,
-        [id]: openWorkspaceTool(current[id] || EMPTY_WORKSPACE_TABS, "visual-feedback", ""),
-      }));
-    } else {
-      updateWorkspaceTabs((current) => openWorkspaceTool(current, "visual-feedback", ""));
-    }
-    setSideRailOpen(true);
-  }, [updateWorkspaceTabs, workspaceSessionId]);
   const selectWorkspaceTab = useCallback((activeId) => {
     updateWorkspaceTabs((current) => ({ ...current, activeId }));
   }, [updateWorkspaceTabs]);
@@ -389,10 +384,12 @@ function Shell() {
       // Pinning after success also avoids a stray empty group on failure.
       const result = await actions.openProject(path, options);
       if (!openingGeneral && result?.ok && result.cwd) {
-        setActivateProject((prev) => ({
-          dir: result.cwd,
-          token: prev.token + 1,
-        }));
+        if (options.activateProject !== false) {
+          setActivateProject((prev) => ({
+            dir: result.cwd,
+            token: prev.token + 1,
+          }));
+        }
       }
       return result;
     },
@@ -429,16 +426,14 @@ function Shell() {
         onUpdate={actions.runUpdate}
         updateStatus={state.updateStatus}
         currentView={state.currentView}
-        codewikiProjectPath={state.codewikiProjectPath}
         onSwitchView={actions.switchView}
-        onOpenVisualFeedback={openVisualFeedbackTool}
-        visualFeedbackActive={sideRailOpen && workspaceTabs.tabs.some((tab) => tab.type === "visual-feedback" && tab.id === workspaceTabs.activeId)}
         onOpenProject={handleOpenProject}
         onOpenProjectSelector={openProjectSelector}
         onRefreshSessions={actions.loadSessions}
         onRegenerateSessionTitle={actions.regenerateSessionTitle}
         onDeleteSession={actions.deleteSession}
         onCollapseSidebar={handleCollapseSidebar}
+        hideHeader={desktopTitleBar}
         currentProjectDir={state.runtimeState?.cwd || ""}
         isGeneral={state.isGeneral}
         activateProjectDir={activateProject.dir}
@@ -447,7 +442,26 @@ function Shell() {
   );
 
   return (
-    <div className="codemini-app-shell flex h-screen overflow-hidden text-(--text-primary)">
+    <div className="codemini-app-shell flex h-screen flex-col overflow-hidden text-(--text-primary)">
+      {desktopTitleBar ? (
+        <div className="codemini-desktop-titlebar">
+          <div className="codemini-desktop-titlebar-inner">
+            <img src="/logos/codemini_logo.png" alt="" draggable={false} />
+            <span className="truncate">{t("brand")}</span>
+            <button
+              type="button"
+              className="codemini-desktop-sidebar-toggle"
+              aria-label={t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar")}
+              title={t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar")}
+              aria-expanded={!sidebarCollapsed}
+              onClick={() => setSidebarCollapsedAndPersist(!sidebarCollapsed)}
+            >
+              <SidebarSimple size={15} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1">
       {!sidebarCollapsed ? (
         <div className="hidden md:flex h-full shrink-0 py-2 pl-2 pr-0">
           {sidebar}
@@ -456,7 +470,7 @@ function Shell() {
       <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
         <SheetContent
           side="left"
-          className="w-[280px] max-w-[82vw] gap-0 border-r p-0 md:hidden"
+          className="w-[272px] max-w-[86vw] gap-0 border-r p-0 md:hidden"
           showCloseButton
         >
           <SheetTitle className="sr-only">{t("brand")}</SheetTitle>
@@ -476,7 +490,7 @@ function Shell() {
               >
                 <List size={17} />
               </button>
-              {sidebarCollapsed ? (
+              {sidebarCollapsed && !desktopTitleBar ? (
                 <button
                   type="button"
                   className="hidden size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:inline-flex"
@@ -524,7 +538,7 @@ function Shell() {
               >
                 <List size={17} />
               </button>
-              {sidebarCollapsed ? (
+              {sidebarCollapsed && !desktopTitleBar ? (
                 <button
                   type="button"
                   className="hidden size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:inline-flex"
@@ -554,7 +568,7 @@ function Shell() {
               >
                 <List size={17} />
               </button>
-              {sidebarCollapsed ? (
+              {sidebarCollapsed && !desktopTitleBar ? (
                 <button
                   type="button"
                   className="hidden size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:inline-flex"
@@ -573,27 +587,6 @@ function Shell() {
               <ResearchPanel />
             </Suspense>
           </div>
-        ) : state.currentView === "codewiki" ? (
-          <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
-            <Suspense fallback={null}>
-              <CodeWikiPanel
-                projectCwd={
-                  state.codewikiProjectPath?.split(/[/\\]/).pop() ||
-                  state.projectCwd
-                }
-                projectKey={
-                  state.codewikiProjectPath ||
-                  state.runtimeState?.cwd ||
-                  state.projectCwd ||
-                  ""
-                }
-                busy={state.busy}
-                planSteps={state.planSteps}
-                stageLabel={state.stageLabel}
-                generationStatus={state.codewikiGeneration}
-              />
-            </Suspense>
-          </div>
         ) : (
           <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-2 overflow-hidden">
           <div className="codemini-workspace-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -608,7 +601,7 @@ function Shell() {
                 >
                   <List size={17} />
                 </button>
-                {sidebarCollapsed ? (
+                {sidebarCollapsed && !desktopTitleBar ? (
                   <button
                     type="button"
                     className="hidden md:inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)"
@@ -854,6 +847,8 @@ function Shell() {
             ) : null}
           </div>
         )}
+      </div>
+
       </div>
 
       <ApprovalDialog

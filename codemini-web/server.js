@@ -11,6 +11,7 @@ import { modelConnectionChanged, validateModelConnection, validatePresetConnecti
 import gatewayCatalog from './shared/gateway-provider-catalog.json' with { type: 'json' };
 import { DOCUMENT_EXTENSIONS, SCRAPBOOK_TEXT_EXTENSIONS } from './shared/document-formats.js';
 import { createWebSecurity, publicConfig, isSecretConfigKey, assertConfigPath, assertWebConfigWritable } from './lib/web-security.js';
+import { createWindowsSandboxSetup } from './lib/windows-sandbox-setup.js';
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +35,7 @@ import {
   getConfigValue,
 } from "../src/core/config-store.js";
 import { resolveSandboxAvailability } from "../src/core/sandbox-policy.js";
+import { detectWindowsSandboxPowerShellVersions } from "../src/core/sandbox-os.js";
 import {
   loadWebuiActiveProjects,
   normalizeProjectDirKey,
@@ -50,6 +52,7 @@ import {
   saveSession,
 } from "../src/core/session-store.js";
 import { hasUiTranscriptInSqlite } from "../src/core/session-sqlite-store.js";
+import { closeProjectDatabasesUnderDir } from "../src/core/sqlite-database.js";
 import { createHarnessSqliteStore } from "../src/core/harness/audit/harness-sqlite-store.js";
 import { createToolReliabilityStore } from "../src/core/harness/tool-reliability.js";
 import {
@@ -77,12 +80,16 @@ import { createEmptySessionAllocator } from "./lib/empty-session-allocator.js";
 import { resolveGitCwd, shouldAdoptGitCwd } from "./lib/git-project.js";
 import {
   createGitInfoReader,
+  createGitWorktree,
+  listGitBranches,
   readGitDiffData,
   readGitInfoBatch,
+  removeGitWorktree,
 } from "./lib/git-status.js";
 import {
   clearTerminal,
   closeTerminal,
+  closeTerminalsUnderDir,
   getTerminalSnapshot,
   resizeTerminal,
   restartTerminal,
@@ -134,7 +141,6 @@ import {
   updateResearchPlanForApi,
 } from "./lib/research-service.js";
 import { createPooledSessionEnsurer } from "./lib/pooled-session-ensurer.js";
-import { resolveCodeWikiBridge } from "./lib/codewiki-bridge.js";
 import { loadSessionForSwitch } from "./lib/session-switch-loader.js";
 import { resolveEmbed } from "./lib/embed-resolver.js";
 import {
@@ -161,15 +167,12 @@ import {
 } from "../src/core/memory-store.js";
 import { getMemoryMetrics } from "../src/core/memory-metrics.js";
 import { runDreamConsolidation } from "../src/core/dream-consolidate.js";
-import { getReplyLanguage } from "../src/core/reply-language.js";
 import { normalizeSkillContexts } from "../src/core/skill-contexts.js";
 import {
   getBaseConfigDir,
   getProjectSpecsDir,
   getSkillsDir,
 } from "../src/core/paths.js";
-import { initializeProjectIndex } from "../src/core/project-index.js";
-import { queryProjectKnowledgeGraph } from "../src/core/project-knowledge-graph.js";
 import { INDEX_SKIP_DIRS } from "../src/core/constants.js";
 import { VERSION } from "../src/core/version.js";
 import {
@@ -512,6 +515,16 @@ function isPathInside(parentDir, candidatePath) {
     relative === "" ||
     (!!relative && !relative.startsWith("..") && !path.isAbsolute(relative))
   );
+}
+
+/** Resolve 8.3 short names and junctions so user paths match git-reported ones. */
+async function canonicalDir(value) {
+  const resolved = path.resolve(value);
+  try {
+    return await fs.realpath(resolved);
+  } catch {
+    return resolved;
+  }
 }
 
 async function listProjectSpecFiles(projectDir) {
@@ -1005,6 +1018,7 @@ export function createWebRuntimeApi({
   getConfigStatus: getRuntimeConfigStatus = getConfigStatus,
   allocateEmptySession = null,
   isSessionDisplayEmpty = (sessionId) => !hasUiTranscriptInSqlite(sessionId),
+  resolveProjectWorktreeDirs = null,
 }) {
   const loadBridge = async (res, sessionId) => {
     const id = requireSessionId(res, sessionId);
@@ -1055,11 +1069,24 @@ export function createWebRuntimeApi({
         : start();
     });
 
+  const loadExtraDirsByGroup = async (active = []) => {
+    if (typeof resolveProjectWorktreeDirs !== "function" || !active.length) {
+      return null;
+    }
+    try {
+      const resolved = await resolveProjectWorktreeDirs(active);
+      return resolved && typeof resolved === "object" ? resolved : null;
+    } catch {
+      return null;
+    }
+  };
+
   const runtimeRoutes = createNodeRouter();
   runtimeRoutes.get("/api/sessions/sidebar", nodeRoute(async (req, res) => {
     await listStoredSessions(1); // Preserve legacy-session import before SQLite pagination.
     const { active } = await loadActiveProjects();
-    const snapshot = getSessionSidebarSnapshot(active);
+    const extraDirsByGroup = await loadExtraDirsByGroup(active);
+    const snapshot = getSessionSidebarSnapshot(active, { extraDirsByGroup });
     snapshot.sessions = snapshot.sessions.map((session) => ({ ...session, runtime: pool.getSessionState(session.id) }));
     jsonResponse(res, snapshot);
     return true;
@@ -1069,7 +1096,8 @@ export function createWebRuntimeApi({
     try { cursor = decodeSessionCursor(url.searchParams.get('cursor')); }
     catch (error) { jsonResponse(res, { error: true, message: error.message }, 400); return true; }
     const { active } = await loadActiveProjects();
-    const page = getSessionGroupPage({ groupKey: url.searchParams.get('groupKey') || '__codemini_general__', active, cursor });
+    const extraDirsByGroup = await loadExtraDirsByGroup(active);
+    const page = getSessionGroupPage({ groupKey: url.searchParams.get('groupKey') || '__codemini_general__', active, cursor, extraDirsByGroup });
     page.sessions = page.sessions.map((session) => ({ ...session, runtime: pool.getSessionState(session.id) }));
     jsonResponse(res, page);
     return true;
@@ -1084,7 +1112,8 @@ export function createWebRuntimeApi({
     try { cursor = decodeSessionCursor(url.searchParams.get('cursor')); }
     catch (error) { jsonResponse(res, { error: true, message: error.message }, 400); return true; }
     const { active } = await loadActiveProjects();
-    jsonResponse(res, searchSessionSidebar({ active, query, cursor }));
+    const extraDirsByGroup = await loadExtraDirsByGroup(active);
+    jsonResponse(res, searchSessionSidebar({ active, query, cursor, extraDirsByGroup }));
     return true;
   }));
   runtimeRoutes.get("/api/usage/session", nodeRoute(async (req, res, url) => {
@@ -1489,7 +1518,6 @@ export function createWebRuntimeApi({
       );
       const accepted = submitOperation(body.sessionId, (target) =>
         target.handleSubmit(body.line, {
-          readOnlyCodeWiki: body.readOnlyCodeWiki === true,
           attachments: attachmentData.attachments,
           ...(Array.isArray(body.dismissedAlwaysSkills) &&
           body.dismissedAlwaysSkills.length > 0
@@ -2289,65 +2317,6 @@ export async function resolveAttachmentSubmission(
   };
 }
 
-function buildCodeWikiAskPrompt({
-  question,
-  reportPath,
-  projectDir,
-  replyLanguage,
-  history = [],
-}) {
-  const historyText = buildCodeWikiHistoryContext(history, replyLanguage);
-  if (getReplyLanguage(replyLanguage) === "en") {
-    return [
-      "Answer the following question based on the current project and the CodeWiki / project-requirements report.",
-      `Project path: ${projectDir}`,
-      `Report path: ${reportPath}`,
-      historyText,
-      "Requirements:",
-      "- Prefer reading and citing the report above.",
-      "- If the report is insufficient, use read-only project inspection to gather supporting evidence.",
-      "- Do not modify files unless the user explicitly asks you to add or edit code comments. If they do, only add or replace comment lines and do not change executable code.",
-      "- Do not generate a new report or write memory.",
-      "- Respond in English unless the user explicitly asks for another language.",
-      "",
-      `Question: ${question.trim()}`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  }
-  return [
-    "请基于当前项目和 CodeWiki / project-requirements 报告回答下面的问题。",
-    `项目路径：${projectDir}`,
-    `报告路径：${reportPath}`,
-    historyText,
-    "要求：",
-    "- 优先读取并参考上述报告。",
-    "- 如果报告信息不足，可以只读检索项目文件补充证据。",
-    "- 除非用户明确要求添加或编辑代码注释，否则不要修改文件；如果需要处理注释，只能添加或替换注释行，不能改变可执行代码。",
-    "- 不要生成新报告，不要写入记忆。",
-    "- 除非用户明确要求其他语言，否则使用简体中文回答。",
-    "",
-    `问题：${question.trim()}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-function buildCodeWikiHistoryContext(history = [], replyLanguage) {
-  if (!Array.isArray(history) || history.length === 0) return "";
-  const en = getReplyLanguage(replyLanguage) === "en";
-  const header = en ? "Conversation history:" : "对话历史：";
-  const lines = [header];
-  for (const entry of history) {
-    if (!entry || !entry.role) continue;
-    const label =
-      entry.role === "you" ? (en ? "User" : "用户") : en ? "Assistant" : "助手";
-    const text = String(entry.text || "").slice(0, 800);
-    if (text) lines.push(`${label}: ${text}`);
-  }
-  return lines.length > 1 ? lines.join("\n") : "";
-}
-
 export async function serveStatic(res, filePath, req) {
   const ext = path.extname(filePath).toLowerCase();
   const mime = MIME_TYPES[ext] || "application/octet-stream";
@@ -2587,16 +2556,6 @@ async function listInboxForProjectDirs({
     );
 }
 
-async function resolveCodeWikiProjectDir(url, fallbackDir) {
-  const requested = normalizeProjectPath(url.searchParams.get("project") || "");
-  if (!requested) return fallbackDir;
-  try {
-    const stat = await fs.stat(requested);
-    if (stat.isDirectory()) return requested;
-  } catch {}
-  return fallbackDir;
-}
-
 function tryParseJson(value) {
   try {
     return JSON.parse(String(value || ""));
@@ -2651,122 +2610,6 @@ async function existingDirectoryForHint(rawHint) {
     }
   }
   return "";
-}
-
-const CODEWIKI_REPORT_RE = /^[^/\\]+-project-requirements\.(?:html|md)$/;
-
-function getRequirementsDir(projectDir) {
-  return path.join(projectDir, "docs", "requirements");
-}
-
-function isCodeWikiReportFile(fileName) {
-  return CODEWIKI_REPORT_RE.test(String(fileName || ""));
-}
-
-function codeWikiReportTitle(fileName) {
-  return String(fileName || "")
-    .replace(/-project-requirements\.(?:html|md)$/, "")
-    .replace(/-/g, " ");
-}
-
-function codeWikiReportFormat(fileName) {
-  return String(fileName || "")
-    .toLowerCase()
-    .endsWith(".md")
-    ? "md"
-    : "html";
-}
-
-// Injected for already-generated HTML shells that only ship light tokens.
-const CODEWIKI_REPORT_THEME_INJECT = `
-<style id="codemini-report-theme">
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #000000;
-    --bg-muted: #1d1d1f;
-    --bg-hover: #2c2c2e;
-    --panel: #1d1d1f;
-    --text: #f5f5f7;
-    --text-secondary: #a1a1a6;
-    --line: rgba(255, 255, 255, 0.1);
-    --line-strong: rgba(255, 255, 255, 0.18);
-    --accent: #2997ff;
-    --accent-hover: #64b5ff;
-    --accent-bg: rgba(41, 151, 255, 0.14);
-    --red: #ff453a;
-    --red-bg: rgba(255, 69, 58, 0.18);
-    --orange: #ff9f0a;
-    --orange-bg: rgba(255, 159, 10, 0.18);
-    --green: #30d158;
-    --green-bg: rgba(48, 209, 88, 0.18);
-    --gray: #98989d;
-    --gray-bg: rgba(152, 152, 157, 0.18);
-    --code: #ff6482;
-    --pre-bg: #1d1d1f;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #000000;
-  --bg-muted: #1d1d1f;
-  --bg-hover: #2c2c2e;
-  --panel: #1d1d1f;
-  --text: #f5f5f7;
-  --text-secondary: #a1a1a6;
-  --line: rgba(255, 255, 255, 0.1);
-  --line-strong: rgba(255, 255, 255, 0.18);
-  --accent: #2997ff;
-  --accent-hover: #64b5ff;
-  --accent-bg: rgba(41, 151, 255, 0.14);
-  --red: #ff453a;
-  --red-bg: rgba(255, 69, 58, 0.18);
-  --orange: #ff9f0a;
-  --orange-bg: rgba(255, 159, 10, 0.18);
-  --green: #30d158;
-  --green-bg: rgba(48, 209, 88, 0.18);
-  --gray: #98989d;
-  --gray-bg: rgba(152, 152, 157, 0.18);
-  --code: #ff6482;
-  --pre-bg: #1d1d1f;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
-}
-code { color: var(--code, #c9342d); }
-pre { background: var(--pre-bg, var(--bg-muted, #f5f5f7)); }
-</style>
-<script id="codemini-report-theme-boot">
-(() => {
-  const root = document.documentElement;
-  const apply = (theme) => {
-    if (theme === 'dark' || theme === 'light') root.dataset.theme = theme;
-    else delete root.dataset.theme;
-  };
-  try { apply(new URLSearchParams(location.search).get('theme')); } catch {}
-  window.addEventListener('message', (event) => {
-    if (event?.data?.type === 'codewiki-theme') apply(event.data.theme);
-  });
-})();
-</script>
-`.trim();
-
-function injectCodeWikiReportTheme(html) {
-  const source = String(html || "");
-  if (
-    source.includes('id="codemini-report-theme"') ||
-    source.includes("data?.type === 'codewiki-theme'")
-  ) {
-    return source;
-  }
-  if (/<\/head>/i.test(source)) {
-    return source.replace(
-      /<\/head>/i,
-      `${CODEWIKI_REPORT_THEME_INJECT}\n</head>`,
-    );
-  }
-  return `${CODEWIKI_REPORT_THEME_INJECT}\n${source}`;
 }
 
 function commonPathPrefix(paths) {
@@ -2872,6 +2715,7 @@ async function main() {
   const args = parseArgs(process.argv);
   const startupConfig = await loadConfig();
   const webSecurity = await createWebSecurity({ directory: getBaseConfigDir(), host: args.host, port: args.port, terminalEnabled: startupConfig.webui?.terminal_enabled === true, devOrigin: process.env.CODEMINI_DEV_ORIGIN || "" });
+  const windowsSandboxSetup = createWindowsSandboxSetup({ host: args.host });
   const readGitInfoAsync = createGitInfoReader();
 
   // Ensure general workspace directory exists
@@ -3077,30 +2921,33 @@ async function main() {
       const next = String(dir || "").trim();
       if (next) currentProjectDir = next;
     },
+    resolveProjectWorktreeDirs: async (activeDirs = []) => {
+      const activeKeys = new Set(activeDirs.map(normalizeProjectDirKey).filter(Boolean));
+      if (!activeKeys.size) return {};
+      const batch = await readGitInfoBatch(activeDirs, {
+        reader: readGitInfoAsync,
+        concurrency: 4,
+        includeCounts: false,
+        includeWorktrees: true,
+      });
+      const extraByGroup = {};
+      const claimed = new Set(activeKeys);
+      for (const dir of activeDirs) {
+        const groupKey = normalizeProjectDirKey(dir);
+        const info = batch[dir];
+        const worktrees = Array.isArray(info?.worktrees) ? info.worktrees : [];
+        const extras = [];
+        for (const wt of worktrees) {
+          const wtKey = normalizeProjectDirKey(wt?.key || wt?.path);
+          if (!wtKey || wtKey === groupKey || claimed.has(wtKey)) continue;
+          claimed.add(wtKey);
+          extras.push(wtKey);
+        }
+        if (extras.length) extraByGroup[groupKey] = extras;
+      }
+      return extraByGroup;
+    },
   });
-
-  const pickCodeWikiBridge = (codeWikiProjectDir) =>
-    resolveCodeWikiBridge({
-      codeWikiProjectDir,
-      currentProjectDir,
-      currentBridge: bridge,
-      currentSessionId: bridge.getSessionId?.(),
-      ensurePooledSession,
-      createSession,
-      findPreferredSessionId: findPreferredSessionForProject,
-      sameProject: (left, right) =>
-        normalizeProjectDirKey(left) === normalizeProjectDirKey(right),
-      isSessionBusy: (sessionId) =>
-        ACTIVE_RUNTIME_STATUSES.has(pool.getSessionState(sessionId)?.status),
-    });
-  const submitCodeWikiOperation = (sessionId, line, operationId) =>
-    pool.submit(sessionId, (target) =>
-      typeof target.runPooled === "function"
-        ? target.runPooled(() =>
-            target.handleCodeWikiGenerate(line, { operationId }),
-          )
-        : target.handleCodeWikiGenerate(line, { operationId }),
-    );
 
   const resolveTerminalCwd = async (url, body = {}) => {
     const sessionId = String(
@@ -3184,244 +3031,6 @@ async function main() {
       } catch (err) {
         jsonResponse(res, { ok: false, error: err.message }, 500);
       }
-      return;
-
-  }));
-  routes.get("/api/codewiki/reports", nodeRoute(async (req, res, url) => {
-      const codeWikiProjectDir = await resolveCodeWikiProjectDir(
-        url,
-        currentProjectDir,
-      );
-      const initializedGraph = await initializeProjectIndex(codeWikiProjectDir);
-      const graphMetadata = queryProjectKnowledgeGraph(
-        initializedGraph?.projectRoot || codeWikiProjectDir,
-        { operation: "overview", depth: 0, token_budget: 250 },
-      );
-      const requirementsDir = getRequirementsDir(codeWikiProjectDir);
-      try {
-        const entries = await fs.readdir(requirementsDir, {
-          withFileTypes: true,
-        });
-        const reports = [];
-        for (const entry of entries) {
-          if (!entry.isFile() || !isCodeWikiReportFile(entry.name)) continue;
-          const reportPath = path.join(requirementsDir, entry.name);
-          const stat = await fs.stat(reportPath);
-          let manifestStatus = "";
-          let manifestUpdatedAt = "";
-          let reportGraphVersion = "";
-          let manifestError = "";
-          try {
-            const baseName = entry.name.replace(/\.(?:html|md)$/i, "");
-            const manifestPath = path.join(
-              requirementsDir,
-              `${baseName}.manifest.json`,
-            );
-            const manifest = JSON.parse(
-              await fs.readFile(manifestPath, "utf8"),
-            );
-            manifestStatus =
-              typeof manifest?.status === "string" ? manifest.status : "";
-            manifestUpdatedAt =
-              typeof manifest?.updatedAt === "string" ? manifest.updatedAt : "";
-            reportGraphVersion =
-              typeof manifest?.graphVersion === "string"
-                ? manifest.graphVersion
-                : "";
-            manifestError =
-              typeof manifest?.error === "string" ? manifest.error : "";
-          } catch {
-            manifestStatus = "";
-            manifestUpdatedAt = "";
-            reportGraphVersion = "";
-            manifestError = "";
-          }
-          reports.push({
-            file: entry.name,
-            title: codeWikiReportTitle(entry.name),
-            format: codeWikiReportFormat(entry.name),
-            size: stat.size,
-            mtime: stat.mtime.toISOString(),
-            manifestStatus,
-            manifestUpdatedAt,
-            manifestError,
-            graphVersion: reportGraphVersion,
-            graphFreshness: !reportGraphVersion
-              ? "unknown"
-              : reportGraphVersion === graphMetadata?.graph_version
-                ? "fresh"
-                : "stale",
-          });
-        }
-        reports.sort((a, b) => new Date(b.mtime) - new Date(a.mtime));
-        jsonResponse(res, {
-          reports,
-          graphVersion: graphMetadata?.graph_version || "",
-          graphBuiltAt: graphMetadata?.built_at || "",
-        });
-      } catch (err) {
-        if (err?.code === "ENOENT") jsonResponse(res, { reports: [] });
-        else jsonResponse(res, { error: true, message: err.message }, 500);
-      }
-      return;
-
-  }));
-  routes.get("/api/codewiki/symbol-graph", nodeRoute(async (req, res, url) => {
-      try {
-        const codeWikiProjectDir = await resolveCodeWikiProjectDir(
-          url,
-          currentProjectDir,
-        );
-        const initialized = await initializeProjectIndex(codeWikiProjectDir);
-        const projectRoot = initialized?.projectRoot || codeWikiProjectDir;
-        const operation = url.searchParams.get("operation") || "overview";
-        jsonResponse(
-          res,
-          queryProjectKnowledgeGraph(projectRoot, {
-            operation,
-            query: url.searchParams.get("query") || "",
-            node_id: url.searchParams.get("node_id") || "",
-            from: url.searchParams.get("from") || "",
-            to: url.searchParams.get("to") || "",
-            direction: url.searchParams.get("direction") || "both",
-            depth: Number(
-              url.searchParams.get("depth") ||
-                (operation === "overview" ? 2 : 2),
-            ),
-            token_budget: Number(url.searchParams.get("token_budget") || 6000),
-            include_ambiguous:
-              url.searchParams.get("include_ambiguous") === "true",
-            files: url.searchParams.getAll("file"),
-          }),
-        );
-      } catch (err) {
-        jsonResponse(res, {
-          updatedAt: "",
-          stats: {
-            files: 0,
-            symbols: 0,
-            displayed_nodes: 0,
-            displayed_edges: 0,
-          },
-          nodes: [],
-          edges: [],
-          error: err?.message || String(err),
-        });
-      }
-      return;
-
-  }));
-  routes.post("/api/codewiki/generate", nodeRoute(async (req, res, url) => {
-      const { depth, format } = await readBody(req);
-      const normalizedDepthRaw = String(depth || "").toLowerCase();
-      const normalizedDepth =
-        normalizedDepthRaw === "standard" || normalizedDepthRaw === "deep"
-          ? "deep"
-          : normalizedDepthRaw === "fast"
-            ? "fast"
-            : "fast";
-      const normalizedFormat = ["html", "md"].includes(
-        String(format || "").toLowerCase(),
-      )
-        ? String(format).toLowerCase()
-        : "html";
-      const codeWikiProjectDir = await resolveCodeWikiProjectDir(
-        url,
-        currentProjectDir,
-      );
-      // Reuse current bridge when idle on this project; otherwise prefer an
-      // existing project session, or create one so CodeWiki is not blocked by
-      // an in-progress chat.
-      const { bridge: codeWikiBridge, sessionId: selectedSessionId } =
-        await pickCodeWikiBridge(codeWikiProjectDir);
-      if (codeWikiBridge.isBusy()) {
-        jsonResponse(res, { error: true, message: "Runtime is busy" }, 409);
-        return;
-      }
-      const codeWikiSessionId =
-        selectedSessionId || codeWikiBridge.getSessionId?.();
-      if (!codeWikiSessionId) {
-        jsonResponse(
-          res,
-          { error: true, message: "CodeWiki runtime has no session id" },
-          500,
-        );
-        return;
-      }
-      const operationId = `codewiki-${randomUUID()}`;
-      const result = submitCodeWikiOperation(
-        codeWikiSessionId,
-        `/project-requirements --${normalizedDepth} --${normalizedFormat}`,
-        operationId,
-      );
-      jsonResponse(
-        res,
-        { ...result, sessionId: codeWikiSessionId, operationId },
-        result.accepted ? 202 : 409,
-      );
-      return;
-
-  }));
-  routes.post("/api/codewiki/ask", nodeRoute(async (req, res, url) => {
-      const { question, reportFile, history } = await readBody(req);
-      if (!question || typeof question !== "string") {
-        jsonResponse(
-          res,
-          { error: true, message: 'Missing "question" field' },
-          400,
-        );
-        return;
-      }
-      const currentConfig = await loadConfig();
-      const configStatus = getConfigStatus(currentConfig);
-      if (configStatus.setupRequired) {
-        jsonResponse(
-          res,
-          {
-            error: true,
-            code: "CONFIG_REQUIRED",
-            message:
-              "Gateway is not configured. Open Settings and set the API Base URL and API Key.",
-            configStatus,
-          },
-          409,
-        );
-        return;
-      }
-      const selectedReport = isCodeWikiReportFile(reportFile) ? reportFile : "";
-      const codeWikiProjectDir = await resolveCodeWikiProjectDir(
-        url,
-        currentProjectDir,
-      );
-      const { bridge: codeWikiBridge } =
-        await pickCodeWikiBridge(codeWikiProjectDir);
-      if (codeWikiBridge.isBusy()) {
-        jsonResponse(res, { error: true, message: "Runtime is busy" }, 409);
-        return;
-      }
-      const reportPath = selectedReport
-        ? path.join(getRequirementsDir(codeWikiProjectDir), selectedReport)
-        : getRequirementsDir(codeWikiProjectDir);
-      const prompt = buildCodeWikiAskPrompt({
-        question,
-        reportPath,
-        projectDir: codeWikiProjectDir,
-        replyLanguage: codeWikiBridge.getState()?.replyLanguage,
-        history: Array.isArray(history) ? history : [],
-      });
-
-      res.writeHead(200, {
-        "Content-Type": "application/x-ndjson; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        "X-Accel-Buffering": "no",
-      });
-      const writeEvent = (event) => {
-        try {
-          res.write(`${JSON.stringify(event)}\n`);
-        } catch {}
-      };
-      await codeWikiBridge.handleCodeWikiAsk(prompt, writeEvent);
-      res.end();
       return;
 
   }));
@@ -3706,19 +3315,125 @@ async function main() {
 
   }));
   routes.post("/api/git-batch", nodeRoute(async (req, res, url) => {
-      const { dirs } = await readBody(req);
+      const { dirs, includeWorktrees = true } = await readBody(req);
       const result = await readGitInfoBatch(dirs, {
         reader: readGitInfoAsync,
         concurrency: 4,
         includeCounts: false,
+        includeWorktrees: includeWorktrees !== false,
       });
       jsonResponse(res, result);
       return;
 
   }));
+  routes.post("/api/git/worktrees", nodeRoute(async (req, res, url) => {
+      const { projectDir, name, baseRef = "" } = await readBody(req);
+      const targetDir = String(projectDir || "").trim();
+      if (!targetDir || targetDir === "__codemini_general__") {
+        jsonResponse(res, { error: true, message: "Missing projectDir" }, 400);
+        return;
+      }
+      try {
+        const result = await createGitWorktree(targetDir, { name, baseRef });
+        readGitInfoAsync.invalidate?.(targetDir);
+        if (result?.projectRoot) readGitInfoAsync.invalidate?.(result.projectRoot);
+        jsonResponse(res, result, 201);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+        jsonResponse(
+          res,
+          { error: true, message: err?.message || "Failed to create worktree" },
+          statusCode,
+        );
+      }
+      return;
+
+  }));
+  routes.get("/api/git/branches", nodeRoute(async (req, res, url) => {
+      const targetDir = String(
+        url.searchParams.get("projectDir") || currentProjectDir || "",
+      ).trim();
+      if (!targetDir || targetDir === "__codemini_general__") {
+        jsonResponse(res, { current: "", branches: [] });
+        return;
+      }
+      try {
+        const result = await listGitBranches(targetDir);
+        jsonResponse(res, result);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+        jsonResponse(
+          res,
+          { error: true, message: err?.message || "Failed to list branches" },
+          statusCode,
+        );
+      }
+      return;
+
+  }));
+  routes.delete("/api/git/worktrees", nodeRoute(async (req, res, url) => {
+      const {
+        projectDir,
+        worktreePath,
+        force = false,
+        deleteBranch = false,
+      } = await readBody(req);
+      const targetDir = String(projectDir || "").trim();
+      const targetWorktree = String(worktreePath || "").trim();
+      if (!targetDir || targetDir === "__codemini_general__" || !targetWorktree) {
+        jsonResponse(
+          res,
+          { error: true, message: "Missing projectDir or worktreePath" },
+          400,
+        );
+        return;
+      }
+      try {
+        const result = await removeGitWorktree(targetDir, {
+          worktreePath: targetWorktree,
+          force: force === true,
+          deleteBranch: deleteBranch === true,
+          beforeRemove: async (validatedPath) => {
+            const canonicalTarget = await canonicalDir(validatedPath);
+            const busyStates = pool.listStates().filter((session) => session.busy && session.projectDir);
+            const busyFlags = await Promise.all(busyStates.map(async (session) =>
+              isPathInside(canonicalTarget, await canonicalDir(session.projectDir))));
+            if (busyFlags.some(Boolean)) {
+              const error = new Error("Finish or stop running sessions in this worktree before removing it.");
+              error.statusCode = 409;
+              throw error;
+            }
+            if (closeTerminalsUnderDir(validatedPath) > 0) {
+              await new Promise((resolve) => setTimeout(resolve, 150));
+            }
+            closeProjectDatabasesUnderDir(validatedPath);
+          },
+        });
+        readGitInfoAsync.invalidate?.(targetDir);
+        readGitInfoAsync.invalidate?.(targetWorktree);
+        if (result?.projectRoot) readGitInfoAsync.invalidate?.(result.projectRoot);
+        jsonResponse(res, result, 200);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+        jsonResponse(
+          res,
+          {
+            error: true,
+            dirty: Boolean(err?.dirty),
+            message: err?.message || "Failed to remove worktree",
+          },
+          statusCode,
+        );
+      }
+      return;
+
+  }));
   routes.post("/api/project/open", nodeRoute(async (req, res, url) => {
-      const { path: projectPath, newSession: forceNewSession = false } =
-        await readBody(req);
+      const {
+        path: projectPath,
+        newSession: forceNewSession = false,
+        activateProject = true,
+      } = await readBody(req);
       if (!projectPath) {
         jsonResponse(res, { error: true, message: "Missing path" }, 400);
         return;
@@ -3734,10 +3449,12 @@ async function main() {
         let reusedSessionId = null;
         let session;
         if (!openingGeneral) {
-          await patchWebuiActiveProjects({
-            action: "activate",
-            projectDir: resolved,
-          });
+          if (activateProject !== false) {
+            await patchWebuiActiveProjects({
+              action: "activate",
+              projectDir: resolved,
+            });
+          }
           currentProjectDir = resolved;
         }
         if (openingGeneral || forceNewSession) {
@@ -3836,9 +3553,19 @@ async function main() {
   }));
   routes.get("/api/config/status", nodeRoute(async (req, res, url) => {
       const config = await loadConfig();
-      jsonResponse(res, getConfigStatus(config));
+      jsonResponse(res, {
+        ...getConfigStatus(config),
+        windowsSandboxSetupAvailable: windowsSandboxSetup.canInstall(config, req),
+      });
       return;
 
+  }));
+  routes.post("/api/sandbox/windows/setup", nodeRoute(async (req, res) => {
+    const { status, body } = await windowsSandboxSetup.run(await loadConfig(), req);
+    jsonResponse(res, body, status);
+  }));
+  routes.get("/api/sandbox/windows/powershell", nodeRoute(async (req, res) => {
+    jsonResponse(res, { versions: await detectWindowsSandboxPowerShellVersions() });
   }));
   routes.get("/api/storage", nodeRoute(async (req, res, url) => {
       try {
@@ -4879,96 +4606,6 @@ async function main() {
     }
 
     // ── Version ──
-
-
-
-
-
-    // ── CodeWiki / project requirements reports ──
-
-
-
-
-    if (
-      req.method === "GET" &&
-      url.pathname.startsWith("/api/codewiki/report/")
-    ) {
-      const fileName = decodeURIComponent(
-        url.pathname.slice("/api/codewiki/report/".length),
-      );
-      if (!isCodeWikiReportFile(fileName)) {
-        jsonResponse(res, { error: true, message: "Invalid report file" }, 400);
-        return;
-      }
-      const codeWikiProjectDir = await resolveCodeWikiProjectDir(
-        url,
-        currentProjectDir,
-      );
-      const requirementsDir = path.resolve(
-        getRequirementsDir(codeWikiProjectDir),
-      );
-      const reportPath = path.resolve(requirementsDir, fileName);
-      if (!reportPath.startsWith(`${requirementsDir}${path.sep}`)) {
-        jsonResponse(res, { error: true, message: "Invalid report path" }, 403);
-        return;
-      }
-      if (codeWikiReportFormat(fileName) === "html") {
-        try {
-          const raw = await fs.readFile(reportPath, "utf8");
-          const html = injectCodeWikiReportTheme(raw);
-          res.writeHead(200, {
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "no-store",
-          });
-          res.end(html);
-        } catch (err) {
-          if (err?.code === "ENOENT")
-            jsonResponse(
-              res,
-              { error: true, message: "Report not found" },
-              404,
-            );
-          else jsonResponse(res, { error: true, message: err.message }, 500);
-        }
-        return;
-      }
-      await serveStatic(res, reportPath, req);
-      return;
-    }
-
-    if (
-      req.method === "DELETE" &&
-      url.pathname.startsWith("/api/codewiki/report/")
-    ) {
-      const fileName = decodeURIComponent(
-        url.pathname.slice("/api/codewiki/report/".length),
-      );
-      if (!isCodeWikiReportFile(fileName)) {
-        jsonResponse(res, { error: true, message: "Invalid report file" }, 400);
-        return;
-      }
-      const codeWikiProjectDir = await resolveCodeWikiProjectDir(
-        url,
-        currentProjectDir,
-      );
-      const requirementsDir = path.resolve(
-        getRequirementsDir(codeWikiProjectDir),
-      );
-      const reportPath = path.resolve(requirementsDir, fileName);
-      if (!reportPath.startsWith(`${requirementsDir}${path.sep}`)) {
-        jsonResponse(res, { error: true, message: "Invalid report path" }, 403);
-        return;
-      }
-      try {
-        await fs.unlink(reportPath);
-        jsonResponse(res, { ok: true, file: fileName });
-      } catch (err) {
-        if (err?.code === "ENOENT")
-          jsonResponse(res, { error: true, message: "Report not found" }, 404);
-        else jsonResponse(res, { error: true, message: err.message }, 500);
-      }
-      return;
-    }
 
 
 

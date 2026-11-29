@@ -24,7 +24,6 @@ skills-lock.json
 .continue/
 .aider*
 .windsurf/
-codemini-codewiki-web/
 # Build/package artifacts
 *.tgz
 dist/

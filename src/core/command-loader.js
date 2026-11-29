@@ -9,7 +9,6 @@ import {
 import { readSkillRegistry } from './skill-registry.js';
 import { normalizeSkillContexts, skillIsEligible } from './skill-contexts.js';
 import { parseFrontmatter } from './frontmatter.js';
-import { isVmSandbox, resolveSandboxPolicy, toSandboxSkillPath } from './sandbox-policy.js';
 import { estimateTextTokens } from './context-compact.js';
 
 const SKILL_CATALOG_FILE = 'codemini.skills.json';
@@ -164,29 +163,6 @@ function renderSkillPackageContext(command) {
     lines.push('Auxiliary directories: none detected.');
   }
   lines.push('</codemini-skill-package>');
-  return lines.join('\n');
-}
-
-function renderSandboxSkillMountContext(command, policy) {
-  if (command?.metadata?.type !== 'skill' || !isVmSandbox(policy)) return '';
-  const root = command.metadata?.rootPath || (command.path ? path.dirname(command.path) : '');
-  if (!root) return '';
-  const sandboxRoot = toSandboxSkillPath(root, policy);
-  const resolvedRoot = path.resolve(root);
-  if (sandboxRoot === resolvedRoot || sandboxRoot === root) return '';
-  const dirs = listExistingSkillDirs(root);
-  const lines = [
-    '<codemini-skill-sandbox>',
-    'Commands run in a Linux microVM. Use these paths with run. Keep host paths for read and grep.',
-    `Sandbox skill root: ${sandboxRoot}`,
-  ];
-  if (dirs.length > 0) {
-    lines.push('Sandbox auxiliary directories:');
-    for (const dir of dirs) {
-      lines.push(`- ${dir.name}: ${toSandboxSkillPath(dir.path, policy)}`);
-    }
-  }
-  lines.push('</codemini-skill-sandbox>');
   return lines.join('\n');
 }
 
@@ -597,12 +573,8 @@ export async function buildSkillIndexPreview(cwd = process.cwd(), config = {}) {
   };
 }
 
-export function appendSkillSandboxMountHint(command, content, { config, cwd, platform } = {}) {
-  const hint = renderSandboxSkillMountContext(
-    command,
-    resolveSandboxPolicy({ config, cwd: cwd || process.cwd(), platform }),
-  );
-  return hint ? `${content}\n\n${hint}` : content;
+export function appendSkillSandboxMountHint(_command, content) {
+  return content;
 }
 
 export function renderCommandPrompt(command, args, options = {}) {

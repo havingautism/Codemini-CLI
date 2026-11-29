@@ -707,6 +707,18 @@ export function getProjectDatabase(cwd = process.cwd(), { create = true } = {}) 
   );
 }
 
+export function closeProjectDatabasesUnderDir(rootDir) {
+  if (!rootDir) return;
+  const root = path.resolve(rootDir);
+  for (const [filePath, db] of databases) {
+    if (path.basename(filePath) !== 'index.sqlite') continue;
+    const relative = path.relative(root, filePath);
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+    db.close();
+    databases.delete(filePath);
+  }
+}
+
 export function transaction(db, task) {
   db.exec('BEGIN IMMEDIATE');
   try {

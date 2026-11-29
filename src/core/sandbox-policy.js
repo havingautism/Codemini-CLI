@@ -16,6 +16,11 @@ export function normalizeSandboxNetwork(value) {
   return String(value || '').trim().toLowerCase().replace(/_/g, '-') === 'allow-all' ? 'allow-all' : 'none';
 }
 
+export function normalizeSandboxPowerShellVersion(value) {
+  const version = String(value ?? '').trim();
+  return version === '7' || version === '5.1' ? version : 'auto';
+}
+
 export function normalizeSandboxMode(value, { platform = process.platform } = {}) {
   const raw = String(value || '').trim().toLowerCase().replace(/_/g, '-');
   if (SANDBOX_MODES.includes(raw)) return raw;
@@ -30,19 +35,24 @@ export function isSandboxEnabled(config = {}, { platform = process.platform } = 
   return true;
 }
 
-export function isVmSandbox(policy) {
-  return Boolean(policy?.enabled && policy.backend === 'vm');
-}
-
 export function isOsSandbox(policy) {
   return Boolean(policy?.enabled && policy.backend === 'os');
 }
 
-function sandboxBackendOptions(config, workspaceRoot, platform) {
+export function requiresSandboxNetworkGrant(policy, config) {
+  return isOsSandbox(policy) && normalizeSandboxNetwork(config?.sandbox?.network) === 'none';
+}
+
+export function describeOsSandbox(platform) {
+  if (platform === 'darwin') return 'Seatbelt';
+  if (platform === 'win32') return 'Windows Sandbox (srt-win)';
+  return 'bubblewrap/Landlock';
+}
+
+function sandboxBackendOptions(config, platform) {
   return {
     preferred: config?.sandbox?.backend,
-    image: config?.sandbox?.image,
-    workspaceRoot,
+    overridePath: config?.sandbox?.srt_win_path,
     platform,
   };
 }
@@ -53,14 +63,14 @@ export function resolveSandboxAvailability(config = {}, {
   policy = resolveSandboxPolicy({ config, cwd, platform }),
 } = {}) {
   return {
-    ...inspectSandboxAvailability(sandboxBackendOptions(config, policy.workspaceRoot, platform)),
+    ...inspectSandboxAvailability(sandboxBackendOptions(config, platform)),
     mode: policy.mode,
     hostFallback: policy.hostFallback === true,
   };
 }
 
 /**
- * Resolve per-call sandbox policy. `backend` is vm | os | none.
+ * Resolve per-call sandbox policy. `backend` is os | none.
  */
 export function resolveSandboxPolicy({
   config = {},
@@ -94,7 +104,7 @@ export function resolveSandboxPolicy({
       platform,
     };
   }
-  const backend = selectSandboxBackend(sandboxBackendOptions(config, workspaceRoot, platform));
+  const backend = selectSandboxBackend(sandboxBackendOptions(config, platform));
   const automaticSandbox = String(config.sandbox?.enabled ?? 'auto').trim().toLowerCase() === 'auto';
   const approvalMode = config.execution?.approval_mode || 'review';
   if (platform === 'win32' && backend === 'none' && mode === 'workspace-write'
@@ -152,19 +162,6 @@ export function validateSandboxEscalationArgs(
   };
 }
 
-/**
- * Soft approval is redundant when OS sandbox is already read-only (no writes).
- * Read-only confinement makes the soft approval surface redundant.
- */
-export function resolveApprovalUiEnabled({
-  config = {},
-  cwd = process.cwd(),
-  platform = process.platform,
-} = {}) {
-  const policy = resolveSandboxPolicy({ config, cwd, platform });
-  return !(policy.enabled && policy.backend !== 'none' && policy.mode === 'read-only');
-}
-
 export function writableRootsForMode(policy) {
   const mode = policy?.mode || 'danger-full-access';
   if (mode === 'danger-full-access') return null; // unrestricted
@@ -199,43 +196,13 @@ export function readonlySandboxRoots(policy = {}) {
   return [skillsDir];
 }
 
-export const SANDBOX_SKILLS_GUEST_PATH = '/codemini-skills';
-
-/**
- * VM bind mounts for {@link readonlySandboxRoots}.
- * Always use a Linux guest path. Binding the macOS host path
- * (`/Users/.../Library/...`) into the microVM can stall sandbox
- * create and leave session terminal/SSE waiting on startup.
- */
-export function readonlySandboxVolumes(policy = {}) {
-  return readonlySandboxRoots(policy).map((hostPath) => ({
-    hostPath,
-    guestPath: SANDBOX_SKILLS_GUEST_PATH,
-    readonly: true,
-  }));
-}
-
-/** Map a host skill path to the microVM path used by `run`. Identity on POSIX. */
-export function toSandboxSkillPath(hostPath, policy = {}) {
-  const abs = path.resolve(String(hostPath || ''));
-  const volumes = readonlySandboxVolumes(policy);
-  for (const volume of volumes) {
-    if (!pathUnderRoot(abs, volume.hostPath)) continue;
-    const rel = path.relative(volume.hostPath, abs);
-    const guestRel = rel.split(/[\\/]/).filter(Boolean).join('/');
-    const guestRoot = String(volume.guestPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
-    return guestRel ? `${guestRoot}/${guestRel}` : guestRoot;
-  }
-  return abs;
-}
-
 function pathUnderRoot(targetAbs, rootAbs) {
   const rel = path.relative(rootAbs, targetAbs);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
 /**
- * In-process fs fence for unix sandbox modes. Returns null if allowed,
+ * In-process fs fence for sandbox modes. Returns null if allowed,
  * or an error message string if denied.
  */
 export function assertSandboxWriteAllowed(targetPath, policy) {

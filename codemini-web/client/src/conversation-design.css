@@ -115,12 +115,112 @@ textarea, input {
 }
 
 /* Sidebar Nav: one sliding highlight per group, using the active palette. */
+.codemini-desktop-titlebar {
+  flex: none;
+  block-size: env(titlebar-area-height, 32px);
+  padding-inline-start: env(titlebar-area-x, 0px);
+  border-block-end: 1px solid var(--line);
+  user-select: none;
+}
+
+.codemini-desktop-titlebar-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: env(titlebar-area-width, 100%);
+  block-size: 100%;
+  padding-inline: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  app-region: drag;
+}
+
+.codemini-desktop-titlebar-inner img {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.codemini-desktop-sidebar-toggle {
+  display: grid;
+  width: 28px;
+  height: 26px;
+  flex: none;
+  margin-inline-start: 4px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  app-region: no-drag;
+}
+
+.codemini-desktop-sidebar-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.codemini-desktop-sidebar-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
 .codemini-sidebar {
   --sidebar-row-radius: 8px;
 }
 
-.codemini-sidebar-actions > button {
-  min-height: 36px;
+.codemini-sidebar-action {
+  display: flex;
+  min-width: 0;
+  min-height: 46px;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 3px 4px;
+  border: 0;
+  border-radius: var(--sidebar-row-radius);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.codemini-sidebar-action > svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.codemini-sidebar-action > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.codemini-sidebar-action[aria-current="page"] {
+  background: var(--bg-active);
+}
+
+.codemini-sidebar-action[aria-current="page"] > svg {
+  color: var(--primary);
+}
+
+@media (hover: hover) {
+  .codemini-sidebar-action:hover {
+    background: var(--bg-hover);
+  }
+
+  .codemini-sidebar-action[aria-current="page"]:hover {
+    background: color-mix(in srgb, var(--primary) 12%, var(--bg-active));
+  }
+}
+
+.codemini-sidebar-action:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .codemini-sidebar-glide {
@@ -138,8 +238,54 @@ textarea, input {
   border-radius: var(--sidebar-row-radius);
 }
 
-.codemini-sidebar-action--new {
+/* Orca-inspired project & git worktree cards inside the sidebar */
+.codemini-worktree-card {
+  border: 1px solid transparent;
+  border-radius: 11px;
+  padding: 6px 6px 6px 7px;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.codemini-worktree-card:hover {
+  background: color-mix(in srgb, var(--text-primary) 3.5%, transparent);
+  border-color: var(--line-soft);
+}
+
+.codemini-worktree-card[data-active="true"] {
+  background: var(--card);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px color-mix(in srgb, black 4%, transparent);
+}
+
+:root[data-theme="dark"] .codemini-worktree-card[data-active="true"] {
+  background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-secondary));
+  border-color: color-mix(in srgb, var(--text-primary) 15%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 24%, transparent);
+}
+
+.codemini-wt-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 10px;
   font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  color: var(--text-secondary);
+}
+
+.codemini-wt-badge--crew {
+  background: var(--accent-blue-bg);
+  color: var(--accent-blue);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .codemini-worktree-card {
+    transition: none;
+  }
 }
 
 .codemini-sidebar-search {

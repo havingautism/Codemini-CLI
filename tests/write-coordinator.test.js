@@ -281,19 +281,6 @@ test('parallel full-file writes to the same file serialize without interleaving'
   });
 });
 
-test('code-comment tools stay callable through the coordination wrapper', async () => {
-  await withBundle(async (bundle, workspaceRoot) => {
-    await fs.writeFile(path.join(workspaceRoot, 'a.js'), 'const a = 1;\n');
-    const results = await Promise.allSettled([
-      bundle.handlers.add_code_comment({ path: 'a.js', line: 1, comment: 'note one' }, {}),
-      bundle.handlers.update_code_comment({ path: 'a.js', line: 1, comment: 'note two' }, {}),
-    ]);
-    const rejected = results.filter((result) => result.status === 'rejected');
-    assert.equal(rejected.length, 0, rejected.map((r) => r.reason?.message).join(' | '));
-    assert.match(await fs.readFile(path.join(workspaceRoot, 'a.js'), 'utf8'), /note/);
-  });
-});
-
 test('parallel subagent writes to different files both apply', async () => {
   await withBundle(async (bundle, workspaceRoot) => {
     await Promise.all([

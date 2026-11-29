@@ -33,10 +33,10 @@ import { buildSettingsFields } from "@/lib/settings-config.js";
 import {
   SETTINGS_TABS,
   getSettingsOptions,
-  usesMicroVm,
   usesWindowsHostShell,
 } from "@/lib/settings-options.js";
 import { SettingsField } from "@/components/settings/SettingsField.jsx";
+import { WindowsSandboxSetup } from "@/components/settings/WindowsSandboxSetup.jsx";
 import { SettingsSection } from "@/components/settings/SettingsSection.jsx";
 import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmentedControl.jsx";
 import { SettingsChoiceList } from "@/components/settings/SettingsChoiceList.jsx";
@@ -50,12 +50,11 @@ import { applyAppearance, readAppearance } from "@/lib/ui-appearance.js";
 
 function sandboxFieldNote(sandboxMode, availability) {
   if (availability?.hostFallback) return t("shellSandboxHostFallbackDesc");
-  if (usesMicroVm({ sandboxMode, availability })) return t("shellSandboxMicroVmDesc");
   if (!availability || sandboxMode === "danger-full-access") return "";
   if (availability.backend === "os") {
-    return availability.osKind === "landlock"
-      ? t("shellSandboxOsLandlockDesc")
-      : t("shellSandboxOsSeatbeltDesc");
+    if (availability.osKind === "landlock") return t("shellSandboxOsLandlockDesc");
+    if (availability.osKind === "windows-sandbox") return t("shellSandboxOsWindowsDesc");
+    return t("shellSandboxOsSeatbeltDesc");
   }
   if (availability.confineAvailable === false) {
     return t(availability.platform === "win32" ? "shellSandboxWindowsFallbackDesc" : "shellSandboxUnavailableDesc");
@@ -184,6 +183,7 @@ export function ConfigDialog({
   const [appearanceDraft, setAppearanceDraft] = useState(readAppearance);
   const [configLoading, setConfigLoading] = useState(false);
   const [pendingWarning, setPendingWarning] = useState(null);
+  const [powerShellVersions, setPowerShellVersions] = useState(null);
 
   useEffect(() => {
     if (!open) return;
@@ -191,6 +191,7 @@ export function ConfigDialog({
     setConfigLoading(true);
     setChanges({});
     setPendingWarning(null);
+    setPowerShellVersions(null);
     setSaveError("");
     setActiveTab("connection");
     const appearance = readAppearance();
@@ -283,6 +284,15 @@ export function ConfigDialog({
   };
   const availability = sandboxAvailability || status?.sandboxAvailability || null;
   const sandboxMode = runtimeSandboxMode || availability?.mode || getValue("sandbox.mode");
+  const windowsHost = usesWindowsHostShell({ availability });
+  useEffect(() => {
+    if (!open || activeTab !== "shell" || !windowsHost) return;
+    const controller = new AbortController();
+    api.fetchWindowsSandboxPowerShellVersions(controller.signal).then((versions) => {
+      if (!controller.signal.aborted) setPowerShellVersions(versions);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [open, activeTab, windowsHost]);
 
   const jevKeyDraft = changes["harness.providers.jev.api_key"];
   const hasJevKey = jevKeyDraft === null
@@ -322,6 +332,7 @@ export function ConfigDialog({
   );
   const hasChanges = hasConfigChanges || hasAppearanceChanges;
   const shouldShowField = (field) =>
+    !(field.path === "sandbox.powershell_version" && (!windowsHost || !powerShellVersions)) &&
     !(field.path === "sdk.provider" && lockedGatewayPreset?.protocol) &&
     !(field.path === "gateway.base_url" && lockedGatewayPreset?.baseUrl) &&
     (typeof field.visibleWhen !== "function" || field.visibleWhen({ getValue }));
@@ -433,11 +444,9 @@ export function ConfigDialog({
       key={`${field.path}-${open}`} id={field.path} configured={hasConfiguredSecret(config, field.path)}
       draft={changes[field.path]} disabled={disabled} onChange={value => handleChange(field.path, value)} />;
     const value =
-      field.path === "shell.default" && usesMicroVm({ sandboxMode, availability })
-        ? "bash"
-        : field.path === "shell.default" && usesWindowsHostShell({ sandboxMode, availability })
-          ? "powershell"
-          : getValue(field.path);
+      field.path === "shell.default" && usesWindowsHostShell({ availability })
+        ? "powershell"
+        : getValue(field.path);
     const idPrefix = field.path.replace(/\./g, "-");
 
     if (field.control === "switch") {
@@ -482,11 +491,15 @@ export function ConfigDialog({
     }
 
     if (field.control === "choiceList") {
+      const options = getSettingsOptions(field.optionsKey, { sandboxMode, availability, powerShellVersions });
+      if (field.path === "sandbox.powershell_version" && options.length < 2) {
+        return <p className="text-sm text-(--text-muted)">{options[0]?.label || t("sandboxPowerShellNone")}</p>;
+      }
       return (
         <SettingsChoiceList
           idPrefix={idPrefix}
           value={value}
-          options={getSettingsOptions(field.optionsKey, { sandboxMode, availability })}
+          options={options}
           disabled={disabled}
           onValueChange={(next) => {
             if (field.warning && next === "external_authority") {
@@ -633,6 +646,7 @@ export function ConfigDialog({
           </SettingsField>
         )}
         {fields.map(renderField)}
+        {tabId === "shell" && <WindowsSandboxSetup availability={availability} disabled={saving} />}
 
         {tabId === "model" && (
           <SettingsField
