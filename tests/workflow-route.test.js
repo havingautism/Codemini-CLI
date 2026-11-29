@@ -105,7 +105,9 @@ test('assembled coding prompt gets platform-specific write rules from the base o
 
   const windowsPrompt = assembledCodingPrompt('win32');
   assert.match(windowsPrompt, /apply_patch/);
-  assert.match(windowsPrompt, /staged writes/);
+  assert.match(windowsPrompt, /old_string\/new_string/);
+  assert.match(windowsPrompt, /skeleton/);
+  assert.doesNotMatch(windowsPrompt, /staged writes/);
   assert.equal((windowsPrompt.match(/# Tool discipline/g) || []).length, 1);
   assert.doesNotMatch(buildExecutionModePromptBlock('coding', 'win32'), /apply_patch|old_string|# Tool discipline/);
 });

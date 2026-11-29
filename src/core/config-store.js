@@ -2,13 +2,10 @@ import fs from 'node:fs/promises';
 import { normalizeDistillationConfig } from './harness/distillation.js';
 import { TASK_DECISION_ASSISTANT_AVAILABLE } from './harness/availability.js';
 import { getConfigFilePath } from './paths.js';
-import { atomicWriteUtf8 } from './staged-write.js';
+import { atomicWriteUtf8 } from './atomic-write.js';
 import { normalizeReplyLanguage } from './reply-language.js';
 import { normalizeShellName } from './shell-profile.js';
-import {
-  MEMORY_ALWAYS_ALLOW_TOOLS,
-  STAGED_WRITE_ALWAYS_ALLOW_TOOLS
-} from './constants.js';
+import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
 import { normalizeReasoningAuto, normalizeReasoningEffort } from './provider/reasoning-effort.js';
 import { normalizeSkillContexts } from './skill-contexts.js';
 import { normalizeSandboxMode, normalizeSandboxPowerShellVersion } from './sandbox-policy.js';
@@ -83,15 +80,12 @@ const DEFAULT_CONFIG = {
       'search_code',
       'list_background_tasks',
       'get_background_task',
-      ...STAGED_WRITE_ALWAYS_ALLOW_TOOLS,
       ...MEMORY_ALWAYS_ALLOW_TOOLS
     ]
   },
   tools: {
     max_parallel_calls: 10,
-    syntax_diagnostics: true,
-    write_chunk_max_chars: 12000,
-    staged_write_max_chars: 4194304
+    syntax_diagnostics: true
   },
   shell: {
     default: 'bash',
@@ -389,10 +383,10 @@ function normalizePolicyLists(config) {
       'list_background_tasks',
       'get_background_task',
       ...MEMORY_ALWAYS_ALLOW_TOOLS,
-      ...STAGED_WRITE_ALWAYS_ALLOW_TOOLS,
       ...rawTools
     ].filter((name) => String(name) !== 'list_files')
-      .filter((name) => !['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete', 'run', 'stop_background_task'].includes(String(name)))
+      .filter((name) => !['begin_write', 'write_chunk', 'commit_write', 'abort_write'].includes(String(name)))
+      .filter((name) => !['edit', 'create', 'write', 'apply_patch', 'delete', 'run', 'stop_background_task'].includes(String(name)))
   );
   next.ui = next.ui || {};
   next.ui.language = normalizeUiLanguage(next.ui.language);

@@ -4,7 +4,7 @@ import { runAgentLoop } from '../src/core/agent-loop.js';
 import { getBuiltinTools } from '../src/core/tools.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 
-const command = 'node --test tests/staged-write.test.js 2>&1 | Select-Object -Last 15';
+const command = 'node --test tests/write-tool-contract.test.js 2>&1 | Select-Object -Last 15';
 const low = { risk: 'low', recommendation: 'allow', failed: false };
 const makeConfig = () => ({
   memory: { enabled: false },

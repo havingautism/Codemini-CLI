@@ -68,7 +68,6 @@ const FILE_MUTATION_TOOLS = new Set([
   'edit',
   'create',
   'write',
-  'commit_write',
   'apply_patch',
   'delete'
 ]);

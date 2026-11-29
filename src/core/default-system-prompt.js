@@ -21,19 +21,12 @@ function getToolFewShotBlock(config = {}, cwd = process.cwd(), platform = proces
   const authServicePath = toolPath('src', 'auth', 'service.ts');
   const notesPath = toolPath('notes.txt');
   const isWin = shellContext.commandPlatform === 'win32';
-  const filePathArg = platform === 'win32' ? 'path' : 'file_path';
-  const editExample = `Tool: edit({"${filePathArg}":${authServicePath},"old_string":"loginUser","new_string":"signInUser"})`;
-  const readExample = `Tool: read({"${filePathArg}":${authServicePath}})`;
-  const newFileExample = `Tool: write({"${filePathArg}":${notesPath},"content":"todo\\n"})`;
-  const discoveryHint = isWin
-    ? `Tool: tool_search({"query":"glob"})
-Tool: glob({"pattern":"src/**/*.ts"})`
-    : `Use glob and grep directly when available. Example:
-Tool: glob({"pattern":"src/**/*.ts"})
-Tool: grep({"pattern":"loginUser","path":"src"})`;
+  const editExample = `Tool: edit({"file_path":${authServicePath},"old_string":"loginUser","new_string":"signInUser"})`;
+  const readExample = `Tool: read({"file_path":${authServicePath}})`;
+  const newFileExample = `Tool: write({"file_path":${notesPath},"content":"todo\\n"})`;
+  const discoveryHint = 'Use glob and grep directly.';
   const patchToolHint = isWin
-    ? `For a large or multi-file code patch, use apply_patch with one escaped patch_text string:
-Tool: apply_patch({"patch_text":"*** Begin Patch\\n*** Update File: ${path.join('src', 'auth', 'service.ts').replace(/\\/g, '/')}\\n@@\\n-export const enabled = false;\\n+export const enabled = true;\\n*** End Patch"})`
+    ? 'Tool: apply_patch({"patch_text":"*** Begin Patch\\n*** Add File: notes.txt\\n+todo\\n*** End Patch"})'
     : '';
   const unavailable = shellContext.sandbox.enabled && shellContext.sandbox.backend === 'none';
   const canAskApproval = config.execution?.approval_mode !== 'full_access';

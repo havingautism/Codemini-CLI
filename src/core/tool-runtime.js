@@ -6,7 +6,7 @@ import { createToolRegistry, ToolArgumentsError } from './tool-registry.js';
 import { isShellToolName } from './shell-tool-name.js';
 
 const LARGE_PAYLOAD_TOOLS = new Set([
-  'create', 'write', 'write_chunk', 'edit', 'apply_patch', 'run', 'Bash', 'Powershell',
+  'create', 'write', 'edit', 'apply_patch', 'run', 'Bash', 'Powershell',
   'create_plan', 'run_subagent', 'fork_task', 'update_plan',
   'tasks', 'request_user_input', 'save_memory',
 ]);
@@ -42,12 +42,12 @@ function suggestionForInvalidToolArgs(toolName, { truncated = false } = {}) {
   if (truncated) {
     if (isShellToolName(name)) return 'write a script file in small chunks, then run a short command such as powershell -File path.ps1';
     if (name === 'apply_patch' || name === 'edit') return 'apply smaller hunks across multiple tool calls';
-    if (name === 'create' || name === 'write') return 'use begin_write, smaller sequential write_chunk calls, then commit_write';
-    if (name === 'write_chunk') return 'retry the same sequence with a smaller content chunk';
+    if (name === 'create' || name === 'write') return 'write a short skeleton first, then fill it with multiple edit calls';
     if (LARGE_PAYLOAD_TOOLS.has(name)) return 'split the payload across multiple smaller tool calls';
     return 'retry with compact JSON arguments';
   }
   if (isShellToolName(name)) return 'create/edit a script file, then run a short command';
+  if (name === 'create' || name === 'write') return 'write a short skeleton first, then fill it with multiple edit calls';
   if (LARGE_PAYLOAD_TOOLS.has(name)) return 'keep arguments compact; move large text into files via smaller writes/edits';
   return 'fix JSON escaping and keep arguments compact';
 }
@@ -71,8 +71,10 @@ export function buildInvalidToolArgumentsResult(toolName, args = {}) {
   const truncated = args?._truncated === true || looksLikeTruncatedJson(parseError, args?._raw);
   const suggestion = suggestionForInvalidToolArgs(name, { truncated });
   if (truncated) {
-    const writeHint = LARGE_PAYLOAD_TOOLS.has(name)
-      ? ' The model output was cut off before the tool JSON finished. Do not retry the same giant payload. Use smaller chunks across multiple tool calls.'
+    const writeHint = name === 'write' || name === 'create'
+      ? ' The model output was cut off before the tool JSON finished. Do not retry the same payload. Write a skeleton first, then fill it with multiple edits.'
+      : LARGE_PAYLOAD_TOOLS.has(name)
+      ? ' The model output was cut off before the tool JSON finished. Do not retry the same giant payload. Use smaller calls.'
       : ' The model output was cut off before the tool JSON finished. Retry with smaller arguments.';
     return {
       error: `Truncated tool arguments for ${name}`,

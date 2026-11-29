@@ -163,7 +163,7 @@ codemini config set sandbox.network none           # default; 'allow-all' permit
 
 If an enabled sandbox cannot start, Codemini refuses to run that command unconfined. On Windows, automatic `workspace-write` in Review or Auto approval can select host PowerShell when the startup probe finds the sandbox unavailable. Explicit `sandbox.enabled true` and read-only mode require confinement. Run `codemini doctor` to check the OS sandbox. PowerShell's `Invoke-WebRequest` and `System32\curl.exe` cannot complete HTTPS inside the Windows restricted token; Node, Python, and Git for Windows can.
 
-The OS sandbox enforces the filesystem boundary. Approval mode controls command review. Windows keeps its staged write and `apply_patch` tools, and sandboxed commands use PowerShell. The approval selector also applies to a read-only sandbox.
+The OS sandbox enforces the filesystem boundary. Approval mode controls command review. Windows keeps `apply_patch`, and sandboxed commands use PowerShell. The approval selector also applies to a read-only sandbox.
 
 With a sandbox, Review asks for confirmation before each shell command. Auto runs recognized safe commands directly and uses model review for other commands. A confident allow verdict can run within policy. Hard gates and sandbox escalations require confirmation. Full Access skips reviews and runs within the current sandbox limits.
 

@@ -179,7 +179,7 @@ test('sandboxed delete reports a non-Git workspace change without either backup'
   assert.equal(event.fileChange.changeSetId, '');
 });
 
-test('non-Git checkpoints accept workspace-absolute paths for direct and staged writes', async (t) => {
+test('non-Git checkpoints accept workspace-absolute paths for direct writes', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-non-git-absolute-'));
   const backupManager = await createNonGitBackupManager({ workspaceRoot: root, sessionId: 'absolute-write' });
   const tools = getBuiltinTools({
@@ -197,18 +197,17 @@ test('non-Git checkpoints accept workspace-absolute paths for direct and staged 
 
   const direct = path.join(root, 'direct.txt');
   await fs.writeFile(direct, 'original', 'utf8');
-  await tools.handlers.write({ path: direct, content: 'updated', overwrite: true });
+  await tools.handlers.read({ path: direct });
+  await tools.handlers.write({ path: direct, content: 'updated' });
   assert.equal(await fs.readFile(direct, 'utf8'), 'updated');
   const original = await backupManager.backupOnce('direct.txt');
   assert.equal(original.reused, true);
   assert.equal(await fs.readFile(original.backupPath, 'utf8'), 'original');
 
-  const staged = path.join(root, 'staged.txt');
-  const begun = await tools.handlers.begin_write({ path: staged });
-  await tools.handlers.write_chunk({ write_id: begun.write_id, sequence: 0, content: 'staged' });
-  await tools.handlers.commit_write({ write_id: begun.write_id, path: staged, total_chunks: 1 });
-  assert.equal(await fs.readFile(staged, 'utf8'), 'staged');
-  assert.equal((await backupManager.backupOnce('staged.txt')).existed, false);
+  const created = path.join(root, 'created.txt');
+  await tools.handlers.write({ path: created, content: 'created' });
+  assert.equal(await fs.readFile(created, 'utf8'), 'created');
+  assert.equal((await backupManager.backupOnce('created.txt')).existed, false);
 
   const outside = path.join(root, '..', 'outside.txt');
   assert.deepEqual(await backupManager.backupOnce(outside), { ok: false, reason: 'outside-workspace' });

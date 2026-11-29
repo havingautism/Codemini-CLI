@@ -10,12 +10,12 @@ const MODE_SENT_CEILINGS = {
   'linux:normal': 2450,
   'linux:plan': 3050,
   'linux:crew': 4350,
-  'win32:normal': 3260,
-  'win32:plan': 3840,
-  'win32:crew': 4340,
-  'win32-os:normal': 3450,
-  'win32-os:plan': 4050,
-  'win32-os:crew': 4390,
+  'win32:normal': 2660,
+  'win32:plan': 3280,
+  'win32:crew': 4420,
+  'win32-os:normal': 3000,
+  'win32-os:plan': 3620,
+  'win32-os:crew': 4550,
 };
 
 test('model-facing tool tokens stay within the trimmed ceilings', () => {
@@ -60,15 +60,18 @@ test('alias-only parameters stay out of the model schema', () => {
   const byName = new Map(bundle.definitions.map((tool) => [tool.function.name, tool]));
   const read = byName.get('read').function.parameters.properties;
   const edit = byName.get('edit').function.parameters.properties;
-  assert.equal(read.file_path, undefined);
+  assert.equal(read.path, undefined);
   assert.equal(read.file, undefined);
-  assert.equal(read.path.type, 'string');
-  assert.equal(edit.file_path, undefined);
+  assert.equal(read.file_path.type, 'string');
+  assert.equal(edit.path, undefined);
   assert.equal(edit.old_text, undefined);
   assert.equal(edit.new_text, undefined);
+  assert.equal(edit.new_content, undefined);
+  assert.equal(edit.anchor_text, undefined);
   assert.equal(edit.old_string.type, 'string');
-  assert.equal(Object.keys(edit).at(-1), 'new_content');
-  const grep = bundle.deferredDefinitions.grep.function.parameters.properties;
+  const grep = byName.get('grep').function.parameters.properties;
+  assert.equal(bundle.deferredDefinitions.grep, undefined);
+  assert.equal(bundle.deferredDefinitions.glob, undefined);
   assert.equal(grep.query, undefined);
   assert.equal(grep.pattern.type, 'string');
 });

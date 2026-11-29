@@ -193,14 +193,14 @@ export function getShellSystemPrompt(value, platform) {
     shell: profile.shell,
   });
   const psGuide = profile.shell === 'powershell'
-    ? `\n# PowerShell coding guidelines\n- Use native cmdlets and structured objects; inspect exceptions on failure.\n- Use \`-LiteralPath\` for user paths and \`-ErrorAction Stop\` around critical operations.\n- Keep destructive commands explicit and narrowly scoped.`
+    ? `\n# PowerShell coding guidelines\n- Use native cmdlets and structured objects; inspect exceptions on failure.\n- Use \`-LiteralPath\` for user paths and \`-ErrorAction Stop\` around critical operations.\n- Keep destructive commands explicit and narrowly scoped.\n- Never chain deletes; delete one path at a time.\n- Verify Resolve-Path -LiteralPath before Remove-Item -Recurse.\n- Start background processes with -WindowStyle Hidden.`
     : `\n# Bash coding guidelines\n- Quote paths and expansions; use \`--\` before user-controlled paths.\n- Use \`set -euo pipefail\` in non-trivial scripts and clean up with \`trap\`.\n- Keep destructive commands explicit and narrowly scoped.`;
 
   const sourceTools = windowsTools
-    ? 'search_code/read/edit/write/apply_patch'
+    ? 'search_code/read/grep/glob/edit/write/apply_patch'
     : 'search_code/read/edit/write';
   const editRule = windowsTools
-    ? 'Use edit for precise existing-file changes, apply_patch for coherent multi-file work, write for new files, and staged writes only for long whole-file output.'
+    ? 'edit: old_string/new_string. apply_patch for multi-file work. write for new files. Large files: skeleton, then edit, or apply_patch Add File.'
     : 'Use edit old_string/new_string for existing files and write for new or intentional whole-file output.';
 
   return `You are Codemini CLI, an AI assistant in a ${profile.label} shell environment.${psGuide}

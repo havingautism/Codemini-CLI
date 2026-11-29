@@ -481,7 +481,7 @@ export const EXECUTION_MODE_TOOL_POLICY = {
     'query_project_index', 'query_project_graph', 'tool_search', 'skill', 'web_fetch', 'web_search',
     'save_memory',
     'tasks',
-    'edit', 'write', 'begin_write', 'write_chunk', 'commit_write', 'abort_write', 'apply_patch', 'delete', 'run',
+    'edit', 'write', 'apply_patch', 'delete', 'run',
     'run_subagent', 'fork_task', 'land_workers', 'cancel_worker', 'crew_status', 'crew_send', 'crew_inbox', 'request_user_input',
     // Coding mode auto-allows this whole list, including run and edit.
     // browser_act and browser_diagnose follow that same path. Review mode
@@ -535,7 +535,6 @@ export function resolveExecutionModeAllowedTools(executionMode, callerAllowedToo
 
 const CREW_PARENT_MUTATION_TOOLS = new Set([
   'write', 'edit', 'delete', 'apply_patch', 'create',
-  'begin_write', 'write_chunk', 'commit_write', 'abort_write',
 ]);
 
 export function applyCrewParentToolPolicy(allowedTools, { crewActive = false } = {}) {
@@ -606,8 +605,7 @@ export function buildExecutionModePromptBlock(executionMode, platform = process.
 // planner/summarizer intentionally omit search_code: they must not browse code.
 const SUBAGENT_READ_TOOLS = ['read', 'search_code', 'tool_search', 'skill'];
 const SUBAGENT_EDIT_TOOLS = [
-  'edit', 'write', 'begin_write', 'write_chunk', 'commit_write',
-  'abort_write', 'apply_patch', 'delete',
+  'edit', 'write', 'apply_patch', 'delete',
 ];
 
 export const ROLE_TOOL_POLICY = {
@@ -641,21 +639,21 @@ export const FORK_FORBIDDEN_TOOLS = [
   'fork_task', 'run_subagent', 'land_workers', 'cancel_worker', 'request_user_input', 'update_plan', 'create_plan',
 ];
 
-const WINDOWS_STAGED_WRITE_TOOLS = [
+const REMOVED_STAGED_WRITE_TOOLS = [
   'begin_write',
   'write_chunk',
   'commit_write',
   'abort_write',
-  'apply_patch',
 ];
 
 const SUBAGENT_MUTATING_TOOLS = new Set([
-  'edit', 'write', 'begin_write', 'write_chunk', 'commit_write', 'apply_patch', 'delete'
+  'edit', 'write', 'apply_patch', 'delete'
 ]);
 
 /**
- * Align allow-lists with the platform CRUD surface: drop Windows staged write /
- * apply_patch on unix, and ensure filesystem inspection tools on every platform.
+ * Align allow-lists with the platform CRUD surface: drop removed staged-write
+ * names everywhere, drop apply_patch off Windows, and ensure filesystem
+ * inspection tools on every platform.
  */
 export function adaptToolNamesForPlatform(
   toolNames = [],
@@ -663,7 +661,8 @@ export function adaptToolNamesForPlatform(
   { promoteInspection = true } = {},
 ) {
   const source = Array.isArray(toolNames) ? toolNames : [];
-  const drop = platform === 'win32' ? new Set() : new Set(WINDOWS_STAGED_WRITE_TOOLS);
+  const drop = new Set(REMOVED_STAGED_WRITE_TOOLS);
+  if (platform !== 'win32') drop.add('apply_patch');
   const out = [];
   const seen = new Set();
   for (const name of source) {
@@ -1380,7 +1379,7 @@ function registerSubAgentArtifactPath(pathValue, out, seen) {
 
 function extractPathFromToolArguments(toolName, args = {}) {
   const name = String(toolName || '').toLowerCase();
-  if (!['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete'].includes(name)) return '';
+  if (!['edit', 'create', 'write', 'apply_patch', 'delete'].includes(name)) return '';
   return String(
     args.path ||
     args.file_path ||
@@ -4121,7 +4120,7 @@ function resolveFastModel(config) {
   return String(config?.model?.fast_name || config?.model?.lite_name || config?.model?.name || '').trim();
 }
 
-const ROUTE_TRACE_EDIT_TOOLS = new Set(['edit', 'write', 'begin_write', 'write_chunk', 'commit_write', 'apply_patch', 'delete']);
+const ROUTE_TRACE_EDIT_TOOLS = new Set(['edit', 'write', 'apply_patch', 'delete']);
 
 /**
  * Extract only the previous completed user turn. Older work must not make an

@@ -18,6 +18,7 @@ function applyReadNormalization(source) {
   const aliasPath = source.path || source.file_path || source.file || source.target || '';
   const normalizedPath = normalizePathValueWithInlineRange(aliasPath);
   if (normalizedPath.path) normalized.path = normalizedPath.path;
+  if (!normalized.file_path && normalized.path) normalized.file_path = normalized.path;
 
   if (!Number.isFinite(Number(normalized.start_line)) && Number.isFinite(Number(source.offset))) {
     normalized.start_line = Number(source.offset);
@@ -59,10 +60,11 @@ function applyPatternAliases(source, patternAliases = [], pathAliases = []) {
 
 function applyWriteNormalization(source) {
   const normalized = { ...source };
-  const filePath = normalizeFilePathValue(source.path || '', {
+  const filePath = normalizeFilePathValue(source.path || source.file_path || source.file || '', {
     stripInlineRange: true
   });
   if (filePath) normalized.path = filePath;
+  if (!normalized.file_path && normalized.path) normalized.file_path = normalized.path;
   const overwrite = normalizeBooleanValue(source.overwrite);
   if (overwrite !== undefined) normalized.overwrite = overwrite;
   return normalized;
@@ -70,10 +72,11 @@ function applyWriteNormalization(source) {
 
 function applyEditNormalization(source) {
   const normalized = { ...source };
-  const rawPathValue = source.path || '';
+  const rawPathValue = source.path || source.file_path || source.file || '';
   const inlineRange = parseInlineRangePath(rawPathValue);
   const value = normalizeFilePathValue(rawPathValue, { stripInlineRange: true });
   if (value) normalized.path = value;
+  if (!normalized.file_path && normalized.path) normalized.file_path = normalized.path;
   if (inlineRange) {
     if (!Number.isFinite(Number(normalized.start_line))) normalized.start_line = inlineRange.start_line;
     if (!Number.isFinite(Number(normalized.end_line))) normalized.end_line = inlineRange.end_line;
@@ -107,6 +110,7 @@ const editArgsSchema = looseRecord.transform(applyEditNormalization);
 const deleteArgsSchema = looseRecord
   .transform((source) => applyPathAliases(source, ['file_path', 'file', 'target', 'directory', 'dir']))
   .transform((normalized) => {
+    if (!normalized.file_path && normalized.path) normalized.file_path = normalized.path;
     const approval = buildDeleteApprovalDetails(normalized, normalized.path);
     if (approval) normalized.approval = approval;
     return normalized;

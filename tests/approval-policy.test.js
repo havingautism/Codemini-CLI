@@ -70,27 +70,6 @@ test('auto mode skips recoverable workspace edit approval in git and non-git pro
   );
 });
 
-test('auto mode treats commit_write as the mutating boundary', () => {
-  assert.equal(
-    toolRequiresUserApproval({
-      approvalMode: 'auto',
-      projectIsGit: false,
-      toolName: 'commit_write',
-      alwaysAllowTools: ['begin_write', 'write_chunk', 'abort_write']
-    }),
-    false
-  );
-  assert.equal(
-    toolRequiresUserApproval({
-      approvalMode: 'auto',
-      projectIsGit: true,
-      toolName: 'commit_write',
-      alwaysAllowTools: ['begin_write', 'write_chunk', 'abort_write']
-    }),
-    false
-  );
-});
-
 test('review mode still prompts for coder edits unless role tools are always-allowed', () => {
   assert.equal(
     toolRequiresUserApproval({

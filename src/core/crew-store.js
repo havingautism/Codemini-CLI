@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { getProjectCrewDir, getProjectCrewInboxDir, getProjectCrewStatePath } from './paths.js';
 import { runGit } from './process-run.js';
-import { atomicWriteUtf8 } from './staged-write.js';
+import { atomicWriteUtf8 } from './atomic-write.js';
 import { normalizeCrewDependsOn, normalizeCrewPaths } from './crew-scope.js';
 
 const CREW_STATE_VERSION = 1;

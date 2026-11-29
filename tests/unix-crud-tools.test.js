@@ -47,10 +47,10 @@ test('Windows, Linux and macOS expose shell and file arguments matching sandbox 
         assert.deepEqual(command.parameters.properties.sandbox_permissions?.enum, expectedEscalation);
         assert.equal(Boolean(command.parameters.properties.justification), Boolean(expectedEscalation));
         if (sandbox.enabled) assert.match(command.description, backend);
-        for (const name of ['read', 'edit', 'write']) {
-          assert.ok(definitions.get(name).parameters.properties[platform === 'win32' ? 'path' : 'file_path']);
+        for (const name of ['read', 'edit', 'write', 'delete']) {
+          assert.ok(definitions.get(name).parameters.properties.file_path);
         }
-        assert.equal(exposedNames(bundle).has('begin_write'), platform === 'win32');
+        assert.equal(exposedNames(bundle).has('begin_write'), false);
         assert.equal(exposedNames(bundle).has('apply_patch'), platform === 'win32');
       }
     }
@@ -152,16 +152,20 @@ test('Windows command tool description and feedback follow sandbox state', () =>
   assert.equal(nativeShell.function.parameters.properties.sandbox_permissions, undefined);
   const nativeEdit = disabled.definitions.find((d) => d?.function?.name === 'edit');
   const nativeRead = disabled.definitions.find((d) => d?.function?.name === 'read');
-  assert.deepEqual(nativeEdit.function.parameters.required, ['path']);
+  assert.deepEqual(nativeEdit.function.parameters.required, ['file_path', 'old_string', 'new_string']);
   assert.equal(nativeEdit.function.parameters.properties.sandbox_permissions, undefined);
   assert.doesNotMatch(nativeRead.function.description, /project-relative path/i);
   const active = new Set(names(disabled.definitions));
   const deferred = new Set(Object.keys(disabled.deferredDefinitions || {}));
-  for (const name of ['begin_write', 'write_chunk', 'commit_write', 'abort_write', 'apply_patch']) {
-    assert.ok(active.has(name), `${name} should remain active when the Windows sandbox is disabled`);
+  for (const name of ['begin_write', 'write_chunk', 'commit_write', 'abort_write']) {
+    assert.equal(active.has(name), false, name);
+    assert.equal(deferred.has(name), false, name);
   }
-  assert.ok(deferred.has('grep'));
-  assert.ok(deferred.has('glob'));
+  assert.ok(active.has('apply_patch'));
+  assert.ok(active.has('grep'));
+  assert.ok(active.has('glob'));
+  assert.equal(deferred.has('grep'), false);
+  assert.equal(deferred.has('glob'), false);
   } finally {
     __setSandboxProbeTestHooks(null);
   }
@@ -221,7 +225,7 @@ test('PowerShell Node test failures retain assertion details in the tool output'
   assert.match(formatted, /expected: null/);
 });
 
-test('Windows OS sandbox keeps staged writes and defers search tools', () => {
+test('Windows OS sandbox exposes grep and glob directly and keeps apply_patch', () => {
   const bundle = getBuiltinTools({
     workspaceRoot: process.cwd(),
     config: { sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' } },
@@ -229,19 +233,21 @@ test('Windows OS sandbox keeps staged writes and defers search tools', () => {
   });
   const active = new Set(names(bundle.definitions));
   const deferred = new Set(Object.keys(bundle.deferredDefinitions || {}));
-  for (const name of ['begin_write', 'write_chunk', 'commit_write', 'abort_write', 'apply_patch']) {
-    assert.ok(active.has(name), `${name} should be active on win32`);
-    assert.ok(!deferred.has(name), `${name} should not be deferred on win32`);
+  for (const name of ['begin_write', 'write_chunk', 'commit_write', 'abort_write']) {
+    assert.equal(active.has(name), false, name);
+    assert.equal(deferred.has(name), false, name);
   }
-  assert.ok(deferred.has('grep'));
-  assert.ok(deferred.has('glob'));
-  assert.ok(!active.has('grep'));
-  assert.ok(!active.has('glob'));
+  assert.ok(active.has('apply_patch'));
+  assert.equal(deferred.has('apply_patch'), false);
+  assert.ok(active.has('grep'));
+  assert.ok(active.has('glob'));
+  assert.equal(deferred.has('grep'), false);
+  assert.equal(deferred.has('glob'), false);
   const edit = bundle.definitions.find((d) => d?.function?.name === 'edit');
-  assert.deepEqual(edit?.function?.parameters?.required, ['path']);
+  assert.deepEqual(edit?.function?.parameters?.required, ['file_path', 'old_string', 'new_string']);
   assert.ok(edit?.function?.parameters?.properties?.sandbox_permissions);
   const write = bundle.definitions.find((d) => d?.function?.name === 'write');
-  assert.deepEqual(write?.function?.parameters?.required, ['path', 'content']);
+  assert.deepEqual(write?.function?.parameters?.required, ['file_path', 'content']);
   assert.ok(write?.function?.parameters?.properties?.sandbox_permissions);
   const shell = bundle.definitions.find((d) => d?.function?.name === 'Powershell');
   assert.ok(shell?.function?.parameters?.properties?.sandbox_permissions);
@@ -367,14 +373,7 @@ test('Linux keeps Codemini tools and removes Windows-only tools', () => {
   }));
   assert.deepEqual(
     [...windows].filter((name) => !linux.has(name)).sort(),
-    [
-      'Powershell',
-      'abort_write',
-      'apply_patch',
-      'begin_write',
-      'commit_write',
-      'write_chunk',
-    ],
+    ['Powershell', 'apply_patch'],
   );
   assert.deepEqual([...linux].filter((name) => !windows.has(name)), ['Bash']);
 });

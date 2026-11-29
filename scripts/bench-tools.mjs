@@ -133,7 +133,7 @@ export async function runLive(factory = getBuiltinTools) {
   const platform = process.platform;
   const config = benchmarkConfig(platform);
   const bundle = factory({ workspaceRoot: project.root, platform, config });
-  const allowed = new Set(['read', 'search_code', 'edit', 'write', 'apply_patch', 'begin_write', 'write_chunk', 'commit_write', 'abort_write',
+  const allowed = new Set(['read', 'search_code', 'edit', 'write', 'apply_patch',
     'Powershell', 'Bash', 'tool_search', 'tasks', 'glob', 'grep', 'list', 'ast_query', 'read_ast_node', 'query_project_index', 'query_project_graph']);
   bundle.definitions = bundle.definitions.filter((definition) => allowed.has(definition.function.name));
   bundle.deferredDefinitions = Object.fromEntries(Object.entries(bundle.deferredDefinitions).filter(([name]) => allowed.has(name)));

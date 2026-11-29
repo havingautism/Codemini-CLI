@@ -38,10 +38,7 @@ import {
   markRunCommandSafeModeApproved,
   markSandboxEscalationApproved,
 } from './tools.js';
-import {
-  MEMORY_ALWAYS_ALLOW_TOOLS,
-  STAGED_WRITE_ALWAYS_ALLOW_TOOLS
-} from './constants.js';
+import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
 import {
   inspectOutsideWorkspaceMutation,
   toolRequiresUserApproval
@@ -229,7 +226,7 @@ function compactToolResult(result, toolName, args, maxChars = 12000) {
 // ─── Auto-capture tool errors to dream loop inbox ────────────────────
 
 const DREAM_AUTO_CAPTURE_TOOLS = new Set([
-  'edit', 'create', 'write', 'commit_write', 'apply_patch', 'run', 'delete'
+  'edit', 'create', 'write', 'apply_patch', 'run', 'delete'
 ]);
 
 const DREAM_AUTO_CAPTURE_COOLDOWN_MS = 60_000;
@@ -343,7 +340,7 @@ async function checkAutoDreamThreshold(config) {
 
 function extractFileChange(toolName, result) {
   if (!result || typeof result !== 'object') return null;
-  const FILE_TOOLS = new Set(['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete']);
+  const FILE_TOOLS = new Set(['edit', 'create', 'write', 'apply_patch', 'delete']);
   if (!FILE_TOOLS.has(toolName)) return null;
 
   /* delete */
@@ -489,7 +486,7 @@ export function extractToolResultMeta(toolName, result) {
     };
   }
 
-  if (!['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete'].includes(name)) return null;
+  if (!['edit', 'create', 'write', 'apply_patch', 'delete'].includes(name)) return null;
   const meta = {};
   for (const key of [
     'path',
@@ -730,7 +727,6 @@ export async function runAgentLoop({
   let pendingSummaryNudges = 0;
   const alwaysAllowSet = new Set([
     ...MEMORY_ALWAYS_ALLOW_TOOLS,
-    ...STAGED_WRITE_ALWAYS_ALLOW_TOOLS,
     ...(Array.isArray(alwaysAllowTools) ? alwaysAllowTools : []).map((t) => String(t))
   ]);
   const forbiddenToolSet = new Set(

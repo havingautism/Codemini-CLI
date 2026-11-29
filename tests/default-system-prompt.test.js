@@ -61,8 +61,9 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   assert.match(confined, /Shell: powershell/);
   assert.match(confined, /Sandbox: workspace-write \(Windows Sandbox \(srt-win\)\)/);
   assert.match(confined, /OS confinement \(Windows Sandbox \(srt-win\), workspace-write\)/);
-  assert.match(confined, /"path":/);
+  assert.match(confined, /"file_path":/);
   assert.match(confined, /apply_patch/);
+  assert.doesNotMatch(confined, /staged writes|tool_search\(\{"query":"glob"\}\)/);
   assert.doesNotMatch(confined, /Microsandbox|microVM|Bash coding guidelines/);
   } finally {
     __setSandboxProbeTestHooks(null);
@@ -88,8 +89,9 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   assert.match(disabled, /Shell: powershell/);
   assert.match(disabled, /Sandbox: danger-full-access/);
   assert.doesNotMatch(disabled, /Windows Sandbox|Working directory: \/workspace|Bash coding guidelines/);
-  assert.match(disabled, /"path":/);
+  assert.match(disabled, /"file_path":/);
   assert.match(disabled, /apply_patch/);
+  assert.doesNotMatch(disabled, /staged writes/);
 });
 
 test('tool guidance follows command platform and sandbox backend across host types', () => {
@@ -100,7 +102,7 @@ test('tool guidance follows command platform and sandbox backend across host typ
   assert.match(linuxDirect, /Bash coding guidelines/);
   assert.match(linuxDirect, /"file_path":/);
   assert.match(linuxDirect, /No filesystem sandbox is active/);
-  assert.doesNotMatch(linuxDirect, /apply_patch|staged writes only/);
+  assert.doesNotMatch(linuxDirect, /apply_patch|staged writes/);
 
   const linuxConfined = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
@@ -115,9 +117,10 @@ test('tool guidance follows command platform and sandbox backend across host typ
     sandbox: { enabled: false },
   }, { workspaceRoot: process.cwd(), platform: 'win32' });
   assert.match(windowsDirect, /PowerShell coding guidelines/);
-  assert.match(windowsDirect, /"path":/);
+  assert.match(windowsDirect, /"file_path":/);
   assert.match(windowsDirect, /apply_patch/);
-  assert.doesNotMatch(windowsDirect, /"file_path":/);
+  assert.match(windowsDirect, /Resolve-Path -LiteralPath/);
+  assert.doesNotMatch(windowsDirect, /staged writes/);
 });
 
 test('buildDefaultSystemPrompt includes compact natural-writing defaults', () => {
