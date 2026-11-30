@@ -437,7 +437,7 @@ export async function annotateSandboxStderrAsync(command, stderr) {
     const webRequestAuthError = /\bInvoke-(?:WebRequest|RestMethod)\b/i.test(command)
       && /https:\/\//i.test(command) && /Authentication failed, see inner exception/i.test(stderr);
     if (tlsError || webRequestAuthError) {
-      return `${stderr.trimEnd()}\n[Windows TLS: HTTPS handshake failed in this client. Try Node.js fetch or Python urllib with certificate verification enabled.]`;
+      return `${stderr.trimEnd()}\n[Windows TLS: Schannel clients such as PowerShell web requests can fail under the restricted token even with sandbox networking enabled. To check connectivity independently, use a current Node.js fetch or Python urllib with certificate verification enabled.]`;
     }
   }
   if (process.platform !== 'darwin') return stderr;

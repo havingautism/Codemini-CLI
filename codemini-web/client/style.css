@@ -1951,9 +1951,7 @@ samp {
 }
 
 .codemini-markdown-table-strip .codemini-horizontal-scroll-strip__viewport {
-  border-radius: 10px;
   background: var(--message-surface);
-  box-shadow: inset 0 0 0 1px var(--message-edge);
 }
 
 /* ── Linear loaders (theme + palette aware) ── */

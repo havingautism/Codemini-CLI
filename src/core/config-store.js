@@ -1,3 +1,4 @@
+import { normalizeMaxOutputTokens } from './provider/output-limit.js';
 import { normalizeExecutionMode } from './execution-mode.js';
 import fs from 'node:fs/promises';
 import { normalizeDistillationConfig } from './harness/distillation.js';
@@ -37,7 +38,8 @@ const DEFAULT_CONFIG = {
     reasoning_enabled: true,
     reasoning_auto: false,
     reasoning_effort: 'high',
-    max_context_tokens: 202752
+    max_context_tokens: 202752,
+    max_output_tokens: null
   },
   context: {
     max_tokens: 32000,
@@ -401,6 +403,7 @@ function normalizePolicyLists(config) {
     : next.model.reasoning_enabled !== false && next.model.reasoning_enabled !== 'false';
   // A stored "auto" effort is the old slider stop. The auto switch now defaults off,
   // and an unspecified or legacy auto effort falls back to high.
+  next.model.max_output_tokens = normalizeMaxOutputTokens(next.model.max_output_tokens) ?? null;
   next.model.reasoning_auto = normalizeReasoningAuto(next.model.reasoning_auto);
   next.model.reasoning_effort = normalizeReasoningEffort(next.model.reasoning_effort);
   const rawApprovalMode = String(next.execution.approval_mode || '').toLowerCase().replace(/-/g, '_');

@@ -359,3 +359,16 @@ test('unknown session tools such as tool_search are allowed in review; webfetch 
   const fetch = resolveToolPermission({ toolName: 'web_fetch', args: { url: 'https://example.com' }, config });
   assert.equal(fetch.effect, 'ask');
 });
+
+test('explicit read restrictions outrank legacy defaults and previously saved grants', () => {
+  const execution = { always_allow_tools: ['read', 'search_code'] };
+  const args = { file_path: 'fixture.txt' };
+  const explicit = { read: { '*': 'allow', 'fixture.txt': 'deny' } };
+  const sessionAllows = alwaysAllowRules('read', ['fixture.txt']);
+  assert.equal(resolveToolPermission({
+    toolName: 'read', args, config: { execution, permission: explicit }, sessionAllows,
+  }).effect, 'deny');
+  assert.equal(resolveToolPermission({
+    toolName: 'read', args: { file_path: '.env' }, config: { execution },
+  }).effect, 'ask');
+});

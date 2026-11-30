@@ -1,4 +1,4 @@
-import { DEFAULT_MAX_OUTPUT_TOKENS } from './output-limit.js';
+import { normalizeMaxOutputTokens } from './output-limit.js';
 import { fetchWithRetry } from './fetch-with-retry.js';
 import {
   modelUsesFixedKimiSampling,
@@ -229,14 +229,14 @@ function buildPayload({ baseUrl, model, temperature, messages, tools, stream = f
   } else {
     payload.temperature = temperature;
   }
-  const outputLimit = Number(maxTokens);
+  const outputLimit = normalizeMaxOutputTokens(maxTokens);
   const extrasSetLimit = payloadExtras && typeof payloadExtras === 'object'
     && ('max_tokens' in payloadExtras || 'max_completion_tokens' in payloadExtras);
-  if (Number.isFinite(outputLimit) && outputLimit > 0 && !extrasSetLimit) {
+  if (outputLimit !== undefined && !extrasSetLimit) {
     // OpenAI's own API takes max_completion_tokens (reasoning models reject
     // max_tokens); other OpenAI-compatible gateways take max_tokens.
     const key = endpoint?.hostname === 'api.openai.com' ? 'max_completion_tokens' : 'max_tokens';
-    payload[key] = Math.floor(outputLimit);
+    payload[key] = outputLimit;
   }
   if (stream) {
     payload.stream = true;
@@ -402,7 +402,7 @@ export async function createChatCompletion({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
-  maxTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+  maxTokens,
   timeoutMs = 1800000,
   maxRetries = 2,
   signal: externalSignal,
@@ -468,7 +468,7 @@ export async function createChatCompletionStream({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
-  maxTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+  maxTokens,
   onTextDelta,
   onReasoningDelta,
   onToolCallDelta,

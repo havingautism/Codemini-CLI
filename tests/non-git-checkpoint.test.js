@@ -218,3 +218,50 @@ test('non-Git checkpoints accept workspace-absolute paths for direct writes', as
   const outside = path.join(root, '..', 'outside.txt');
   assert.deepEqual(await backupManager.backupOnce(outside), { ok: false, reason: 'outside-workspace' });
 });
+
+test('delete removes empty and populated folders and checkpoints their contents', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-delete-folders-'));
+  const backupManager = await createNonGitBackupManager({ workspaceRoot: root, sessionId: 'directories' });
+  const config = { sandbox: { enabled: false } };
+  const tools = getBuiltinTools({ workspaceRoot: root, config, backupManager });
+  const restricted = getBuiltinTools({
+    workspaceRoot: root, backupManager,
+    config: { ...config, permission: { delete: { '*': 'allow', 'populated/nested/note.txt': 'deny' } } },
+  });
+  t.after(async () => {
+    await tools.dispose();
+    await restricted.dispose();
+    closeSqliteDatabasesForTests();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
+  });
+  const empty = path.join(root, 'empty');
+  const populated = path.join(root, 'populated');
+  const nested = path.join(populated, 'nested');
+  const note = path.join(nested, 'note.txt');
+  await fs.mkdir(empty);
+  await fs.mkdir(nested, { recursive: true });
+  await fs.writeFile(note, 'keep this backup\n');
+  await assert.rejects(restricted.handlers.delete({ file_path: 'populated' }), /delete permission denied/);
+  assert.equal(await fs.readFile(note, 'utf8'), 'keep this backup\n');
+
+  assert.equal((await tools.handlers.delete.prepareApproval({ file_path: 'empty' })).type, 'directory');
+  const emptyResult = await tools.handlers.delete({ file_path: 'empty' });
+  assert.equal(emptyResult.deleted, true);
+  assert.equal((await fs.stat(emptyResult.backupPath)).isDirectory(), true);
+  await assert.rejects(fs.stat(empty), { code: 'ENOENT' });
+
+  const tracker = await createGitOplogChangeTracker({ workspaceRoot: root, sessionId: 'directory-oplog' });
+  const capture = await beginGitOplogCapture(tracker, { toolName: 'delete', args: { path: 'populated' } });
+  const result = await tools.handlers.delete({ file_path: 'populated' });
+  assert.equal(result.type, 'directory');
+  assert.equal(result.deleted, true);
+  await assert.rejects(fs.stat(populated), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(path.join(result.backupPath, 'nested', 'note.txt'), 'utf8'), 'keep this backup\n');
+  const [change] = await captureGitOplogChanges(tracker, capture, { toolName: 'delete' });
+  assert.equal(change.path, 'populated/nested/note.txt');
+  assert.equal(change.action, 'delete');
+  assert.equal((await undoGitOplogChange(tracker, change.changeSetId)).ok, true);
+  assert.equal(await fs.readFile(note, 'utf8'), 'keep this backup\n');
+
+  await assert.rejects(tools.handlers.delete({ file_path: '.' }), /workspace root/);
+});

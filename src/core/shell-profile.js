@@ -217,6 +217,12 @@ export function getShellSystemPrompt(value, platform, { split = false } = {}) {
   return `${core}\n\n${platformGuide}`;
 }
 
+export function getWindowsSandboxHttpGuidance({ commandPlatform, sandbox }) {
+  return commandPlatform === 'win32' && sandbox.backend === 'os'
+    ? 'For HTTP(S) requests that need the shell, prefer Node.js fetch with certificate verification over Invoke-WebRequest or Invoke-RestMethod. Follow the active network policy and use the configured proxy.'
+    : '';
+}
+
 function resolveSubAgentShellContext({ shell, workspaceRoot = process.cwd(), config = {} } = {}) {
   return resolveShellContext({
     ...config,
@@ -239,7 +245,7 @@ export function buildSubAgentShellRulesPrompt(_allowedTools = [], { shell, works
     'You may ONLY call tools present in this request. Other tools fail.',
     `Use source tools for code context and ${commandToolName} only for execution when it is present.`,
     'Load an allowed deferred tool with tool_search when needed.',
-    getWebToolGuidance(config),
+    [getWebToolGuidance(config), getWindowsSandboxHttpGuidance(shellContext)].filter(Boolean).join('\n'),
     '',
     '# Doing tasks',
     '- Use the supplied handoff and plan context before exploring.',

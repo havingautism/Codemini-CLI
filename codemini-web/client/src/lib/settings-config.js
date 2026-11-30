@@ -66,6 +66,17 @@ export function buildSettingsFields() {
       help: t("maxContextTokensHelp"),
     },
     {
+      tab: "model",
+      path: "model.max_output_tokens",
+      control: "number",
+      nullable: true,
+      min: 1,
+      step: 1,
+      placeholder: t("maxOutputTokensDefault"),
+      label: t("maxOutputTokens"),
+      help: t("maxOutputTokensHelp"),
+    },
+    {
       tab: "execution",
       path: "execution.max_steps",
       control: "number",

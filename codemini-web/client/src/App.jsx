@@ -303,6 +303,9 @@ function Shell() {
     const value = typeof open === "function" ? open(sideRailOpen) : !!open;
     updateProjectRail((rail) => (rail.sideRailOpen === value ? rail : { ...rail, sideRailOpen: value }));
   }, [sideRailOpen, updateProjectRail]);
+  const clearWorkspaceOverlay = useCallback(() => {
+    updateSessionRail((session) => (session.overlayId ? { ...session, overlayId: null } : session));
+  }, [updateSessionRail]);
   const chooseWorkspaceTool = useCallback((type) => {
     if (type === VISUAL_FEEDBACK_TAB_ID) {
       updateSessionRail(openSessionVisualFeedback);
@@ -313,17 +316,17 @@ function Shell() {
       ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("")
       : "";
     updateProjectRail((rail) => openProjectTool(rail, type, id));
-    updateSessionRail((session) => (session.overlayId ? { ...session, overlayId: null } : session));
-  }, [updateProjectRail, updateSessionRail]);
+    clearWorkspaceOverlay();
+  }, [clearWorkspaceOverlay, updateProjectRail, updateSessionRail]);
   const selectWorkspaceTab = useCallback((activeId, agentIds = []) => {
     const next = selectWorkspaceSurface(projectRail, sessionRail, activeId, agentIds);
     updateProjectRail(() => next.projectRail);
     updateSessionRail(() => next.sessionRail);
   }, [projectRail, sessionRail, updateProjectRail, updateSessionRail]);
-  const newWorkspaceTab = useCallback(
-    () => updateProjectRail((rail) => openWorkspacePicker(rail)),
-    [updateProjectRail],
-  );
+  const newWorkspaceTab = useCallback(() => {
+    updateProjectRail(openWorkspacePicker);
+    clearWorkspaceOverlay();
+  }, [clearWorkspaceOverlay, updateProjectRail]);
   const closeWorkspaceTab = useCallback(async (tab) => {
     if (tab.type === "agent") {
       updateSessionRail((session) => hideSessionAgentTab(session, tab.id));

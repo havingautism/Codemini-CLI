@@ -6494,6 +6494,7 @@ async function askModelInSession({
             baseUrl: config.gateway.base_url,
             apiKey: config.gateway.api_key,
             model: selectedModel,
+            maxTokens: config.model?.max_output_tokens,
             messages,
             tools,
             reasoningEffort: resolveConfiguredReasoningEffort({
@@ -7909,16 +7910,11 @@ export async function createChatRuntime({
   let requestToolApprovalObserver = typeof requestToolApproval === 'function' ? requestToolApproval : null;
   const approvalRequestState = { current: null, byId: new Map() };
   const sessionAllows = [];
-  let savedPermissionsLoaded = false;
-  const ensureSavedPermissions = async () => {
-    if (savedPermissionsLoaded) return sessionAllows;
-    savedPermissionsLoaded = true;
-    const loaded = await loadSavedPermissions(root);
-    for (const rule of loaded) sessionAllows.push(rule);
-    return sessionAllows;
-  };
+  const savedPermissionsReady = loadSavedPermissions(root)
+    .then((rules) => { sessionAllows.push(...rules); })
+    .catch(() => {});
   const persistAlwaysAllow = async (rules = []) => {
-    await ensureSavedPermissions();
+    await savedPermissionsReady;
     const additions = Array.isArray(rules) ? rules : [];
     for (const rule of additions) {
       const exists = sessionAllows.some((item) => item.action === rule.action && item.resource === rule.resource);
@@ -7926,7 +7922,7 @@ export async function createChatRuntime({
     }
     await appendSavedPermissions(root, additions).catch(() => {});
   };
-  ensureSavedPermissions().catch(() => {});
+  await savedPermissionsReady;
   bindRuntimePermissions(root, sessionAllows, persistAlwaysAllow);
   const activeRequestToolApproval = async (request) => {
     let resolveStructuredApproval;

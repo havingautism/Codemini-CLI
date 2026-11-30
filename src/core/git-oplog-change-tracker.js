@@ -244,11 +244,33 @@ export async function beginGitOplogCapture(tracker, { toolName = '', args = {}, 
   if (!paths.length) return null;
   const snapshots = new Map();
   for (const filePath of paths) {
+    if (normalizedToolName === 'delete') {
+      const target = path.join(tracker.workspaceRoot, filePath);
+      const stat = await fs.lstat(target).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (stat?.isSymbolicLink()) continue;
+      if (stat) {
+        const [root, resolvedTarget] = await Promise.all([fs.realpath(tracker.workspaceRoot), fs.realpath(target)]);
+        const relative = path.relative(root, resolvedTarget);
+        if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+      }
+      if (stat?.isDirectory()) {
+        const entries = await fs.readdir(target, { recursive: true, withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          const relative = normalizePath(path.relative(tracker.workspaceRoot, path.join(entry.parentPath, entry.name)));
+          snapshots.set(relative, await readWorktreeSnapshot(tracker.workspaceRoot, relative));
+        }
+        continue;
+      }
+    }
     snapshots.set(filePath, await readWorktreeSnapshot(tracker.workspaceRoot, filePath));
   }
   return {
     toolName,
-    paths,
+    paths: [...snapshots.keys()],
     snapshots
   };
 }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getShellSystemPrompt, resolveShellContext } from './shell-profile.js';
+import { getShellSystemPrompt, getWindowsSandboxHttpGuidance, resolveShellContext } from './shell-profile.js';
 import { describeOsSandbox, requiresSandboxNetworkGrant } from './sandbox-policy.js';
 import { getSearchFewShotBlock, getWebToolGuidance } from './provider/search-tool-registry.js';
 
@@ -62,9 +62,13 @@ export function getSandboxRuleBlock(config = {}, cwd = process.cwd(), platform =
     : shellContext.sandbox.mode === 'workspace-write'
       ? `Writes are confined to the project workspace and temporary directory.${escalationHint}`
       : 'No filesystem sandbox is active. Keep writes and destructive commands narrowly scoped to the user request.';
-  return osConfine
-    ? `Shell commands run under OS confinement (${describeOsSandbox(platform)}, ${shellContext.sandbox.mode}). Use workspace-relative or absolute host paths.${isWin ? ' PowerShell reports the host path via (Get-Location).ProviderPath.' : ''} ${accessRule}`
-    : `Shell commands run directly on the host. ${accessRule}`;
+  if (!osConfine) return `Shell commands run directly on the host. ${accessRule}`;
+  return [
+    `Shell commands run under OS confinement (${describeOsSandbox(platform)}, ${shellContext.sandbox.mode}). Use workspace-relative or absolute host paths.`,
+    isWin ? 'PowerShell reports the host path via (Get-Location).ProviderPath.' : '',
+    accessRule,
+    getWindowsSandboxHttpGuidance(shellContext),
+  ].filter(Boolean).join(' ');
 }
 
 function findGitRoot(cwd) {

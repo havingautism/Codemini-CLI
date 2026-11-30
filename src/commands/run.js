@@ -89,6 +89,7 @@ function makeCompletionFn(config) {
       baseUrl: config.gateway.base_url,
       apiKey: config.gateway.api_key,
       model,
+      maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
       reasoningEffort: resolveConfiguredReasoningEffort({
@@ -220,6 +221,7 @@ async function planPipeline({ goal, config, systemPrompt, model }) {
     baseUrl: config.gateway.base_url,
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
+    maxTokens: config.model?.max_output_tokens,
     messages: [
       { role: 'system', content: plannerSystemPrompt },
       { role: 'user', content: `Plan the following task:\n${goal}` }

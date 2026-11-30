@@ -80,6 +80,10 @@ function buildFieldsByPath(fields) {
   return new Map(fields.map((field) => [field.path, field]));
 }
 
+function numberFieldValue(field, value) {
+  return field.nullable && (value == null || value === "") ? null : Number(value);
+}
+
 function normalizeDraftValue(path, value, fieldsByPath) {
   if (path === "model.reasoning_enabled") {
     return normalizeReasoningEnabled(value);
@@ -97,8 +101,8 @@ function normalizeDraftValue(path, value, fieldsByPath) {
       : value === true || value === "true";
   }
   if (field?.control === "number" || field?.control === "percent") {
-    const num = Number(value);
-    return Number.isFinite(num) ? num : value;
+    const num = numberFieldValue(field, value);
+    return num === null || Number.isFinite(num) ? num : value;
   }
   return value;
 }
@@ -121,7 +125,7 @@ function getBaselineValue(path, config, fieldsByPath) {
     return raw === true || raw === "true";
   }
   if (field?.control === "number" || field?.control === "percent") {
-    return Number(raw);
+    return numberFieldValue(field, raw);
   }
   if (Array.isArray(raw) || (raw && typeof raw === "object")) {
     return JSON.stringify(raw);
@@ -393,7 +397,7 @@ export function ConfigDialog({
               ? (value === true || value === field.onValue ? field.onValue : field.offValue)
               : value === true || value === "true")
             : field?.control === "number" || field?.control === "percent"
-              ? Number(value)
+              ? numberFieldValue(field, value)
               : value;
           if (path === "policy.allowed_paths") {
             const parsed = typeof normalizedValue === "string" ? JSON.parse(normalizedValue || "[]") : normalizedValue;

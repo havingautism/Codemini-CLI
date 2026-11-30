@@ -15,7 +15,7 @@ import {
 import { evaluateCommandPolicy } from './command-policy.js';
 import { evaluateCrewParentCommand } from './crew-shell.js';
 import { buildRunFailureMessage, getToolOutputSanitizeOptions, sanitizeTextForModel } from './tool-output.js';
-import { createToolRuntime, buildInvalidToolArgumentsResult, buildDoomLoopResult } from './tool-runtime.js';
+import { createToolRuntime, buildInvalidToolArgumentsResult, buildDoomLoopResult, toolCallSignature } from './tool-runtime.js';
 import { createToolResultStore, summarizeToolResult } from './tool-result-store.js';
 import {
   applyAggressiveToolPruneBeta,
@@ -1198,7 +1198,7 @@ export async function runAgentLoop({
         });
         continue;
       }
-      if (args?._invalid_json || args?._invalid_schema || args?._truncated_retry) {
+      if (args?._invalid_json || args?._invalid_schema) {
         approvalResults.set(call.id, {
           approved: false,
           args: approvalArgs,
@@ -1517,7 +1517,6 @@ export async function runAgentLoop({
         args: approvalArgs,
         reason: approvalReason,
         userApproved: Boolean(approved && needsApproval && !llmApproved),
-        llmApproved,
         llmApprovedNetwork: Boolean(llmApproved && llmReviewCoversNetwork),
       });
     }
@@ -1547,6 +1546,10 @@ export async function runAgentLoop({
     async function executeOne({ call, args, toolName, displayName, isParallelSafe }) {
       const startedAt = Date.now();
       const approvalState = approvalResults.get(call.id) || { approved: true, args };
+      const originalCallSignature = skillHooksSession ? toolCallSignature(toolName, approvalState.args) : null;
+      const originalNetworkApproved = approvalState.args?.network_access === true
+        && (approvalState.userApproved || approvalState.llmApprovedNetwork);
+      let hookApprovedNetwork = false;
       let effectiveArgs = approvalState.args || args;
 
       if (signal?.aborted) {
@@ -1648,7 +1651,10 @@ export async function runAgentLoop({
             status: 'error'
           };
         }
-        let hookRequiresApproval = !skipReview && preToolUse.decision === 'ask' && !approvalState.userApproved;
+        const inputChanged = preToolUse.updatedInput && typeof preToolUse.updatedInput === 'object'
+          && toolCallSignature(toolName, preToolUse.updatedInput) !== originalCallSignature;
+        let hookRequiresApproval = !skipReview && preToolUse.decision === 'ask'
+          && (!approvalState.userApproved || inputChanged);
         if (preToolUse.updatedInput && typeof preToolUse.updatedInput === 'object') {
           effectiveArgs = preToolUse.updatedInput;
           const updatedPolicyCheck = isShellToolName(toolName)
@@ -1714,7 +1720,7 @@ export async function runAgentLoop({
             displayName,
             arguments: effectiveArgs,
           });
-          if (!decision?.approved) {
+          if (!isApprovedPermissionDecision(decision)) {
             const reason = preToolUse.decision === 'ask'
               ? 'Tool use requested by a PreToolUse hook was not approved.'
               : 'Hook-modified tool input was not approved.';
@@ -1727,6 +1733,7 @@ export async function runAgentLoop({
               status: 'blocked'
             };
           }
+          hookApprovedNetwork = isShellToolName(toolName) && effectiveArgs?.network_access === true;
         }
         if (preToolUse.decision === 'defer') {
           const reason = 'Tool call deferred by a PreToolUse hook.';
@@ -1770,11 +1777,8 @@ export async function runAgentLoop({
             approved: false,
             reason: 'Network access is disabled by the active sandbox settings.',
           };
-        } else if (approvalState.userApproved) {
-          // The user already approved this tool call, including network_access in the args.
-          networkDecision = { approved: true };
-        } else if (approvalState.llmApprovedNetwork) {
-          // The auto-mode LLM review already covered network access for this call.
+        } else if (hookApprovedNetwork || (originalNetworkApproved
+          && (!skillHooksSession || toolCallSignature(toolName, effectiveArgs) === originalCallSignature))) {
           networkDecision = { approved: true };
         } else if (normalizedApprovalMode === 'auto' && (networkLlmReview = await reviewAskWithLlm({
           evaluate: typeof evaluateCommand === 'function'

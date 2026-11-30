@@ -88,25 +88,25 @@ export async function runOffline(platform, factory = getBuiltinTools) {
     check('glob-truncation-visible', directory.result.truncated && /truncat|narrow|more file/i.test(directory.wire));
     check('glob-small-budget-respected', directory.result.matches?.length === 3);
     check('glob-workspace-relative-paths', directory.result.matches?.every((file) => file.startsWith('catalog/')));
-    const read = await recorder.call('read', platform === 'win32' ? { path: 'src/pricing.js' } : { file_path: 'src/pricing.js' });
+    const read = await recorder.call('read', { file_path: 'src/pricing.js' });
     check('complete-source-window', /export function quoteOrder/.test(read.wire) && !/omitted|persisted-output/.test(read.wire));
     await recorder.load('list');
     const listing = await recorder.call('list', { path: 'src' });
     check('directory-listing', listing.wire.includes('pricing.js') && listing.wire.includes('quantity.js'));
     const loading = await recorder.call('tool_search', { query: 'ast_query' });
     check('discovery-no-schema-echo', recorder.runtime.definitions().some((d) => d.function.name === 'ast_query') && !/"schemas"|"parameters"/.test(loading.wire));
-    const wrong = await recorder.call('edit', platform === 'win32'
-      ? { path: 'src/pricing.js', old_text: 'not present', new_text: 'replacement' }
-      : { file_path: 'src/pricing.js', old_string: 'not present', new_string: 'replacement' });
+    const wrong = await recorder.call('edit', {
+      file_path: 'src/pricing.js', old_string: 'not present', new_string: 'replacement',
+    });
     check('edit-miss-recoverable', wrong.result.error && /read|context/i.test(wrong.wire));
     check('failed-edit-not-success', wrong.result.error && !/\nedited\s*$/.test(wrong.wire));
-    await recorder.call('read', platform === 'win32' ? { path: 'src/quantity.js' } : { file_path: 'src/quantity.js' });
-    const edit = (file, before, after) => recorder.call('edit', platform === 'win32'
-      ? { path: file, old_text: before, new_text: after }
-      : { file_path: file, old_string: before, new_string: after });
+    await recorder.call('read', { file_path: 'src/quantity.js' });
+    const edit = (file, before, after) => recorder.call('edit', {
+      file_path: file, old_string: before, new_string: after,
+    });
     await edit('src/quantity.js', 'Number.isFinite(qty)', 'Number.isSafeInteger(qty)');
     await edit('src/pricing.js', 'subtotal * (1 + taxRate) - (member ? 10 : 0)', 'subtotal * (member ? 0.9 : 1) * (1 + taxRate)');
-    await recorder.call('read', platform === 'win32' ? { path: 'README.md' } : { file_path: 'README.md' });
+    await recorder.call('read', { file_path: 'README.md' });
     await edit('README.md', 'Pricing rules need documenting.', 'Members receive a 10% discount before tax.');
     const command = recorder.runtime.definitions().find((d) => ['Bash', 'Powershell'].includes(d.function.name))?.function.name;
     const tested = await recorder.call(command, { command: 'node --test test/*.test.js' });

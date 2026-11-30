@@ -106,6 +106,12 @@ test('Web daily/coding requests preserve uploaded content, category and history'
   const dailyMessages = await submit('QA_DAILY_IMAGE_DOCUMENT', attachments.map(item => item.id));
   const daily = requests.find(body => JSON.stringify(body.messages).includes('QA_DAILY_IMAGE_DOCUMENT'));
   assert.ok(daily);
+  assert.equal('max_tokens' in daily, false);
+  const invalidLimit = await api('/api/config/set', { key: 'model.max_output_tokens', value: 1.5 });
+  assert.equal(invalidLimit.status, 400);
+  const savedLimit = await api('/api/config/set', { key: 'model.max_output_tokens', value: 8192 });
+  assert.equal(savedLimit.status, 200);
+  assert.equal(savedLimit.data.config.model.max_output_tokens, 8192);
   const prompt = daily.messages.find(message => message.role === 'system').content;
   for (const marker of ['[Reply language]', 'Execution Mode:', 'UNIQUE_QA_PROJECT_CONTRACT']) {
     assert.equal(prompt.split(marker).length - 1, 1, marker);
@@ -125,6 +131,7 @@ test('Web daily/coding requests preserve uploaded content, category and history'
   assert.equal(switched.status, 200);
   await submit('QA_CODING_FOLLOWUP', [attachments[0].id, attachments[0].id]);
   const coding = requests.find(body => JSON.stringify(body.messages).includes('QA_CODING_FOLLOWUP'));
+  assert.equal(coding.max_tokens, 8192);
   assert.doesNotMatch(coding.messages[0].content, /Soul preset: Default/);
   assert.match(coding.messages[0].content, /Implementation quality:/);
   assert.deepEqual(coding.messages.find(message => message.role === 'user').content, user.content);
@@ -148,8 +155,12 @@ test('Web daily/coding requests preserve uploaded content, category and history'
   }
   assert.equal((await api('/api/execution-mode', { sessionId, mode: 'normal' })).status, 200);
   assert.equal((await api('/api/souls/activate', { name: 'Soft', category: 'daily' })).status, 200);
+  const clearedLimit = await api('/api/config/set', { key: 'model.max_output_tokens', value: null });
+  assert.equal(clearedLimit.status, 200);
+  assert.equal(clearedLimit.data.config.model.max_output_tokens, null);
   await submit('QA_BACK_TO_DAILY');
   const restored = requests.find(body => JSON.stringify(body.messages).includes('QA_BACK_TO_DAILY'));
+  assert.equal('max_tokens' in restored, false);
   assert.match(restored.messages[0].content, /Soul preset: Soft · daily/);
   assert.doesNotMatch(restored.messages[0].content, /Implementation quality:|coding approach/);
   assert.deepEqual(restored.messages.find(message => message.role === 'user').content, user.content);

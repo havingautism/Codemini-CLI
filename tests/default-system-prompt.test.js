@@ -39,7 +39,7 @@ test('OS confinement prompt keeps the host cwd and Seatbelt', () => {
   }, { workspaceRoot: FAKE_ROOT, platform: 'darwin' });
   assert.match(prompt, /OS confinement \(Seatbelt, workspace-write\)/);
   assert.match(prompt, /Sandbox: workspace-write \(Seatbelt\)/);
-  assert.match(prompt, new RegExp(`Working directory: ${FAKE_ROOT.replace(/[\\.^$*+?()[\]{}|]/g, '\\$&')}`));
+  assert.match(prompt, new RegExp(`Working directory: ${path.resolve(FAKE_ROOT).replace(/[\\.^$*+?()[\]{}|]/g, '\\$&')}`));
   assert.doesNotMatch(prompt, /Microsandbox guest/);
   assert.doesNotMatch(prompt, /Use project-relative paths/i);
 });
@@ -68,6 +68,8 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   assert.match(confined, /Shell: powershell/);
   assert.match(confined, /Sandbox: workspace-write \(Windows Sandbox \(srt-win\)\)/);
   assert.match(confined, /OS confinement \(Windows Sandbox \(srt-win\), workspace-write\)/);
+  assert.match(confined, /prefer Node\.js fetch with certificate verification over Invoke-WebRequest/);
+  assert.match(confined, /Follow the active network policy/);
   assert.match(confined, /"file_path":/);
   assert.match(confined, /apply_patch/);
   assert.doesNotMatch(confined, /staged writes|tool_search\(\{"query":"glob"\}\)/);
@@ -84,7 +86,7 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   assert.match(unrestricted, /Platform: win32/);
   assert.match(unrestricted, /Shell: powershell/);
   assert.match(unrestricted, /Sandbox: danger-full-access/);
-  assert.doesNotMatch(unrestricted, /Windows Sandbox|Microsandbox/);
+  assert.doesNotMatch(unrestricted, /Windows Sandbox|Microsandbox|prefer Node\.js fetch/);
 
   const disabled = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
@@ -106,6 +108,7 @@ test('tool guidance follows command platform and sandbox backend across host typ
     sandbox: { enabled: false },
   }, { workspaceRoot: FAKE_ROOT, platform: 'linux' });
   assert.match(linuxDirect, /Bash coding guidelines/);
+  assert.doesNotMatch(linuxDirect, /prefer Node\.js fetch/);
   assert.match(linuxDirect, /"file_path":/);
   assert.match(linuxDirect, /No filesystem sandbox is active/);
   assert.doesNotMatch(linuxDirect, /apply_patch|staged writes/);

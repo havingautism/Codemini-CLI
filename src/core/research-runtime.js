@@ -45,6 +45,7 @@ function makeCompletionFn(config, onEvent, { reasoningOff = false } = {}) {
       baseUrl: config.gateway.base_url,
       apiKey: config.gateway.api_key,
       model,
+      maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
       toolChoice,

@@ -15,34 +15,6 @@ function normalizeToolName(name) {
   return String(name || '').trim();
 }
 
-// A write cut off by the output limit fails the same way when the model
-// resends the same payload (seen with DeepSeek: three identical 8192-token
-// writes in a row). Remember each truncated write and refuse a retry to the
-// same path that is still at least this share of the cut-off size.
-const WHOLE_FILE_WRITE_TOOLS = new Set(['write', 'create']);
-export const TRUNCATED_WRITE_RETRY_RATIO = 0.8;
-
-function rawArgumentPath(raw) {
-  const match = String(raw || '').match(/"(?:file_path|path)"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-  if (!match) return '';
-  try {
-    return JSON.parse(`"${match[1]}"`);
-  } catch {
-    return match[1];
-  }
-}
-
-function comparablePath(value) {
-  return String(value || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-}
-
-function samePath(a, b) {
-  const left = comparablePath(a);
-  const right = comparablePath(b);
-  if (!left || !right) return false;
-  return left === right || left.endsWith(`/${right}`) || right.endsWith(`/${left}`);
-}
-
 // opencode v1.4.9 packages/opencode/src/session/processor.ts:24,305-330:
 // the same tool with identical input three times in a row is a doom loop.
 export const DOOM_LOOP_THRESHOLD = 3;
@@ -69,15 +41,6 @@ export function buildDoomLoopResult(toolName, repeats) {
     code: 'DOOM_LOOP',
     reason: `You called ${name} ${repeats} times in a row with identical arguments, so the result will not change.`,
     suggestion: 'do not repeat this call; change the arguments, try a different approach, or stop and report what is blocking you',
-  };
-}
-
-export function buildTruncatedWriteRetryResult(toolName, { path, truncatedChars, retryChars }) {
-  return {
-    error: `Repeated truncated ${normalizeToolName(toolName) || 'write'} to ${path} was not executed`,
-    code: 'TRUNCATED_WRITE_RETRY',
-    reason: `Your previous ${normalizeToolName(toolName) || 'write'} to this path was cut off by the output token limit after ${truncatedChars} characters of arguments. This call is about as large (${retryChars} characters) and would be cut off again.`,
-    suggestion: 'break large payloads into smaller tool calls: split the content into several smaller files or several edit calls',
   };
 }
 
@@ -119,7 +82,6 @@ function suggestionForInvalidToolArgs(toolName, { truncated = false } = {}) {
 }
 
 export function buildInvalidToolArgumentsResult(toolName, args = {}) {
-  if (args?._truncated_retry) return { ...args._truncated_retry };
   const parseError = String(args?._parseError || '').trim();
   const name = normalizeToolName(toolName) || 'tool';
   const schemaIssues = Array.isArray(args?._schemaIssues)
@@ -139,7 +101,7 @@ export function buildInvalidToolArgumentsResult(toolName, args = {}) {
   const suggestion = suggestionForInvalidToolArgs(name, { truncated });
   if (truncated) {
     const writeHint = name === 'write' || name === 'create'
-      ? ' The model output was cut off before the tool JSON finished. Do not retry the same payload: a resend of about the same size to this path will be refused. Break large payloads into smaller tool calls.'
+      ? ' The model output was cut off before the tool JSON finished. Try a smaller initial write and append the rest with incremental edits.'
       : LARGE_PAYLOAD_TOOLS.has(name)
       ? ' The model output was cut off before the tool JSON finished. Do not retry the same giant payload. Use smaller calls.'
       : ' The model output was cut off before the tool JSON finished. Retry with smaller arguments.';
@@ -196,13 +158,12 @@ export class ToolRuntime {
       : null;
     this._restoreSchemas(activeDeferredNames);
     this._legacyHandlerOnly = this._activeNames.size === 0;
-    this._truncatedWrites = [];
     this._recentSignatures = [];
   }
 
   // Number of consecutive identical calls ending with this one.
   _trackRepeat(toolName, args) {
-    const invalid = !args || args._invalid_json || args._invalid_schema || args._truncated_retry;
+    const invalid = !args || args._invalid_json || args._invalid_schema;
     this._invalidSeq = (this._invalidSeq || 0) + 1;
     const signature = invalid ? `invalid:${this._invalidSeq}` : toolCallSignature(toolName, args);
     this._recentSignatures.push(signature);
@@ -216,34 +177,6 @@ export class ToolRuntime {
   /** Forget repeat history, e.g. after the user allows a repeated call. */
   resetRepeatTracking() {
     this._recentSignatures = [];
-  }
-
-  // Records truncated whole-file writes and blocks a near-identical resend.
-  _guardTruncatedWrite(toolName, args) {
-    if (!WHOLE_FILE_WRITE_TOOLS.has(toolName) || !args || typeof args !== 'object') return args;
-    if (args._truncated === true) {
-      const raw = String(args._raw || '');
-      const path = rawArgumentPath(raw);
-      if (path) this._truncatedWrites.push({ toolName, path, chars: raw.length });
-      return args;
-    }
-    if (args._invalid_json || args._invalid_schema) return args;
-    const path = args.file_path || args.path;
-    const index = this._truncatedWrites.findIndex((entry) => samePath(entry.path, path));
-    if (index < 0) return args;
-    const previous = this._truncatedWrites[index];
-    const retryChars = JSON.stringify(args).length;
-    if (retryChars >= previous.chars * TRUNCATED_WRITE_RETRY_RATIO) {
-      return {
-        _truncated_retry: buildTruncatedWriteRetryResult(toolName, {
-          path: String(path),
-          truncatedChars: previous.chars,
-          retryChars,
-        }),
-      };
-    }
-    this._truncatedWrites.splice(index, 1);
-    return args;
   }
 
   _restoreSchemas(names = []) {
@@ -295,7 +228,6 @@ export class ToolRuntime {
           || completionTruncated
           || looksLikeTruncatedJson(args._parseError, args._raw);
       }
-      args = this._guardTruncatedWrite(toolName, args);
       const repeatCount = this._trackRepeat(toolName, args);
       return {
         call,

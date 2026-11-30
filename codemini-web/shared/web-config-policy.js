@@ -97,6 +97,12 @@ export function validateWebConfigValue(key, value) {
     }
     return;
   }
+  if (key === 'model.max_output_tokens') {
+    if (value !== null && (!Number.isSafeInteger(value) || value < 1)) {
+      throw new Error('model.max_output_tokens must be a positive integer or null');
+    }
+    return;
+  }
   if (!Object.hasOwn(WEB_CONFIG_INTEGER_LIMITS, key)) return;
   const { min, max } = WEB_CONFIG_INTEGER_LIMITS[key];
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {

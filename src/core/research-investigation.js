@@ -576,6 +576,7 @@ function makeStreamingCompletion(config, emit, reasoningEffort = 'low') {
       baseUrl: config.gateway.base_url,
       apiKey: config.gateway.api_key,
       model,
+      maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
       toolChoice,
@@ -625,6 +626,7 @@ async function callJsonModel({
         baseUrl: config.gateway.base_url,
         apiKey: config.gateway.api_key,
         model: selectedModel,
+        maxTokens: config.model?.max_output_tokens,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },

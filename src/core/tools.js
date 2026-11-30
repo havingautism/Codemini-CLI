@@ -142,6 +142,7 @@ import {
   normalizeWriteArgs,
 } from "./tool-schemas.js";
 import { atomicWriteUtf8 } from "./atomic-write.js";
+import { evaluate, fromConfig, mergeRules } from "./permission/index.js";
 import { collectNestedInstructions } from "./project-instructions.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
 const BACKGROUND_TASK_POLL_MS = 150;
@@ -1970,27 +1971,11 @@ async function prepareDeleteTarget(root, args, config = {}) {
     );
   }
 
-  let rawStat;
-  let stat;
-  try {
-    rawStat = await fs.lstat(originalTarget);
-  } catch (error) {
-    if (error?.code === "ENOENT") {
-      throw new Error(`delete target not found: ${rawPath}`);
-    }
+  const stat = await fs.lstat(originalTarget).catch((error) => {
+    if (error?.code === "ENOENT") throw new Error(`delete target not found: ${rawPath}`);
     throw error;
-  }
-  try {
-    stat = await fs.stat(resolvedTarget);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-
-  const type = stat?.isDirectory?.()
-    ? "directory"
-    : rawStat.isDirectory()
-      ? "directory"
-      : "file";
+  });
+  const type = stat.isDirectory() ? "directory" : "file";
   const pathInWorkspace = toWorkspaceRelative(root, originalTarget);
   return {
     originalTarget,
@@ -2001,9 +1986,12 @@ async function prepareDeleteTarget(root, args, config = {}) {
   };
 }
 
-async function deletePath(root, args, config = {}) {
-  const target = await prepareDeleteTarget(root, args, config);
-  await fs.rm(target.originalTarget, { recursive: true, force: false });
+async function deletePath(root, target, config = {}) {
+  const current = await prepareDeleteTarget(root, { path: target.originalTarget }, config);
+  if (current.resolvedTarget !== target.resolvedTarget || current.type !== target.type) {
+    throw new Error(`delete target changed before removal: ${target.path}`);
+  }
+  await fs.rm(target.originalTarget, { recursive: target.type === "directory", force: false });
 
   return {
     ok: true,
@@ -3886,7 +3874,7 @@ export function getBuiltinTools({
   const unixDeleteParameters = {
     type: "object",
     properties: {
-      file_path: { type: "string", description: "File or directory path to delete." },
+      file_path: { type: "string", description: "File or directory path to delete. Directories are deleted recursively." },
       ...sandboxEscalationProperties,
     },
     required: ["file_path"],
@@ -3946,6 +3934,10 @@ export function getBuiltinTools({
       return createHash("sha256").update(await fs.readFile(target)).digest("hex");
     } catch (error) {
       if (error?.code === "ENOENT") return null;
+      if (error?.code === "EISDIR") {
+        const stat = await fs.stat(target);
+        return `directory:${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      }
       throw error;
     }
   };
@@ -4278,7 +4270,7 @@ export function getBuiltinTools({
       function: {
         name: "delete",
         description:
-          `Delete a file or directory inside the workspace. Missing targets fail.${osSandbox && sandboxPolicy.mode === "workspace-write" ? " The sandbox skips non-Git backups for workspace deletes." : ""}`,
+          `Delete a file or recursively delete a directory and its contents inside the workspace. Missing targets fail.${osSandbox && sandboxPolicy.mode === "workspace-write" ? " The sandbox skips non-Git backups for workspace deletes." : ""}`,
         parameters: unixDeleteParameters,
       },
     },
@@ -6044,20 +6036,40 @@ export function getBuiltinTools({
           args?.path || args?.file || args?.file_path || args?.target || "",
           { stripInlineRange: true },
         ).trim();
-        const deleteTarget = await resolveInWorkspace(workspaceRoot, deletePathValue, mutationConfig);
-        assertFsSandbox(deleteTarget, args, !isWin);
+        const target = await prepareDeleteTarget(workspaceRoot, { ...args, path: deletePathValue }, mutationConfig);
+        assertFsSandbox(target.resolvedTarget, args, !isWin);
         const skipBackup = osSandbox && sandboxPolicy.mode === "workspace-write"
-          && isWithinResolvedRoot(path.resolve(workspaceRoot), deleteTarget);
+          && isWithinResolvedRoot(path.resolve(workspaceRoot), target.resolvedTarget);
+        const deletedFiles = [];
+        if (target.type === "directory") {
+          const rules = mergeRules(fromConfig(config?.permission), fromConfig(config?.permissions));
+          const entries = await fs.readdir(target.originalTarget, { recursive: true, withFileTypes: true });
+          for (const entry of entries) {
+            const absolute = path.join(entry.parentPath, entry.name);
+            const relative = toWorkspaceRelative(workspaceRoot, absolute);
+            const resource = path.isAbsolute(deletePathValue) ? absolute : relative;
+            if (evaluate(rules, "delete", resource, { platform }).effect === "deny"
+              || evaluate(rules, "delete", relative, { platform }).effect === "deny") {
+              throw new Error(`delete permission denied for ${relative}`);
+            }
+            if (entry.isFile()) deletedFiles.push({ absolute, relative });
+          }
+        }
         const result = await commitManagedMutation({
-          targets: [{ target: deleteTarget, path: deletePathValue }],
+          targets: [{ target: target.resolvedTarget, path: deletePathValue }],
           operation: "delete",
           prepare: skipBackup ? undefined : () => backupNonGitPathOnce(deletePathValue),
           mutate: async (backup) => attachBackup(
-            await deletePath(workspaceRoot, args, mutationConfig),
+            await deletePath(workspaceRoot, target, mutationConfig),
             backup,
           ),
         });
-        if (result?.path) await refreshProjectFile(result.path);
+        if (target.type === "directory") {
+          for (const { absolute } of deletedFiles) fileObservations.delete(absolute);
+          await refreshProjectFiles(deletedFiles.map(({ relative }) => relative));
+        } else if (result?.path) {
+          await refreshProjectFile(result.path);
+        }
         return result;
       },
       {

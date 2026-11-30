@@ -4,6 +4,7 @@ import { runAgentLoop } from '../src/core/agent-loop.js';
 import { getBuiltinTools } from '../src/core/tools.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 import { resolveShellContext } from '../src/core/shell-profile.js';
+import { __setSandboxOsTestHooks, wrapShellCommandForSandbox } from '../src/core/sandbox-os.js';
 
 const command = 'node --test tests/write-tool-contract.test.js 2>&1 | Select-Object -Last 15';
 const low = { risk: 'low', recommendation: 'allow', failed: false };
@@ -103,5 +104,26 @@ test('shell approval explains host escalation even if the model says low risk', 
       assert.match(details.policyBlock.reason, language === 'zh' ? /关闭沙箱.*需要人工确认/ : /disables the sandbox.*explicit approval/);
       assert.match(details.policyBlock.reason, /Host verification/);
     } finally { await tools.dispose(); }
+  }
+});
+
+test('Windows command host receives the effective sandbox network policy', async () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  __setSandboxOsTestHooks({ prepareWindowsStorePowerShell: async () => null });
+  try {
+    for (const network of ['none', 'allow-all']) {
+      const config = makeConfig();
+      config.sandbox.network = network;
+      const wrapped = await wrapShellCommandForSandbox({
+        command: 'Write-Output connectivity-fixture', cwd: process.cwd(),
+        platform: 'win32', config, binShell: 'powershell',
+      });
+      const payload = JSON.parse(wrapped.args[1]);
+      assert.equal(payload.networkAllowAll, network === 'allow-all');
+      assert.equal(payload.runtimeConfig.network.strictAllowlist, network === 'none');
+    }
+  } finally {
+    __setSandboxOsTestHooks(null);
+    __setSandboxProbeTestHooks(null);
   }
 });

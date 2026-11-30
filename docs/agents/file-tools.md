@@ -142,3 +142,11 @@ constitute native Linux/macOS sandbox acceptance.
 Run `npm test` for runtime verification. Where local HTTP fixtures are blocked by
 the execution environment, rerun on a host with loopback access; do not classify
 those failures as product regressions without checking their cause.
+
+### Delete directories
+
+`delete` takes the directory path in `file_path` and removes the directory
+and its contents recursively. The existing delete approval and workspace
+boundaries apply. Non-Git checkpoints, when enabled, save the entire directory.
+Git change history records deleted regular files, which can be restored through
+the change log.

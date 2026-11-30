@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { loadConfig, saveConfig, setConfigValue } from '../src/core/config-store.js';
+import { appendSavedPermissions, loadSavedPermissions } from '../src/core/permission/saved.js';
 
 async function withConfigDir(task) {
   const previous = process.env.CODEMINI_GLOBAL_DIR;
@@ -236,5 +237,32 @@ test('invalid context.buffer values are dropped during normalization', async () 
     assert.equal(Object.hasOwn(config.context, 'buffer'), false);
     // Non-false values stay on (same as other boolean flags in this file).
     assert.equal(config.context.auto_compact, true);
+  });
+});
+
+test('the optional model output budget survives CLI-style config updates', async () => {
+  await withConfigDir(async () => {
+    assert.equal((await loadConfig()).model.max_output_tokens, null);
+    await setConfigValue('model.max_output_tokens', '8192');
+    assert.equal((await loadConfig()).model.max_output_tokens, 8192);
+    await setConfigValue('model.max_output_tokens', 'null');
+    assert.equal((await loadConfig()).model.max_output_tokens, null);
+  });
+});
+
+test('saved permissions are isolated by workspace in user state', async () => {
+  await withConfigDir(async ({ dir }) => {
+    const first = path.join(dir, 'fixtures', 'first');
+    const second = path.join(dir, 'fixtures', 'second');
+    const grant = { action: 'read', resource: 'notes.txt', effect: 'allow' };
+    const otherGrant = { action: 'read', resource: 'report.txt', effect: 'allow' };
+    await fs.mkdir(path.join(first, '.codemini'), { recursive: true });
+    await fs.mkdir(second, { recursive: true });
+    await fs.writeFile(path.join(first, '.codemini', 'permission-saved.json'), JSON.stringify({ rules: [grant] }));
+    assert.deepEqual(await loadSavedPermissions(first), []);
+    await Promise.all([appendSavedPermissions(first, [grant]), appendSavedPermissions(first, [otherGrant])]);
+    const loaded = await loadSavedPermissions(first);
+    assert.deepEqual(loaded.sort((a, b) => a.resource.localeCompare(b.resource)), [grant, otherGrant]);
+    assert.deepEqual(await loadSavedPermissions(second), []);
   });
 });

@@ -62,9 +62,8 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
     ? [
         { action: 'doom_loop', resource: '*', effect: 'ask' },
         { action: 'external_directory', resource: '*', effect: 'ask' },
-        ...userRules,
       ]
-    : mergeRules(defaultRules({ approvalMode: mode, planReadOnly }), userRules);
+    : defaultRules({ approvalMode: mode, planReadOnly });
 
   const compat = [];
   const alwaysTools = [
@@ -79,16 +78,15 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
     compat.push({ action, resource: '*', effect: 'allow' });
   }
 
-  const doomFallback = normalizeEffect(config?.execution?.doom_loop ?? config?.permission?.doom_loop);
-  if (doomFallback && !userRules.some((rule) => rule.action === 'doom_loop')) {
-    compat.push({ action: 'doom_loop', resource: '*', effect: doomFallback });
-  }
+  const doomFallback = normalizeEffect(config?.execution?.doom_loop);
+  const doomLoopRules = doomFallback ? [{ action: 'doom_loop', resource: '*', effect: doomFallback }] : [];
 
   const memories = Array.isArray(sessionAllows) ? sessionAllows : [];
   // Work mode (daily / coding / crew) no longer widens permissions: approval
   // tightness is `execution.approval_mode` alone, so review asks every shell
   // command in coding mode too and auto sends the asks to the LLM evaluator.
-  return mergeRules(baseline, compat, memories);
+  // Legacy tool allows are defaults. Explicit user rules override saved grants.
+  return mergeRules(compat, baseline, doomLoopRules, memories, userRules);
 }
 
 export function toolAction(toolName) {

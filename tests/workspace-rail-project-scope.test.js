@@ -195,6 +195,7 @@ test('App mounts the rail by project key and keeps visual feedback on the sessio
   assert.equal(app.includes('workspaceTabsBySession'), false);
   assert.match(app, /visualFeedbackOpen=\{sessionRail\.visualFeedbackOpen\}/);
   assert.match(app, /updateSessionRail\(openSessionVisualFeedback\)/);
+  assert.match(app, /const newWorkspaceTab = useCallback\(\(\) => \{\s*updateProjectRail\(openWorkspacePicker\);\s*clearWorkspaceOverlay\(\);/);
   assert.equal(/localStorage\.setItem\([^)]*rail/.test(app), false);
 
   assert.match(rail, /visualFeedbackOpen \? \(/);
