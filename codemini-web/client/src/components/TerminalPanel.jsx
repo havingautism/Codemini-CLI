@@ -91,6 +91,8 @@ export function TerminalPanel({
   const [copied, setCopied] = useState(false);
   const [panelWidth, setPanelWidth] = useState(getInitialPanelWidth);
   const [panelResizing, setPanelResizing] = useState(false);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
   const hostRef = useRef(null);
   const panelElRef = useRef(null);
   const terminalRef = useRef(null);
@@ -114,7 +116,7 @@ export function TerminalPanel({
     if (!data) return;
     inputChainRef.current = inputChainRef.current
       .catch(() => {})
-      .then(() => writeTerminalInput(sessionId, data, terminalId))
+      .then(() => writeTerminalInput(sessionIdRef.current, data, terminalId))
       .then((result) => {
         if (result?.ok === false) {
           throw new Error(result.error || t("terminalRunFailed"));
@@ -123,7 +125,7 @@ export function TerminalPanel({
       .catch((nextError) => {
         setError(String(nextError?.message || t("terminalRunFailed")));
       });
-  }, [sessionId, terminalId]);
+  }, [terminalId]);
 
   const queueInput = useCallback(
     (data) => {
@@ -149,14 +151,14 @@ export function TerminalPanel({
         const size = { cols: terminal.cols, rows: terminal.rows };
         const previous = lastSyncedSizeRef.current;
         if (size.cols === previous.cols && size.rows === previous.rows) return;
-        resizeTerminalSession(sessionId, size.cols, size.rows, terminalId).then((result) => {
+        resizeTerminalSession(sessionIdRef.current, size.cols, size.rows, terminalId).then((result) => {
           if (result?.ok !== false && terminalRef.current === terminal) lastSyncedSizeRef.current = size;
         }).catch(() => {});
       }, RESIZE_SYNC_MS);
     } catch {
       // The panel can briefly have zero dimensions during responsive layout.
     }
-  }, [disabled, sessionId, terminalId]);
+  }, [disabled, terminalId]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -204,7 +206,7 @@ export function TerminalPanel({
       terminal.focus();
     });
 
-    const source = openTerminalStream(sessionId, terminalId);
+    const source = openTerminalStream(sessionIdRef.current, terminalId);
     source.onopen = () => {
       setConnection("connected");
       setError("");
@@ -260,7 +262,7 @@ export function TerminalPanel({
       terminalRef.current = null;
       fitAddonRef.current = null;
     };
-  }, [disabled, fitAndSync, projectCwd, queueInput, sessionId, terminalId]);
+  }, [disabled, fitAndSync, projectCwd, queueInput, terminalId]);
 
   useEffect(() => {
     livePanelWidthRef.current = panelWidth;
@@ -297,19 +299,19 @@ export function TerminalPanel({
     terminalRef.current?.clear();
     setError("");
     try {
-      await clearTerminalSession(sessionId, terminalId);
+      await clearTerminalSession(sessionIdRef.current, terminalId);
     } catch (nextError) {
       setError(String(nextError?.message || t("terminalRunFailed")));
     }
     terminalRef.current?.focus();
-  }, [sessionId, terminalId]);
+  }, [terminalId]);
 
   const restartTerminal = useCallback(async () => {
     terminalRef.current?.reset();
     setConnection("connecting");
     setError("");
     try {
-      const result = await restartTerminalSession(sessionId, terminalId);
+      const result = await restartTerminalSession(sessionIdRef.current, terminalId);
       if (result?.ok === false) {
         throw new Error(result.error || t("terminalRunFailed"));
       }
@@ -319,16 +321,16 @@ export function TerminalPanel({
       setError(String(nextError?.message || t("terminalRunFailed")));
     }
     terminalRef.current?.focus();
-  }, [sessionId, terminalId]);
+  }, [terminalId]);
 
   const interruptTerminal = useCallback(async () => {
     try {
-      await stopTerminalCommand(sessionId, terminalId);
+      await stopTerminalCommand(sessionIdRef.current, terminalId);
     } catch (nextError) {
       setError(String(nextError?.message || t("terminalRunFailed")));
     }
     terminalRef.current?.focus();
-  }, [sessionId, terminalId]);
+  }, [terminalId]);
 
   const handlePanelResizeStart = useCallback(
     (event) => {

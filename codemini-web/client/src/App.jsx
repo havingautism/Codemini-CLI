@@ -35,7 +35,24 @@ import { findLiveTodoDock } from "@/lib/live-todo-dock.js";
 import { interactiveRequestForSession } from "@/lib/session-ui-state.js";
 import { scheduledAttentionKey } from "@/lib/scheduled-task-ui.js";
 import { DotsThree, GitDiff, List, SidebarSimple, Terminal } from "@/lib/icons";
-import { dismissAgentTab, EMPTY_WORKSPACE_TABS, openWorkspacePicker, openWorkspaceTool, removeWorkspaceTab, visibleAgentCommands } from "@/lib/workspace-tabs.js";
+import { visibleAgentCommands } from "@/lib/workspace-tabs.js";
+import {
+  EMPTY_PROJECT_RAIL,
+  EMPTY_SESSION_RAIL,
+  VISUAL_FEEDBACK_TAB_ID,
+  closeProjectTab,
+  closeSessionVisualFeedback,
+  createEmptyProjectRail,
+  createEmptySessionRail,
+  hideSessionAgentTab,
+  openProjectTool,
+  openSessionVisualFeedback,
+  openWorkspacePicker,
+  resolveWorkspaceActiveId,
+  selectWorkspaceSurface,
+  updateKeyedState,
+  workspaceProjectKey,
+} from "@/lib/workspace-rail-state.js";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TrajectoryPanel } from "@/components/TrajectoryPanel.jsx";
 import "../style.css";
@@ -238,8 +255,8 @@ function Shell() {
       return false;
     }
   });
-  const [sideRailOpen, setSideRailOpen] = useState(false);
-  const [workspaceTabsBySession, setWorkspaceTabsBySession] = useState({});
+  const [railByProject, setRailByProject] = useState({});
+  const [sessionRailById, setSessionRailById] = useState({});
   const [chatPageTab, setChatPageTab] = useState("conversation");
   const prevSessionIdRef = useRef(state.currentSessionId);
   if (prevSessionIdRef.current !== state.currentSessionId) {
@@ -260,33 +277,80 @@ function Shell() {
   const git = useGitWorkspace();
   const currentId = state.currentSessionId || rs.sessionId;
   const workspaceSessionId = state.currentSessionId || "";
-  const workspaceTabs = workspaceTabsBySession[workspaceSessionId] || EMPTY_WORKSPACE_TABS;
-  const updateWorkspaceTabs = useCallback((updater) => {
-    setWorkspaceTabsBySession((current) => ({
-      ...current,
-      [workspaceSessionId]: updater(current[workspaceSessionId] || EMPTY_WORKSPACE_TABS),
-    }));
+  const projectKey = useMemo(
+    () =>
+      workspaceProjectKey({
+        isGeneral: state.isGeneral,
+        cwd: rs.cwd || "",
+        projectDir: rs.projectDir || "",
+      }),
+    [state.isGeneral, rs.cwd, rs.projectDir],
+  );
+  const projectRail = railByProject[projectKey] || EMPTY_PROJECT_RAIL;
+  const sessionRail = sessionRailById[workspaceSessionId] || EMPTY_SESSION_RAIL;
+  const sideRailOpen = projectRail.sideRailOpen;
+  const updateProjectRail = useCallback((updater) => {
+    setRailByProject((current) =>
+      updateKeyedState(current, projectKey, updater, createEmptyProjectRail),
+    );
+  }, [projectKey]);
+  const updateSessionRail = useCallback((updater) => {
+    setSessionRailById((current) =>
+      updateKeyedState(current, workspaceSessionId, updater, createEmptySessionRail),
+    );
   }, [workspaceSessionId]);
+  const setSideRailOpen = useCallback((open) => {
+    const value = typeof open === "function" ? open(sideRailOpen) : !!open;
+    updateProjectRail((rail) => (rail.sideRailOpen === value ? rail : { ...rail, sideRailOpen: value }));
+  }, [sideRailOpen, updateProjectRail]);
   const chooseWorkspaceTool = useCallback((type) => {
+    if (type === VISUAL_FEEDBACK_TAB_ID) {
+      updateSessionRail(openSessionVisualFeedback);
+      updateProjectRail((rail) => (rail.sideRailOpen ? rail : { ...rail, sideRailOpen: true }));
+      return;
+    }
     const id = type === "terminal"
       ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("")
       : "";
-    updateWorkspaceTabs((current) => openWorkspaceTool(current, type, id));
-  }, [updateWorkspaceTabs]);
-  const selectWorkspaceTab = useCallback((activeId) => {
-    updateWorkspaceTabs((current) => ({ ...current, activeId }));
-  }, [updateWorkspaceTabs]);
-  const newWorkspaceTab = useCallback(() => updateWorkspaceTabs(openWorkspacePicker), [updateWorkspaceTabs]);
+    updateProjectRail((rail) => openProjectTool(rail, type, id));
+    updateSessionRail((session) => (session.overlayId ? { ...session, overlayId: null } : session));
+  }, [updateProjectRail, updateSessionRail]);
+  const selectWorkspaceTab = useCallback((activeId, agentIds = []) => {
+    const next = selectWorkspaceSurface(projectRail, sessionRail, activeId, agentIds);
+    updateProjectRail(() => next.projectRail);
+    updateSessionRail(() => next.sessionRail);
+  }, [projectRail, sessionRail, updateProjectRail, updateSessionRail]);
+  const newWorkspaceTab = useCallback(
+    () => updateProjectRail((rail) => openWorkspacePicker(rail)),
+    [updateProjectRail],
+  );
   const closeWorkspaceTab = useCallback(async (tab) => {
     if (tab.type === "agent") {
-      updateWorkspaceTabs((current) => dismissAgentTab(current, tab.id));
+      updateSessionRail((session) => hideSessionAgentTab(session, tab.id));
+      return;
+    }
+    if (tab.type === VISUAL_FEEDBACK_TAB_ID) {
+      updateSessionRail(closeSessionVisualFeedback);
       return;
     }
     if (tab.type === "terminal") await closeTerminalSession(workspaceSessionId, tab.id);
-    updateWorkspaceTabs((current) => removeWorkspaceTab(current, tab.id));
-  }, [updateWorkspaceTabs, workspaceSessionId]);
+    updateProjectRail((rail) => closeProjectTab(rail, tab.id));
+  }, [updateProjectRail, updateSessionRail, workspaceSessionId]);
   const commands = useAgentCommandList(state.currentSessionId, state.agentTerminalRevision);
-  const agentCommands = useMemo(() => visibleAgentCommands(commands, workspaceTabs.hiddenAgentTabs), [commands, workspaceTabs.hiddenAgentTabs]);
+  const agentCommands = useMemo(
+    () => visibleAgentCommands(commands, sessionRail.hiddenAgentTabs),
+    [commands, sessionRail.hiddenAgentTabs],
+  );
+  const agentCommandIds = useMemo(() => agentCommands.map((item) => item.id), [agentCommands]);
+  const workspaceActiveId = useMemo(
+    () =>
+      resolveWorkspaceActiveId({
+        projectRail,
+        sessionRail,
+        agentCommandIds,
+      }),
+    [agentCommandIds, projectRail, sessionRail],
+  );
   const commandStatus = agentCommands.length
     ? t("agentTerminalRunningCount").replace("{{count}}", agentCommands.length)
     : "";
@@ -295,9 +359,11 @@ function Shell() {
   const addWorkspaceReference = useCallback((path, type) => {
     composerDraftStore.addFileReference(state.currentSessionId, path, type);
     setChatPageTab("conversation");
-    if (window.matchMedia("(width < 48rem)").matches) setSideRailOpen(false);
+    if (window.matchMedia("(width < 48rem)").matches) {
+      updateProjectRail((rail) => (rail.sideRailOpen ? { ...rail, sideRailOpen: false } : rail));
+    }
     requestAnimationFrame(() => composerInputRef.current?.focus());
-  }, [composerDraftStore, state.currentSessionId]);
+  }, [composerDraftStore, state.currentSessionId, updateProjectRail]);
 
   const reasoningSyncKey = useMemo(
     () =>
@@ -827,10 +893,10 @@ function Shell() {
             {sideRailOpen ? (
               <Suspense fallback={null}>
                 <WorkspaceRail
-                  key={workspaceSessionId}
+                  key={projectKey || "no-project"}
                   locale={getLocale()}
-                  tabState={workspaceTabs}
-                  onTabChange={selectWorkspaceTab}
+                  tabState={{ ...projectRail, activeId: workspaceActiveId }}
+                  onTabChange={(activeId) => selectWorkspaceTab(activeId, agentCommandIds)}
                   onNewTab={newWorkspaceTab}
                   onChooseTool={chooseWorkspaceTool}
                   onCloseTab={closeWorkspaceTab}
@@ -840,6 +906,34 @@ function Shell() {
                   }
                   isGit={git.isReady ? git.isGit : false}
                   commands={agentCommands}
+                  visualFeedbackOpen={sessionRail.visualFeedbackOpen}
+                  panelWidth={projectRail.panelWidth}
+                  onPanelWidthChange={(panelWidth) =>
+                    updateProjectRail((rail) => (rail.panelWidth === panelWidth ? rail : { ...rail, panelWidth }))
+                  }
+                  filesVisited={projectRail.filesVisited}
+                  onFilesVisited={(filesVisited) =>
+                    updateProjectRail((rail) => (rail.filesVisited === filesVisited ? rail : { ...rail, filesVisited }))
+                  }
+                  fileTreeState={projectRail.fileTree}
+                  onFileTreeStateChange={(fileTree) =>
+                    updateProjectRail((rail) => {
+                      const current = rail.fileTree || {};
+                      if (
+                        current.browsePath === fileTree.browsePath &&
+                        current.mode === fileTree.mode &&
+                        current.searchTerm === fileTree.searchTerm &&
+                        current.preview === fileTree.preview
+                      ) {
+                        return rail;
+                      }
+                      return { ...rail, fileTree };
+                    })
+                  }
+                  gitSelectedFile={projectRail.gitSelectedFile}
+                  onGitSelectedFileChange={(gitSelectedFile) =>
+                    updateProjectRail((rail) => (rail.gitSelectedFile === gitSelectedFile ? rail : { ...rail, gitSelectedFile }))
+                  }
                   onAddReference={addWorkspaceReference}
                   onClose={() => setSideRailOpen(false)}
                 />

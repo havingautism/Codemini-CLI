@@ -51,10 +51,22 @@ function formatDiffPath(filePath) {
   return `.../${parts.slice(-2).join("/")}`;
 }
 
-export function GitChangesPanel({ sessionId, projectCwd = "", showHeader = true }) {
+export function GitChangesPanel({
+  sessionId,
+  projectCwd = "",
+  showHeader = true,
+  selectedFile: selectedFileProp,
+  onSelectedFileChange,
+}) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedFileInternal, setSelectedFileInternal] = useState(selectedFileProp || null);
+  const selectedFile = onSelectedFileChange ? selectedFileProp ?? null : selectedFileInternal;
+  const setSelectedFile = (value) => {
+    const next = typeof value === "function" ? value(selectedFile) : value;
+    if (onSelectedFileChange) onSelectedFileChange(next);
+    else setSelectedFileInternal(next);
+  };
   const [diffContentWidth, setDiffContentWidth] = useState(null);
   const diffPanelRef = useRef(null);
 
@@ -105,16 +117,18 @@ export function GitChangesPanel({ sessionId, projectCwd = "", showHeader = true 
     return data.files.filter((file) => getPatchForFile(file.path).trim());
   }, [data?.files, getPatchForFile]);
 
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
   useEffect(() => {
     if (!String(projectCwd || "").trim()) {
       setData(null);
-      setSelectedFile(null);
       setLoading(false);
       return undefined;
     }
     let active = true;
     setLoading(true);
-    fetchGitDiff(sessionId)
+    fetchGitDiff(sessionIdRef.current)
       .then((res) => {
         if (active) setData(res);
       })
@@ -127,20 +141,18 @@ export function GitChangesPanel({ sessionId, projectCwd = "", showHeader = true 
     return () => {
       active = false;
     };
-  }, [sessionId, projectCwd]);
+  }, [projectCwd]);
 
   useEffect(() => {
-    if (!filesWithDiff.length) {
-      setSelectedFile(null);
-      return;
-    }
+    if (loading) return;
+    if (!filesWithDiff.length) return;
     if (
       !selectedFile ||
       !filesWithDiff.some((file) => file.path === selectedFile)
     ) {
       setSelectedFile(filesWithDiff[0].path);
     }
-  }, [filesWithDiff, selectedFile]);
+  }, [filesWithDiff, loading, selectedFile]);
 
   const patchForFile = useMemo(() => {
     return getPatchForFile(selectedFile);

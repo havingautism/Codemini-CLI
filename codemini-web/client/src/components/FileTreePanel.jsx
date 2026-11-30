@@ -300,18 +300,20 @@ export function FileTreePanel({
   projectCwd = "",
   disabled = false,
   visible = true,
+  persistedState = null,
+  onPersistState,
   onAddReference,
 }) {
   const [treeData, setTreeData] = useState([]);
   const [rootPath, setRootPath] = useState(projectCwd || "");
-  const [browsePath, setBrowsePath] = useState("");
+  const [browsePath, setBrowsePath] = useState(persistedState?.browsePath || "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [mode, setMode] = useState("tree");
-  const [preview, setPreview] = useState(null);
+  const [mode, setMode] = useState(persistedState?.mode || "tree");
+  const [preview, setPreview] = useState(persistedState?.preview || null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchTerm, setSearchTerm] = useState(persistedState?.searchTerm || "");
   const [imagePreview, setImagePreview] = useState(null);
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const containerRef = useRef(null);
@@ -320,11 +322,14 @@ export function FileTreePanel({
   const loadingDirsRef = useRef(new Set());
   const treeGenerationRef = useRef(0);
   const previewRequestRef = useRef(0);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
+  const persistRef = useRef(onPersistState);
+  persistRef.current = onPersistState;
   useEffect(() => {
-    setBrowsePath("");
-    setSearchTerm("");
-  }, [sessionId, projectCwd, disabled]);
+    persistRef.current?.({ browsePath, mode, preview, searchTerm });
+  }, [browsePath, mode, preview, searchTerm]);
 
   const exitPreview = useCallback(() => {
     previewRequestRef.current += 1;
@@ -351,7 +356,7 @@ export function FileTreePanel({
     setPreviewLoading(false);
     loadingDirsRef.current.clear();
     try {
-      const result = await fetchWorkspaceTree(sessionId, browsePath);
+      const result = await fetchWorkspaceTree(sessionIdRef.current, browsePath);
       if (treeGenerationRef.current !== generation) return;
       if (result?.error) {
         throw new Error(result.message || t("workspaceTreeFailed"));
@@ -365,11 +370,12 @@ export function FileTreePanel({
     } finally {
       if (treeGenerationRef.current === generation) setLoading(false);
     }
-  }, [browsePath, disabled, projectCwd, sessionId]);
+  }, [browsePath, disabled, projectCwd]);
 
   useEffect(() => {
+    if (mode === "preview" && preview) return undefined;
     loadBrowse();
-  }, [loadBrowse]);
+  }, [loadBrowse, mode, preview]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -396,7 +402,7 @@ export function FileTreePanel({
       const generation = treeGenerationRef.current;
       loadingDirsRef.current.add(id);
       try {
-        const result = await fetchWorkspaceTree(sessionId, data.path || id);
+        const result = await fetchWorkspaceTree(sessionIdRef.current, data.path || id);
         if (treeGenerationRef.current !== generation) return;
         if (result?.error) {
           setError(result.message || t("workspaceTreeFailed"));
@@ -411,7 +417,7 @@ export function FileTreePanel({
         loadingDirsRef.current.delete(id);
       }
     },
-    [sessionId],
+    [],
   );
 
   const handleActivate = useCallback(
@@ -421,7 +427,7 @@ export function FileTreePanel({
       const relativePath = data.path || data.id || "";
       if (isWorkspaceImagePath(relativePath) || isWorkspaceImagePath(data.name)) {
         setImagePreview({
-          src: workspaceFileUrl(sessionId, relativePath),
+          src: workspaceFileUrl(sessionIdRef.current, relativePath),
           alt: data.name || relativePath,
         });
         return;
@@ -433,7 +439,7 @@ export function FileTreePanel({
       setPreviewError("");
       setPreviewLoading(true);
       try {
-        const result = await fetchWorkspacePreview(sessionId, relativePath);
+        const result = await fetchWorkspacePreview(sessionIdRef.current, relativePath);
         if (previewRequestRef.current !== requestId) return;
         if (result?.error) {
           throw new Error(result.message || t("workspacePreviewFailed"));
@@ -442,7 +448,7 @@ export function FileTreePanel({
           setMode("tree");
           setPreviewLoading(false);
           setImagePreview({
-            src: workspaceFileUrl(sessionId, result.path || relativePath),
+            src: workspaceFileUrl(sessionIdRef.current, result.path || relativePath),
             alt: data.name || result.path || relativePath,
           });
           return;
@@ -455,7 +461,7 @@ export function FileTreePanel({
         if (previewRequestRef.current === requestId) setPreviewLoading(false);
       }
     },
-    [sessionId],
+    [],
   );
 
   const navigateToBrowsePath = useCallback(

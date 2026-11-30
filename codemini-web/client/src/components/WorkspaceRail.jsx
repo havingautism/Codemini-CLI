@@ -12,12 +12,13 @@ import { AgentTerminalPanel } from "@/components/AgentTerminalPanel.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "../../i18n/index.js";
+import { DEFAULT_RAIL_WIDTH, VISUAL_FEEDBACK_TAB_ID } from "@/lib/workspace-rail-state.js";
 
 const FileTreePanel = lazy(() => import("@/components/FileTreePanel.jsx").then(({ FileTreePanel }) => ({ default: FileTreePanel })));
 const GitChangesPanel = lazy(() => import("@/components/GitChangesPanel.jsx").then(({ GitChangesPanel }) => ({ default: GitChangesPanel })));
 const TerminalPanel = lazy(() => import("@/components/TerminalPanel.jsx").then(({ TerminalPanel }) => ({ default: TerminalPanel })));
 const VisualFeedbackPanel = lazy(() => import("@/components/VisualFeedbackPanel.jsx").then(({ VisualFeedbackPanel }) => ({ default: VisualFeedbackPanel })));
-const DEFAULT_PANEL_WIDTH = 500;
+const DEFAULT_PANEL_WIDTH = DEFAULT_RAIL_WIDTH;
 const MIN_PANEL_WIDTH = 340;
 const TAB_CLASS = "h-8 shrink-0 flex-none gap-1.5 px-2 text-[12px] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--accent-blue)";
 const PANEL_CLASS = "flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden";
@@ -103,18 +104,42 @@ export function WorkspaceRail({
   projectCwd = "",
   isGit = false,
   commands = [],
+  visualFeedbackOpen = false,
+  panelWidth = DEFAULT_PANEL_WIDTH,
+  onPanelWidthChange,
+  filesVisited = false,
+  onFilesVisited,
+  fileTreeState,
+  onFileTreeStateChange,
+  gitSelectedFile,
+  onGitSelectedFileChange,
   onAddReference,
   onClose,
 }) {
-  const [panelWidth, setPanelWidth] = useState(DEFAULT_PANEL_WIDTH);
+  const [uncontrolledWidth, setUncontrolledWidth] = useState(DEFAULT_PANEL_WIDTH);
   const [closeError, setCloseError] = useState("");
-  const [filesVisited, setFilesVisited] = useState(false);
+  const [uncontrolledVisited, setUncontrolledVisited] = useState(false);
   const resizingRef = useRef(false);
   const tabsRef = useRef(null);
+  const width = onPanelWidthChange ? panelWidth : uncontrolledWidth;
+  const setPanelWidth = (value) => {
+    const next = typeof value === "function" ? value(width) : value;
+    if (onPanelWidthChange) onPanelWidthChange(next);
+    else setUncontrolledWidth(next);
+  };
+  const visited = onFilesVisited ? filesVisited : uncontrolledVisited;
+  const setFilesVisited = (value) => {
+    const next = typeof value === "function" ? value(visited) : value;
+    if (onFilesVisited) onFilesVisited(next);
+    else setUncontrolledVisited(next);
+  };
   const { tabs, activeId } = tabState;
   const command = commands.find((item) => item.id === activeId);
-  const activeTool = tabs.find((tab) => tab.id === activeId) || (!command ? tabs.at(-1) : null);
-  const activeTab = activeTool?.id || command?.id;
+  const visualFeedbackActive = visualFeedbackOpen && activeId === VISUAL_FEEDBACK_TAB_ID;
+  const activeTool = visualFeedbackActive
+    ? { id: VISUAL_FEEDBACK_TAB_ID, type: VISUAL_FEEDBACK_TAB_ID }
+    : tabs.find((tab) => tab.id === activeId) || (!command ? tabs.at(-1) : null);
+  const activeTab = visualFeedbackActive ? VISUAL_FEEDBACK_TAB_ID : (activeTool?.id || command?.id);
   const filesOpened = tabs.some((tab) => tab.type === "files");
   const workspaceDisabled = !String(projectCwd || "").trim();
 
@@ -149,7 +174,7 @@ export function WorkspaceRail({
       id="chat-workspace-rail"
       lang={locale}
       className="codemini-workspace-rail relative z-20 flex min-h-0 shrink-0 flex-col max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-40 max-md:w-full! max-md:shadow-xl"
-      style={{ width: `${panelWidth}px` }}
+      style={{ width: `${width}px` }}
       aria-label={t("workspaceRailTitle")}
     >
       <div
@@ -158,7 +183,7 @@ export function WorkspaceRail({
         aria-label={t("workspaceRailResize")}
         aria-orientation="vertical"
         aria-valuemin={MIN_PANEL_WIDTH}
-        aria-valuenow={panelWidth}
+        aria-valuenow={width}
         tabIndex={0}
         onDoubleClick={() => setPanelWidth(DEFAULT_PANEL_WIDTH)}
         onPointerDown={(event) => {
@@ -203,6 +228,19 @@ export function WorkspaceRail({
                 </ClosableWorkspaceTab>
               );
             })}
+            {visualFeedbackOpen ? (
+              <ClosableWorkspaceTab
+                key={VISUAL_FEEDBACK_TAB_ID}
+                tab={{ id: VISUAL_FEEDBACK_TAB_ID, type: VISUAL_FEEDBACK_TAB_ID }}
+                name={t("visualFeedbackTab")}
+                title={t("visualFeedbackTab")}
+                onClose={closeTab}
+              >
+                <Monitor size={14} aria-hidden="true" />
+                {t("visualFeedbackTab")}
+                <VisualFeedbackBetaBadge />
+              </ClosableWorkspaceTab>
+            ) : null}
             {commands.map((item, index) => {
               const status = t("terminalRunning");
               return (
@@ -237,9 +275,9 @@ export function WorkspaceRail({
             <WorkspacePicker onChooseTool={onChooseTool} disabled={workspaceDisabled} isGit={isGit} />
           </TabsContent>
         ) : null}
-        {filesOpened && (activeTab === "files" || filesVisited) ? (
+        {filesOpened && (activeTab === "files" || visited) ? (
           <TabsContent value="files" forceMount className={PANEL_CLASS}>
-            <FileTreePanel sessionId={sessionId} projectCwd={projectCwd} disabled={workspaceDisabled} visible={activeTab === "files"} onAddReference={onAddReference} />
+            <FileTreePanel sessionId={sessionId} projectCwd={projectCwd} disabled={workspaceDisabled} visible={activeTab === "files"} persistedState={fileTreeState} onPersistState={onFileTreeStateChange} onAddReference={onAddReference} />
           </TabsContent>
         ) : null}
         {activeTool?.type === "terminal" ? (
@@ -247,14 +285,14 @@ export function WorkspaceRail({
             <TerminalPanel key={activeTab} terminalId={activeTab} sessionId={sessionId} projectCwd={projectCwd} disabled={workspaceDisabled} embedded />
           </TabsContent>
         ) : null}
-        {activeTool?.type === "visual-feedback" ? (
-          <TabsContent value="visual-feedback" className={PANEL_CLASS}>
+        {visualFeedbackOpen && activeTab === VISUAL_FEEDBACK_TAB_ID ? (
+          <TabsContent value={VISUAL_FEEDBACK_TAB_ID} className={PANEL_CLASS}>
             <VisualFeedbackPanel sessionId={sessionId} projectCwd={projectCwd} disabled={workspaceDisabled} />
           </TabsContent>
         ) : null}
         {activeTool?.type === "git" ? (
           <TabsContent value="git" className={PANEL_CLASS}>
-            <GitChangesPanel sessionId={sessionId} projectCwd={projectCwd} />
+            <GitChangesPanel sessionId={sessionId} projectCwd={projectCwd} selectedFile={gitSelectedFile} onSelectedFileChange={onGitSelectedFileChange} />
           </TabsContent>
         ) : null}
         </Suspense>
