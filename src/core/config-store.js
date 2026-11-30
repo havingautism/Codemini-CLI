@@ -75,6 +75,9 @@ const DEFAULT_CONFIG = {
     approval_mode: 'review',
     max_steps: 500,
     incomplete_retries: 3,
+    // Same tool + identical arguments 3 times in a row (opencode doom_loop):
+    // ask | allow | deny. Without a person to ask, "ask" refuses the call.
+    doom_loop: 'ask',
     always_allow_tools: [
       'read',
       'search_code',
@@ -372,6 +375,8 @@ function normalizePolicyLists(config) {
   next.execution.approval_mode = ['review', 'auto', 'full_access'].includes(rawApprovalMode)
     ? rawApprovalMode
     : 'review';
+  const rawDoomLoop = String(next.execution.doom_loop ?? 'ask').trim().toLowerCase();
+  next.execution.doom_loop = ['ask', 'allow', 'deny'].includes(rawDoomLoop) ? rawDoomLoop : 'ask';
   delete next.execution.plan_execution_model;
   const rawTools = Array.isArray(next.execution.always_allow_tools)
     ? next.execution.always_allow_tools

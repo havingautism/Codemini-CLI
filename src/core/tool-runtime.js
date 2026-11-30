@@ -43,6 +43,35 @@ function samePath(a, b) {
   return left === right || left.endsWith(`/${right}`) || right.endsWith(`/${left}`);
 }
 
+// opencode v1.4.9 packages/opencode/src/session/processor.ts:24,305-330:
+// the same tool with identical input three times in a row is a doom loop.
+export const DOOM_LOOP_THRESHOLD = 3;
+
+function stableArgs(value) {
+  if (Array.isArray(value)) return value.map(stableArgs);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    if (key.startsWith('_')) continue;
+    out[key] = stableArgs(value[key]);
+  }
+  return out;
+}
+
+export function toolCallSignature(toolName, args) {
+  return `${normalizeToolName(toolName)}:${JSON.stringify(stableArgs(args ?? {}))}`;
+}
+
+export function buildDoomLoopResult(toolName, repeats) {
+  const name = normalizeToolName(toolName) || 'tool';
+  return {
+    error: `Repeated identical ${name} call was not executed`,
+    code: 'DOOM_LOOP',
+    reason: `You called ${name} ${repeats} times in a row with identical arguments, so the result will not change.`,
+    suggestion: 'do not repeat this call; change the arguments, try a different approach, or stop and report what is blocking you',
+  };
+}
+
 export function buildTruncatedWriteRetryResult(toolName, { path, truncatedChars, retryChars }) {
   return {
     error: `Repeated truncated ${normalizeToolName(toolName) || 'write'} to ${path} was not executed`,
@@ -168,6 +197,25 @@ export class ToolRuntime {
     this._restoreSchemas(activeDeferredNames);
     this._legacyHandlerOnly = this._activeNames.size === 0;
     this._truncatedWrites = [];
+    this._recentSignatures = [];
+  }
+
+  // Number of consecutive identical calls ending with this one.
+  _trackRepeat(toolName, args) {
+    const invalid = !args || args._invalid_json || args._invalid_schema || args._truncated_retry;
+    this._invalidSeq = (this._invalidSeq || 0) + 1;
+    const signature = invalid ? `invalid:${this._invalidSeq}` : toolCallSignature(toolName, args);
+    this._recentSignatures.push(signature);
+    if (this._recentSignatures.length > DOOM_LOOP_THRESHOLD) this._recentSignatures.shift();
+    if (invalid) return 1;
+    let count = 0;
+    for (let i = this._recentSignatures.length - 1; i >= 0 && this._recentSignatures[i] === signature; i -= 1) count += 1;
+    return count;
+  }
+
+  /** Forget repeat history, e.g. after the user allows a repeated call. */
+  resetRepeatTracking() {
+    this._recentSignatures = [];
   }
 
   // Records truncated whole-file writes and blocks a near-identical resend.
@@ -248,10 +296,13 @@ export class ToolRuntime {
           || looksLikeTruncatedJson(args._parseError, args._raw);
       }
       args = this._guardTruncatedWrite(toolName, args);
+      const repeatCount = this._trackRepeat(toolName, args);
       return {
         call,
         args,
         toolName,
+        repeatCount,
+        isDoomLoop: repeatCount >= DOOM_LOOP_THRESHOLD,
         displayName: formatToolDisplayName(toolName, args, { displayLabels: this._registry.displayLabels() }),
         isParallelSafe: this._registry.isConcurrencySafe(toolName, args),
         isModelVisible: visibleNames.has(toolName),

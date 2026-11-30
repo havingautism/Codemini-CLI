@@ -76,7 +76,7 @@ test('dangerous deletes resist whitespace, reordered flags and home variables', 
 test('agent bounds repeated incomplete completions and repeated tool calls', async () => {
   for (const incomplete of [true, false]) {
     let calls = 0;
-    const result = await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config: { memory: { enabled: false } }, maxSteps: 4, maxIncompleteRetries: 1, approvalMode: 'full_access', skipAnalysisNudge: true,
+    const result = await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config: { memory: { enabled: false }, execution: { doom_loop: 'allow' } }, maxSteps: 4, maxIncompleteRetries: 1, approvalMode: 'full_access', skipAnalysisNudge: true,
       toolDefinitions: [{ type: 'function', function: { name: 'echo', parameters: { type: 'object', properties: {} } } }], toolHandlers: { echo: async () => ({ ok: true }) },
       requestCompletion: async () => { calls++; return incomplete ? { incomplete: true } : { text: '', toolCalls: [{ id: `call-${calls}`, name: 'echo', arguments: '{}' }] }; },
     });

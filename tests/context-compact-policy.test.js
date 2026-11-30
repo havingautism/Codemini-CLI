@@ -399,7 +399,8 @@ test('a long turn compacts at most twice and then stays under the target', async
     model: 'test-model',
     approvalMode: 'full_access',
     skipAnalysisNudge: true,
-    config: wide,
+    // Identical reads on purpose; this test is about compaction, not the doom-loop guard.
+    config: { ...wide, execution: { ...(wide.execution || {}), doom_loop: 'allow' } },
     initialMessages: bulky,
     toolHandlers: { read: async () => ({ text: 'step-output-' + 'z'.repeat(4000) }) },
     requestCompletion: async ({ messages }) => {

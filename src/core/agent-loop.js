@@ -16,7 +16,7 @@ import {
 import { evaluateCommandPolicy } from './command-policy.js';
 import { evaluateCrewParentCommand } from './crew-shell.js';
 import { buildRunFailureMessage, getToolOutputSanitizeOptions, sanitizeTextForModel } from './tool-output.js';
-import { createToolRuntime, buildInvalidToolArgumentsResult } from './tool-runtime.js';
+import { createToolRuntime, buildInvalidToolArgumentsResult, buildDoomLoopResult } from './tool-runtime.js';
 import { createToolResultStore, summarizeToolResult } from './tool-result-store.js';
 import {
   applyAggressiveToolPruneBeta,
@@ -561,6 +561,13 @@ export function resolveShellApprovalStrategy({
   };
 }
 
+const DOOM_LOOP_POLICIES = new Set(['ask', 'allow', 'deny']);
+
+export function resolveDoomLoopPolicy(config = {}) {
+  const value = String(config?.execution?.doom_loop ?? 'ask').trim().toLowerCase();
+  return DOOM_LOOP_POLICIES.has(value) ? value : 'ask';
+}
+
 function normalizeAssistantText(value) {
   return String(value || '').trim();
 }
@@ -725,6 +732,8 @@ export async function runAgentLoop({
   let finalText = '';
   let lastAssistantText = '';
   let pendingSummaryNudges = 0;
+  // Doom-loop interventions that could not ask a person (headless / full access).
+  let doomLoopBlocks = 0;
   const alwaysAllowSet = new Set([
     ...MEMORY_ALWAYS_ALLOW_TOOLS,
     ...(Array.isArray(alwaysAllowTools) ? alwaysAllowTools : []).map((t) => String(t))
@@ -1112,7 +1121,8 @@ export async function runAgentLoop({
 
     // Approval checks first — must be done synchronously before any execution
     const approvalResults = new Map();
-    for (const { call, toolName, displayName, args, isModelVisible } of callsWithMeta) {
+    let doomLoopStop = null;
+    for (const { call, toolName, displayName, args, isModelVisible, isDoomLoop, repeatCount } of callsWithMeta) {
       let approved = true;
       let approvalReason = '';
       let approvalArgs = remapCrewToolArguments(args, workspaceRoot);
@@ -1152,6 +1162,45 @@ export async function runAgentLoop({
           errorContent: clipToolResult(buildInvalidToolArgumentsResult(toolName, args), toolResultMaxChars)
         });
         continue;
+      }
+      if (isDoomLoop) {
+        // opencode asks a doom_loop permission (default "ask"); `opencode run`
+        // auto-rejects it and a rejection ends the loop. Here a person is asked
+        // when one can be; otherwise the call is refused so the model can change
+        // course, and a second doom loop in the same run ends it.
+        const policy = resolveDoomLoopPolicy(config);
+        if (policy !== 'allow') {
+          const canAsk = policy === 'ask'
+            && typeof requestToolApproval === 'function'
+            && normalizedApprovalMode !== 'full_access';
+          let allowed = false;
+          if (canAsk) {
+            onEvent?.({ type: 'tool:doom_loop', name: toolName, id: call.id, repeats: repeatCount, action: 'ask' });
+            const decision = await requestToolApproval({
+              id: call.id,
+              name: toolName,
+              displayName,
+              arguments: approvalArgs,
+              approvalDetails: { doomLoop: { tool: toolName, repeats: repeatCount } },
+            });
+            allowed = Boolean(decision?.approved);
+            if (allowed) toolRuntime.resetRepeatTracking();
+            else doomLoopStop = { tool: toolName, repeats: repeatCount, reason: 'rejected' };
+          } else {
+            doomLoopBlocks += 1;
+            const stop = policy === 'ask' && doomLoopBlocks >= 2;
+            onEvent?.({ type: 'tool:doom_loop', name: toolName, id: call.id, repeats: repeatCount, action: stop ? 'stop' : 'block' });
+            if (stop) doomLoopStop = { tool: toolName, repeats: repeatCount, reason: 'repeated' };
+          }
+          if (!allowed) {
+            approvalResults.set(call.id, {
+              approved: false,
+              args: approvalArgs,
+              errorContent: clipToolResult(buildDoomLoopResult(toolName, repeatCount), toolResultMaxChars),
+            });
+            continue;
+          }
+        }
       }
       if (isShellToolName(toolName) && config?.runtime?.crew_parent_shell === true) {
         const crewShell = evaluateCrewParentCommand(String(approvalArgs?.command || args?.command || ''));
@@ -1978,6 +2027,13 @@ export async function runAgentLoop({
       await fireStopHooks(workflowCompleteText);
       emitStepEnd('workflow');
       return settleLoop({ text: workflowCompleteText, messages, steps: step, workflowComplete: true });
+    }
+    if (doomLoopStop) {
+      const stopText = doomLoopStop.reason === 'rejected'
+        ? `Stopped: ${doomLoopStop.tool} was called ${doomLoopStop.repeats} times in a row with identical arguments and the repeat was not allowed.`
+        : `Stopped: ${doomLoopStop.tool} kept being called with identical arguments after a repeated call was refused.`;
+      emitStepEnd('doom_loop');
+      return settleLoop({ text: [lastAssistantText, stopText].filter(Boolean).join('\n\n'), messages, steps: step, doomLoop: doomLoopStop });
     }
     if (typeof shouldCheckpoint === 'function') {
       const checkpoint = await shouldCheckpoint({
