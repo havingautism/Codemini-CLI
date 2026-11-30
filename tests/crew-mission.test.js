@@ -15,7 +15,10 @@ import { buildSubagentToolSegmentsFromMessages } from '../src/core/crew-worker-r
 
 test('crew is its own execution mode and still uses the engineering runtime', () => {
   assert.equal(normalizeExecutionMode('crew'), 'crew');
-  assert.equal(normalizeExecutionMode('plan'), 'plan');
+  assert.equal(normalizeExecutionMode('plan'), 'code');
+  assert.equal(normalizeExecutionMode('code'), 'code');
+  assert.equal(normalizeExecutionMode('coding'), 'code');
+  assert.equal(normalizeExecutionMode('spec'), 'code');
   assert.equal(normalizeExecutionMode('daily'), 'normal');
   assert.equal(usesEngineeringRuntime('crew'), true);
   assert.equal(usesEngineeringRuntime('plan'), true);

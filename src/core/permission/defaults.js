@@ -14,7 +14,7 @@
  *   delete still asks; destructive prefixes still deny.
  * - full_access: * allow, with doom_loop / .env still asked.
  *
- * `execution.mode` (normal / plan / crew) is the Daily / Coding / Crew work
+ * `execution.mode` (normal / code / crew) is the Daily / Coding / Crew work
  * mode and is not the approval switch.
  */
 

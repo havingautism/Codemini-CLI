@@ -411,7 +411,7 @@ test('setCrewMode from daily switches into the crew mode and allows a dirty work
     assert.equal(runtime.getRuntimeState().mode, 'normal');
   });
 
-  await withRuntime({ mode: 'plan' }, async ({ dir, runtime }) => {
+  await withRuntime({ mode: 'code' }, async ({ dir, runtime }) => {
     await fs.writeFile(path.join(dir, 'dirty.txt'), 'x\n');
     const entered = await runtime.setCrewMode(true);
     assert.equal(entered.ok, true);
@@ -420,7 +420,7 @@ test('setCrewMode from daily switches into the crew mode and allows a dirty work
 });
 
 test('coding mode can enter crew, persist it, and daily mode closes it', async () => {
-  await withRuntime({ mode: 'plan' }, async ({ dir, runtime, session, bodies }) => {
+  await withRuntime({ mode: 'code' }, async ({ dir, runtime, session, bodies }) => {
     const entered = await runtime.setCrewMode(true);
     assert.equal(entered.ok, true);
     assert.equal(entered.crew.base, 'main');
@@ -623,7 +623,7 @@ async function waitForCondition(predicate, timeoutMs = 8000) {
 
 test('crew depends_on waits for the upstream background worker to finish', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: dependentCrewCompletion,
     workerDelays: { 'Crew upstream marker': 300 },
   }, async ({ dir, bodies, runtime }) => {
@@ -642,7 +642,7 @@ test('crew depends_on waits for the upstream background worker to finish', async
 });
 
 test('/crew is ordinary prompt text and does not enter Crew mode', async () => {
-  await withRuntime({ mode: 'plan' }, async ({ runtime, bodies }) => {
+  await withRuntime({ mode: 'code' }, async ({ runtime, bodies }) => {
     const result = await runtime.submitMessage({ text: '/crew 修复登录并补测试' });
     assert.equal(result.type, 'assistant');
     assert.equal(runtime.getRuntimeState().crewActive, false);
@@ -653,7 +653,7 @@ test('/crew is ordinary prompt text and does not enter Crew mode', async () => {
 });
 
 test('runtime expands a project slash command but keeps the typed command in session history', async () => {
-  await withRuntime({ mode: 'plan' }, async ({ dir, runtime, bodies }) => {
+  await withRuntime({ mode: 'code' }, async ({ dir, runtime, bodies }) => {
     const commandDir = path.join(dir, '.codemini', 'commands');
     await fs.mkdir(commandDir, { recursive: true });
     await fs.writeFile(path.join(commandDir, 'release.md'), 'Prepare {{1}} safely.\n');
@@ -672,7 +672,7 @@ test('runtime expands a project slash command but keeps the typed command in ses
 
 test('Crew refuses to turn off while a background worker is running', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: sseToolCalls([{
       id: 'call-slow',
       name: 'run_subagent',
@@ -702,7 +702,7 @@ test('Crew refuses to turn off while a background worker is running', async () =
 
 test('crew-on run_subagent creates two worktrees; session overlay has no workers', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: twoSubagentCompletion,
   }, async ({ dir, runtime, session }) => {
     await runtime.setCrewMode(true);
@@ -756,7 +756,7 @@ test('crew-on run_subagent creates two worktrees; session overlay has no workers
 
 test('crew queues workers beyond crew.max_workers and exposes queued status', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: twoSubagentCompletion,
     crewMaxWorkers: 1,
     workerDelays: { 'Implement frontend in isolation': 1500, 'Implement backend in isolation': 1500 },
@@ -789,7 +789,7 @@ test('crew queues workers beyond crew.max_workers and exposes queued status', as
 
 test('without crew, run_subagent does not create worktrees', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: twoSubagentCompletion,
   }, async ({ dir, runtime }) => {
     await runtime.submitMessage({ text: '使用子代理分别实现 frontend 和 backend' });
@@ -800,7 +800,7 @@ test('without crew, run_subagent does not create worktrees', async () => {
 
 test('overlapping crew paths reject the second spawn', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: sseToolCalls([
       {
         id: 'call-m1',
@@ -870,7 +870,7 @@ test('teardown after abort frees scope for a new worker on the same paths', asyn
 
 test('fork_task is unavailable while crew is on', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: forkTaskCompletion,
   }, async ({ dir, runtime, session }) => {
     await runtime.setCrewMode(true);
@@ -886,7 +886,7 @@ test('fork_task is unavailable while crew is on', async () => {
 
 test('cancel_worker aborts a running Crew worker and removes its worktree', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: sseToolCalls([{
       id: 'call-slow',
       name: 'run_subagent',
@@ -935,7 +935,7 @@ test('cancel_worker aborts a running Crew worker and removes its worktree', asyn
 
 test('cancel_worker removes a queued Crew worker without starting it', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: twoSubagentCompletion,
     followUpCompletion: {
       test: /取消工人/,
@@ -980,7 +980,7 @@ test('cancel_worker removes a queued Crew worker without starting it', async () 
 
 test('cancel_worker removes an idle Crew worker after it finishes', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: sseToolCalls([{
       id: 'call-idle',
       name: 'run_subagent',
@@ -1019,7 +1019,7 @@ test('cancel_worker removes an idle Crew worker after it finishes', async () => 
 
 test('parent Stop does not abort a running Crew worker', async () => {
   await withRuntime({
-    mode: 'plan',
+    mode: 'code',
     firstCompletion: sseToolCalls([{
       id: 'call-keep',
       name: 'run_subagent',

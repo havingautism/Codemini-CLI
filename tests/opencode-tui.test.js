@@ -65,7 +65,7 @@ test('OpenCode-style TUI renders and exits on double Ctrl+C', async () => {
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', messageCount: 0, contextUsagePct: 12, model: 'test-model', approvalMode: 'auto', sandboxMode: 'workspace-write', shell: 'bash', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', messageCount: 0, contextUsagePct: 12, model: 'test-model', approvalMode: 'auto', sandboxMode: 'workspace-write', shell: 'bash', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async (mode) => modes.push(mode),
     submitMessage: async () => ({ type: 'noop' })
@@ -101,7 +101,7 @@ test('unchecked session starts a real new conversation from a populated session'
     getSessionMessages: () => [{ role: 'user', content: 'existing' }],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', sessionId: 'current-session', sessionTitle: 'Existing work', messageCount: 1, model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', sessionId: 'current-session', sessionTitle: 'Existing work', messageCount: 1, model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async () => ({ type: 'noop' })
@@ -130,7 +130,7 @@ test('start location can launch a new conversation in the current directory', as
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
     getAvailableSouls: async () => [],
-    getRuntimeState: () => ({ mode: 'plan', messageCount: 1, model: 'test-model', workspaceRoot: 'D:\\old' }),
+    getRuntimeState: () => ({ mode: 'code', messageCount: 1, model: 'test-model', workspaceRoot: 'D:\\old' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {}
   };
@@ -164,7 +164,7 @@ test('start center exposes session history as a dedicated modal entry', async ()
       { id: 'older-session', title: 'Previous work', messageCount: 4, isGeneral: true },
       { id: 'project-session', title: 'Project work', messageCount: 6, projectKey: 'E:/repo', projectDir: 'E:\\repo' }
     ],
-    getRuntimeState: () => ({ mode: 'plan', messageCount: 0, model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', messageCount: 0, model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async () => ({ type: 'noop' })
@@ -410,7 +410,7 @@ test('processed folds keep pinned todo cards visible while body-only', () => {
 test('chat chrome keeps only the logo on top and runtime details at the bottom', () => {
   const runtime = {
     getRuntimeState: () => ({
-      mode: 'plan',
+      mode: 'code',
       approvalMode: 'auto',
       sandboxMode: 'workspace-write',
       shell: 'bash',
@@ -497,7 +497,7 @@ test('chat input uses a light cursor cell instead of a dark hardware block', asy
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async () => ({ type: 'noop' })
@@ -553,7 +553,7 @@ test('settings modal updates reasoning, approval, sandbox and persona', async ()
   const terminal = new FakeTerminal();
   const changes = [];
   const state = {
-    mode: 'plan',
+    mode: 'code',
     model: 'test-model',
     workspaceRoot: 'E:\\repo',
     reasoningEnabled: true,
@@ -621,7 +621,7 @@ test('settings modal enters daily mode and Ctrl+O expands then collapses streame
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async (mode) => modes.push(mode),
     submitMessage: async (_message, onEvent) => {
@@ -677,7 +677,7 @@ test('Ctrl+O ignores Kitty key release instead of immediately collapsing again',
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async (_message, onEvent) => {
@@ -716,7 +716,7 @@ test('Ctrl+T switches a completed process between body only and full', async () 
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async (_message, onEvent) => {
@@ -769,7 +769,7 @@ test('a live multi-step turn folds every assistant step before the final body in
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async (_message, onEvent) => {
@@ -816,7 +816,7 @@ test('process shortcuts reveal and hide content on the current screen above a lo
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async (_message, onEvent) => {
@@ -873,7 +873,7 @@ test('mouse wheel moves a long conversation away from the end', async () => {
     getSessionMessages: () => history,
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async () => ({ type: 'noop' })
@@ -905,7 +905,7 @@ test('Shift+Up scrolls the conversation while plain Up remains input history', a
     getSessionMessages: () => history,
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async () => ({ type: 'noop' })
@@ -1039,7 +1039,7 @@ test('a tool burst stays grouped while running and folds into Processed when com
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async (_message, onEvent) => {
@@ -1103,7 +1103,7 @@ test('Crew starts from the TUI mode selector and is absent from slash commands',
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
     getRuntimeState: () => ({
-      mode: 'plan',
+      mode: 'code',
       model: 'test-model',
       workspaceRoot: 'E:\\repo',
       crewActive: crewCalls.at(-1) === true
@@ -1161,7 +1161,7 @@ test('/history opens session history and returns the selected session', async ()
       preview: 'Continue polishing the TUI',
       isGeneral: true
     }],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async () => ({ type: 'noop' })
@@ -1187,7 +1187,7 @@ test('Esc returns to home where session history is selectable', async () => {
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
     getSessionHistory: async () => [{ id: 'older-session', title: 'Previous work', messageCount: 4, isGeneral: true }],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     submitMessage: async () => ({ type: 'noop' })
@@ -1217,7 +1217,7 @@ test('slash commands dispatch actions and open local help', async () => {
     getSessionMessages: () => [],
     getInputHistory: async () => [],
     getAvailableSkills: () => [],
-    getRuntimeState: () => ({ mode: 'plan', model: 'test-model', workspaceRoot: 'E:\\repo' }),
+    getRuntimeState: () => ({ mode: 'code', model: 'test-model', workspaceRoot: 'E:\\repo' }),
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     dispatchAction: async (action) => {

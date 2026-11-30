@@ -89,7 +89,7 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
   }
 }
 
-for (const mode of ['normal', 'plan']) {
+for (const mode of ['normal', 'code']) {
   test(`${mode} final model requests keep mode and base rules single and cacheable`, async () => {
     await withRuntime(async ({ bodies, runtime, config, dir }) => {
       config.context.project_instructions_enabled = true;
@@ -109,7 +109,7 @@ for (const mode of ['normal', 'plan']) {
       assert.match(system, /<relevant_memory>/);
       assert.ok(system.indexOf('Execution Mode:') < system.indexOf('[Reply language]'));
       assert.ok(system.trimEnd().endsWith('</relevant_memory>'));
-      if (mode === 'plan') assert.match(system, /Implementation quality:/);
+      if (mode === 'code') assert.match(system, /Implementation quality:/);
       else assert.doesNotMatch(system, /Implementation quality:|coding approach/);
     }, mode, false, true);
   });

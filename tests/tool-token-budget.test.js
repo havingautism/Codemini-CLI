@@ -8,13 +8,13 @@ import { measureAll } from '../scripts/measure-tool-tokens.mjs';
 // wording fix can land, and a schema or playbook that grows back fails.
 const MODE_SENT_CEILINGS = {
   'linux:normal': 2450,
-  'linux:plan': 3050,
+  'linux:code': 3050,
   'linux:crew': 4350,
   'win32:normal': 2660,
-  'win32:plan': 3280,
+  'win32:code': 3280,
   'win32:crew': 4420,
   'win32-os:normal': 3000,
-  'win32-os:plan': 3620,
+  'win32-os:code': 3620,
   'win32-os:crew': 4550,
 };
 
@@ -46,7 +46,7 @@ test('model-facing tool tokens stay within the trimmed ceilings', () => {
     const deferred = new Set(mode.deferredTools);
     for (const name of browserTools) {
       assert.equal(active.has(name), false, `${mode.id} keeps ${name} out of the active tool list`);
-      assert.equal(deferred.has(name), mode.mode === 'plan', `${mode.id} deferred ${name}`);
+      assert.equal(deferred.has(name), mode.mode === 'code', `${mode.id} deferred ${name}`);
     }
   }
 });

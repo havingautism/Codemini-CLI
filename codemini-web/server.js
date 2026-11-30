@@ -1739,8 +1739,8 @@ export function createWebRuntimeApi({
       [
         "/api/execution-mode",
         async ({ bridge, body }) => {
-          const mode = ["spec", "code", "coding"].includes(body.mode)
-            ? "plan"
+          const mode = ["spec", "plan", "coding", "code"].includes(body.mode)
+            ? "code"
             : body.mode;
           return { ok: await bridge.setExecutionMode(mode) };
         },

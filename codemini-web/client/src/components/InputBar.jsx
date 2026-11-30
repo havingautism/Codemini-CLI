@@ -280,8 +280,8 @@ function ModeSelector({
   ];
   const selectedValue = crewActive
     ? "crew"
-    : current === "plan" || current === "coding" || current === "code"
-      ? "plan"
+    : current === "plan" || current === "coding" || current === "code" || current === "spec"
+      ? "code"
       : "normal";
   const active =
     MODE_OPTIONS.find((m) => m.value === selectedValue) || MODE_OPTIONS[0];

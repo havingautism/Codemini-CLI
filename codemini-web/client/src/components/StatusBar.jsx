@@ -60,8 +60,9 @@ export function StatusBar({ runtimeState, live, stageLabel, compaction }) {
 
   const modelLogo = getModelLogo(rs.model);
   const sdkLogo = SDK_LOGO_MAP[rs.sdkProvider];
-  const WorkIcon = mode === "plan" ? Code : Coffee;
-  const workLabel = mode === "plan" ? t("planMode") : t("normalExecutionMode");
+  const isCoding = mode === "code" || mode === "plan" || mode === "coding" || mode === "spec";
+  const WorkIcon = isCoding ? Code : Coffee;
+  const workLabel = isCoding ? t("planMode") : t("normalExecutionMode");
   const ApprovalIcon =
     approvalMode === "full_access"
       ? LockOpen

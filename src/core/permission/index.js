@@ -6,6 +6,7 @@
  */
 
 import path from 'node:path';
+import { usesEngineeringRuntime } from '../execution-mode.js';
 import { defaultRules, DEPRECATED_SETTINGS, DESTRUCTIVE_SHELL_DENIES, READONLY_SHELL_ALLOWS, ROUTINE_SHELL_ALLOWS } from './defaults.js';
 import { evaluate, evaluateAll, fromConfig, mergeRules, normalizeAction, normalizeEffect } from './evaluate.js';
 import { isPowerShellName, parseShellCommand, redirectSafeMatch } from './shell-parse.js';
@@ -87,12 +88,9 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
   const memories = Array.isArray(sessionAllows) ? sessionAllows : [];
   const modeOverlays = [];
   const runtimeMode = String(executionMode || config?.execution?.mode || '').toLowerCase();
-  // `plan` is the internal name for Coding mode (normal = Daily, crew = Crew).
-  // It used to dump write/run into always_allow_tools. Keep that writable
-  // overlay for plan and crew: allow workspace edits and non-destructive
-  // shell, still deny destructive prefixes, and ask before delete / doom_loop.
+  // Coding (`code`, aliases plan/coding/spec) and crew keep a writable overlay.
   // Approval tightness is `execution.approval_mode`, not this work-mode overlay.
-  if ((runtimeMode === 'plan' || runtimeMode === 'crew') && !planReadOnly) {
+  if (usesEngineeringRuntime(runtimeMode) && !planReadOnly) {
     modeOverlays.push(
       { action: '*', resource: '*', effect: 'allow' },
       { action: 'delete', resource: '*', effect: 'ask' },

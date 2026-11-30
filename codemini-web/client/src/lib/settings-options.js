@@ -22,7 +22,7 @@ export function getExecutionModeOptions() {
       icon: Coffee,
     },
     {
-      value: "plan",
+      value: "code",
       label: t("planMode"),
       description: t("planModeDesc"),
       icon: Code,

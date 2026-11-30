@@ -1,3 +1,4 @@
+import { normalizeExecutionMode } from './execution-mode.js';
 import fs from 'node:fs/promises';
 import { normalizeDistillationConfig } from './harness/distillation.js';
 import { TASK_DECISION_ASSISTANT_AVAILABLE } from './harness/availability.js';
@@ -402,13 +403,9 @@ function normalizePolicyLists(config) {
   // and an unspecified or legacy auto effort falls back to high.
   next.model.reasoning_auto = normalizeReasoningAuto(next.model.reasoning_auto);
   next.model.reasoning_effort = normalizeReasoningEffort(next.model.reasoning_effort);
-  const rawExecutionMode = String(next.execution.mode || '').toLowerCase();
   const rawApprovalMode = String(next.execution.approval_mode || '').toLowerCase().replace(/-/g, '_');
-  next.execution.mode = rawExecutionMode === 'spec'
-    ? 'plan'
-    : (['explore_plan', 'explore-plan'].includes(rawExecutionMode)
-      ? 'planning'
-      : (['normal', 'plan', 'crew', 'planning'].includes(rawExecutionMode) ? rawExecutionMode : 'normal'));
+  // plan / spec / coding are historical aliases for the Coding mode value "code".
+  next.execution.mode = normalizeExecutionMode(next.execution.mode);
   next.execution.approval_mode = ['review', 'auto', 'full_access'].includes(rawApprovalMode)
     ? rawApprovalMode
     : 'review';
@@ -772,6 +769,9 @@ export async function saveConfig(config) {
 
 async function saveConfigAtPath(configPath, config) {
   const toWrite = structuredClone(config);
+  if (toWrite?.execution && Object.prototype.hasOwnProperty.call(toWrite.execution, 'mode')) {
+    toWrite.execution.mode = normalizeExecutionMode(toWrite.execution.mode);
+  }
   if (toWrite?.context) dropDeprecatedPreflightTrigger(toWrite.context, { warn: true });
   await backupValidConfig(configPath);
   await atomicWriteUtf8(configPath, `${JSON.stringify(toWrite, null, 2)}\n`);

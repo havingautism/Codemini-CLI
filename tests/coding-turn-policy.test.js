@@ -43,7 +43,7 @@ test('Crew keeps parent restrictions even when the user disables delegation', ()
 test('Crew parent turn allow list includes plan and finish', () => {
   const policy = createCodingTurnPolicy({ text: '给随手记加稍后读', crewActive: true });
   const tools = applyCrewParentToolPolicy(
-    EXECUTION_MODE_TOOL_POLICY.plan.filter((toolName) => isCodingTurnToolAllowed(policy, toolName)),
+    EXECUTION_MODE_TOOL_POLICY.code.filter((toolName) => isCodingTurnToolAllowed(policy, toolName)),
     { crewActive: true },
   );
   assert.equal(tools.includes('crew_plan'), true);

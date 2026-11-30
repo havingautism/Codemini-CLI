@@ -1,3 +1,4 @@
+import { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
 import { normalizeModelUsage } from './model-usage.js';
 export { normalizeModelUsage } from './model-usage.js';
 import {
@@ -482,7 +483,7 @@ function normalizeUiLocale(value) {
 const SUB_AGENT_ROLES = ['planner', 'explorer', 'architect', 'advisor', 'coder', 'refactorer', 'reviewer', 'tester', 'debugger', 'writer', 'summarizer'];
 const EXECUTOR_AGENT_ROLES = SUB_AGENT_ROLES.filter((role) => role !== 'planner');
 export const EXECUTION_MODE_TOOL_POLICY = {
-  plan: [
+  code: [
     'read', 'search_code', 'grep', 'ast_grep', 'list', 'glob', 'ast_query', 'read_ast_node',
     'query_project_index', 'query_project_graph', 'tool_search', 'skill', 'web_fetch', 'web_search',
     'save_memory',
@@ -496,28 +497,10 @@ export const EXECUTION_MODE_TOOL_POLICY = {
   ]
 };
 
-export function normalizeExecutionMode(mode) {
-  const normalized = String(mode || 'normal').toLowerCase().replace(/_/g, '-');
-  if (normalized === 'crew') return 'crew';
-  if (['planning', 'explore-plan'].includes(normalized)) return 'planning';
-  if (['spec', 'plan', 'code', 'coding'].includes(normalized)) return 'plan';
-  if (['normal', 'daily'].includes(normalized)) return 'normal';
-  return 'normal';
-}
-
-/** Coding capabilities (tools, skills, hooks, soul). Not the coding session contract. */
-export function usesEngineeringRuntime(mode) {
-  const normalized = normalizeExecutionMode(mode);
-  return normalized === 'plan' || normalized === 'crew';
-}
-
-function isExecutionModeInput(value) {
-  const normalized = String(value || '').trim().toLowerCase();
-  return ['normal', 'daily', 'plan', 'code', 'coding', 'spec', 'crew'].includes(normalized);
-}
+export { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
 
 function displayExecutionMode(mode) {
-  return normalizeExecutionMode(mode) === 'plan' ? 'code' : 'normal';
+  return normalizeExecutionMode(mode) === 'code' ? 'code' : 'normal';
 }
 
 export function resolveExecutionModeAllowedTools(executionMode, callerAllowedTools, config, commandPlatform = process.platform) {
@@ -565,7 +548,7 @@ export function applyCrewParentToolPolicy(allowedTools, { crewActive = false } =
 
 export function buildExecutionModePromptBlock(executionMode, platform = process.platform, shell = '') {
   const commandToolName = shellToolName({ platform, shell });
-  if (normalizeExecutionMode(executionMode) === 'plan') {
+  if (normalizeExecutionMode(executionMode) === 'code') {
     return [
       'Execution Mode: coding',
       'Implement only when requested. Preserve public contracts, project conventions, and platform compatibility.',
@@ -3912,7 +3895,7 @@ function estimateBaselinePromptOverhead(config, executionMode) {
   // System prompt overhead: default prompt + soul + reply language directive
   let overhead = 2800;
   // Plan mode uses richer tool definitions and plan-specific prompts
-  if (executionMode === 'plan' || executionMode === 'crew') overhead += 1500;
+  if (executionMode === 'code' || executionMode === 'crew') overhead += 1500;
   // Project context snippet (file index, AST map)
   if (config.context?.project_context_enabled !== false) overhead += 1200;
   // Always-installed skills add prompt content
@@ -4392,7 +4375,7 @@ export function isEngineeringWorkflowPending(session) {
 }
 
 export function resolveRuntimeExecutionMode(executionMode, config, session) {
-  if (isEngineeringWorkflowPending(session)) return 'plan';
+  if (isEngineeringWorkflowPending(session)) return 'code';
   return normalizeExecutionMode(executionMode || config?.execution?.mode || 'normal');
 }
 
@@ -5822,7 +5805,7 @@ async function askModelInSession({
           }
         }
       : undefined,
-    onForkTask: normalizedExecutionMode === 'plan' && !crewState
+    onForkTask: normalizedExecutionMode === 'code' && !crewState
       ? async ({
           prompt,
           tasks = [],
@@ -6934,7 +6917,7 @@ export async function runForkTask({
   parentToolCallId = '',
   agentRole = 'fork',
   alwaysAllowTools = [],
-  executionMode = 'plan',
+  executionMode = 'code',
 }) {
   const branchSession = {
     id: `fork-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -8328,7 +8311,7 @@ export async function createChatRuntime({
     if (!result.ok) {
       if (previousMode !== 'crew') {
         const previouslyArmed = new Set([...skillHooksSession.activeSkills.keys()]);
-        executionMode = previousMode === 'normal' ? 'normal' : 'plan';
+        executionMode = previousMode === 'normal' ? 'normal' : 'code';
         if (config.execution) config.execution.mode = executionMode;
         await setConfigValue('execution.mode', executionMode);
         await reloadWorkspaceHooks();
@@ -8349,7 +8332,7 @@ export async function createChatRuntime({
     };
     return result;
   };
-  if (crewState && normalizeExecutionMode(executionMode) === 'plan') {
+  if (crewState && normalizeExecutionMode(executionMode) === 'code') {
     executionMode = 'crew';
     if (config.execution) config.execution.mode = 'crew';
     await setConfigValue('execution.mode', 'crew');
@@ -8357,9 +8340,9 @@ export async function createChatRuntime({
   if (normalizeExecutionMode(executionMode) === 'crew' && !crewState) {
     const entered = await enterCrewMode({ cwd: root, sessionId: currentSession?.id });
     if (!entered.ok) {
-      executionMode = 'plan';
-      if (config.execution) config.execution.mode = 'plan';
-      await setConfigValue('execution.mode', 'plan');
+      executionMode = 'code';
+      if (config.execution) config.execution.mode = 'code';
+      await setConfigValue('execution.mode', 'code');
     } else {
       await persistCrewState(entered.crew);
     }
@@ -8991,7 +8974,7 @@ export async function createChatRuntime({
         finalSummary: auto.finalSummary || auto.summary || '',
         steps: Array.isArray(auto.steps) ? auto.steps : []
       };
-      executionMode = 'plan';
+      executionMode = 'code';
       await reloadWorkspaceHooks();
       currentSession.specState = null;
       if (currentSession.planState?.status === 'pending_spec_approval') currentSession.planState = null;
@@ -9215,7 +9198,7 @@ export async function createChatRuntime({
     }
     const expandedText = await expandFileMentions(inputText, root);
     const turnMode = normalizeExecutionMode(executionMode);
-    const isCodingMode = turnMode === 'plan';
+    const isCodingMode = turnMode === 'code';
     const isCrewMode = turnMode === 'crew';
     const memoryRoute = classifyMemoryRoute(expandedText);
     const crewActive = isCrewMode && Boolean(normalizeCrewState(crewState));
@@ -9310,7 +9293,7 @@ export async function createChatRuntime({
     ].filter(Boolean).join('\n\n');
     const codingRouteAllowedTools = isCodingMode || isCrewMode
       ? applyCrewParentToolPolicy(
-          EXECUTION_MODE_TOOL_POLICY.plan.filter((toolName) => (
+          EXECUTION_MODE_TOOL_POLICY.code.filter((toolName) => (
             isCodingTurnToolAllowed(codingPolicy, toolName)
           )),
           { crewActive },
@@ -9657,7 +9640,7 @@ export async function createChatRuntime({
     setExecutionMode: async (next) => {
       if (!isExecutionModeInput(next)) return false;
       const normalized = normalizeExecutionMode(next);
-      if (!['normal', 'plan'].includes(normalized)) return false;
+      if (!['normal', 'code'].includes(normalized)) return false;
       if (normalized === normalizeExecutionMode(executionMode)) return true;
       if (normalizeExecutionMode(executionMode) === 'crew') {
         const deactivated = await deactivateCrew();
