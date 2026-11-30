@@ -1461,6 +1461,12 @@ export async function runAgentLoop({
           approvalReason = String(guard.reason || guard.action);
         }
       }
+      // The permission decision (rule or a person) is the approval for
+      // safe-mode soft blocks such as "command not in allowlist"; without the
+      // marker the run tool would still refuse the command.
+      if (approved && isShellToolName(toolName) && policyCheck.allowed === false) {
+        approvalArgs = markRunCommandSafeModeApproved(approvalArgs);
+      }
       approvalResults.set(call.id, {
         approved,
         args: approvalArgs,
