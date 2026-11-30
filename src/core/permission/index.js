@@ -6,7 +6,6 @@
  */
 
 import path from 'node:path';
-import { usesEngineeringRuntime } from '../execution-mode.js';
 import { defaultRules, DEPRECATED_SETTINGS, DESTRUCTIVE_SHELL_DENIES, READONLY_SHELL_ALLOWS, ROUTINE_SHELL_ALLOWS } from './defaults.js';
 import { evaluate, evaluateAll, fromConfig, mergeRules, normalizeAction, normalizeEffect } from './evaluate.js';
 import { isPowerShellName, parseShellCommand, redirectSafeMatch } from './shell-parse.js';
@@ -86,21 +85,10 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
   }
 
   const memories = Array.isArray(sessionAllows) ? sessionAllows : [];
-  const modeOverlays = [];
-  const runtimeMode = String(executionMode || config?.execution?.mode || '').toLowerCase();
-  // Coding (`code`, aliases plan/coding/spec) and crew keep a writable overlay.
-  // Approval tightness is `execution.approval_mode`, not this work-mode overlay.
-  if (usesEngineeringRuntime(runtimeMode) && !planReadOnly) {
-    modeOverlays.push(
-      { action: '*', resource: '*', effect: 'allow' },
-      { action: 'delete', resource: '*', effect: 'ask' },
-      { action: 'webfetch', resource: '*', effect: 'ask' },
-      { action: 'doom_loop', resource: '*', effect: 'ask' },
-      { action: 'external_directory', resource: '*', effect: 'ask' },
-      ...DESTRUCTIVE_SHELL_DENIES.map((resource) => ({ action: 'shell', resource, effect: 'deny' })),
-    );
-  }
-  return mergeRules(baseline, compat, modeOverlays, memories);
+  // Work mode (daily / coding / crew) no longer widens permissions: approval
+  // tightness is `execution.approval_mode` alone, so review asks every shell
+  // command in coding mode too and auto sends the asks to the LLM evaluator.
+  return mergeRules(baseline, compat, memories);
 }
 
 export function toolAction(toolName) {

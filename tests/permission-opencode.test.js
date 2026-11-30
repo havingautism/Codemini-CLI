@@ -334,18 +334,20 @@ test('always-allow remembers the arity prefix for later commands in the same ses
   assert.ok(persisted.some((rule) => rule.resource === 'npm install *'));
 });
 
-test('coding/plan mode allows workspace edits and routine shell, still denies git push and asks delete', () => {
-  const config = { execution: { approval_mode: 'review', mode: 'plan' } };
-  const write = resolveToolPermission({ toolName: 'write', args: { path: 'src/a.ts', content: 'x' }, config, executionMode: 'plan' });
-  assert.equal(write.effect, 'allow');
-  const custom = resolveToolPermission({ toolName: 'run', args: { command: 'custom-inspect' }, config, executionMode: 'plan' });
-  assert.equal(custom.effect, 'allow');
-  const sub = resolveToolPermission({ toolName: 'run_subagent', args: { task: 'x' }, config, executionMode: 'plan' });
-  assert.equal(sub.effect, 'allow');
-  const push = resolveToolPermission({ toolName: 'run', args: { command: 'git push' }, config, executionMode: 'plan' });
-  assert.equal(push.effect, 'deny');
-  const del = resolveToolPermission({ toolName: 'delete', args: { path: 'src/a.ts' }, config, executionMode: 'plan' });
-  assert.equal(del.effect, 'ask');
+test('coding mode adds no permission overlay: review asks, auto allows edits and asks unknown shell', () => {
+  for (const mode of ['code', 'plan', 'crew']) {
+    const review = { execution: { approval_mode: 'review', mode } };
+    assert.equal(resolveToolPermission({ toolName: 'write', args: { path: 'src/a.ts', content: 'x' }, config: review, executionMode: mode }).effect, 'ask', mode);
+    assert.equal(resolveToolPermission({ toolName: 'run', args: { command: 'git status' }, config: review, executionMode: mode }).effect, 'ask', mode);
+    const auto = { execution: { approval_mode: 'auto', mode } };
+    assert.equal(resolveToolPermission({ toolName: 'write', args: { path: 'src/a.ts', content: 'x' }, config: auto, executionMode: mode }).effect, 'allow', mode);
+    assert.equal(resolveToolPermission({ toolName: 'run', args: { command: 'custom-inspect' }, config: auto, executionMode: mode }).effect, 'ask', mode);
+    assert.equal(resolveToolPermission({ toolName: 'run_subagent', args: { task: 'x' }, config: review, executionMode: mode }).effect, 'allow', mode);
+    for (const config of [review, auto]) {
+      assert.equal(resolveToolPermission({ toolName: 'run', args: { command: 'git push' }, config, executionMode: mode }).effect, 'deny', mode);
+      assert.equal(resolveToolPermission({ toolName: 'delete', args: { path: 'src/a.ts' }, config, executionMode: mode }).effect, 'ask', mode);
+    }
+  }
 });
 
 test('unknown session tools such as tool_search are allowed in review; webfetch still asks', () => {

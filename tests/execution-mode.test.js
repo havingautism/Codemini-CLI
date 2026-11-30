@@ -81,16 +81,20 @@ test('scheduled tasks accept plan and persist code', async (t) => {
   assert.equal(again.mode, 'code');
 });
 
-test('coding permission overlay still applies when config says plan', () => {
-  const config = { execution: { approval_mode: 'review', mode: 'plan' } };
-  const write = resolveToolPermission({
-    toolName: 'write', args: { path: 'src/a.ts', content: 'x' }, config, executionMode: 'plan',
-  });
-  assert.equal(write.effect, 'allow');
-  const push = resolveToolPermission({
-    toolName: 'run', args: { command: 'git push' }, config, executionMode: 'plan',
-  });
-  assert.equal(push.effect, 'deny');
+test('coding mode (code, legacy plan) follows approval_mode like daily mode', () => {
+  for (const mode of ['plan', 'code']) {
+    const config = { execution: { approval_mode: 'review', mode } };
+    const write = resolveToolPermission({
+      toolName: 'write', args: { path: 'src/a.ts', content: 'x' }, config, executionMode: mode,
+    });
+    assert.equal(write.effect, 'ask', mode);
+    const ls = resolveToolPermission({ toolName: 'run', args: { command: 'ls' }, config, executionMode: mode });
+    assert.equal(ls.effect, 'ask', mode);
+    const push = resolveToolPermission({
+      toolName: 'run', args: { command: 'git push' }, config, executionMode: mode,
+    });
+    assert.equal(push.effect, 'deny', mode);
+  }
 });
 
 test('plan and code are the same execution mode in switch notices', () => {
