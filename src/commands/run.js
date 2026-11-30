@@ -3,6 +3,7 @@ import { buildDefaultSystemPrompt } from '../core/default-system-prompt.js';
 import { runAgentLoop } from '../core/agent-loop.js';
 import { createChatCompletion } from '../core/provider/index.js';
 import { resolveConfiguredReasoningEffort } from '../core/provider/reasoning-effort.js';
+import { resolveMaxOutputTokens } from '../core/provider/output-limit.js';
 import { getBuiltinTools } from '../core/tools.js';
 import { toolNameAllowed } from '../core/shell-tool-name.js';
 import { createToolRuntime } from '../core/tool-runtime.js';
@@ -74,6 +75,7 @@ function makeCompletionFn(config) {
         auto: config.model?.reasoning_auto,
         effort: config.model?.reasoning_effort
       }),
+      maxTokens: resolveMaxOutputTokens({ config, model, sdkProvider: config.sdk?.provider }),
       timeoutMs: config.gateway.timeout_ms || 1800000,
       maxRetries: config.gateway.max_retries ?? 2
     });

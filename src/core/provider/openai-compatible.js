@@ -216,7 +216,7 @@ function normalizeToolChoice(toolChoice) {
   return 'auto';
 }
 
-function buildPayload({ baseUrl, model, temperature, messages, tools, stream = false, toolChoice, payloadExtras, reasoningEffort }) {
+function buildPayload({ baseUrl, model, temperature, messages, tools, stream = false, toolChoice, payloadExtras, reasoningEffort, maxTokens }) {
   const endpoint = URL.parse(baseUrl);
   const sanitizedMessages = sanitizeGatewayMessages(messages);
   const payload = {
@@ -227,6 +227,15 @@ function buildPayload({ baseUrl, model, temperature, messages, tools, stream = f
     // K2.x locks sampling params to server defaults by thinking mode — omit temperature.
   } else {
     payload.temperature = temperature;
+  }
+  const outputLimit = Number(maxTokens);
+  const extrasSetLimit = payloadExtras && typeof payloadExtras === 'object'
+    && ('max_tokens' in payloadExtras || 'max_completion_tokens' in payloadExtras);
+  if (Number.isFinite(outputLimit) && outputLimit > 0 && !extrasSetLimit) {
+    // OpenAI's own API takes max_completion_tokens (reasoning models reject
+    // max_tokens); other OpenAI-compatible gateways take max_tokens.
+    const key = endpoint?.hostname === 'api.openai.com' ? 'max_completion_tokens' : 'max_tokens';
+    payload[key] = Math.floor(outputLimit);
   }
   if (stream) {
     payload.stream = true;
@@ -392,11 +401,12 @@ export async function createChatCompletion({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
+  maxTokens,
   timeoutMs = 1800000,
   maxRetries = 2,
   signal: externalSignal,
 }) {
-  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, toolChoice, payloadExtras, reasoningEffort });
+  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, toolChoice, payloadExtras, reasoningEffort, maxTokens });
   onPayloadPrepared?.(payload);
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = externalSignal ? AbortSignal.any([timeoutSignal, externalSignal]) : timeoutSignal;
@@ -457,6 +467,7 @@ export async function createChatCompletionStream({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
+  maxTokens,
   onTextDelta,
   onReasoningDelta,
   onToolCallDelta,
@@ -480,7 +491,7 @@ export async function createChatCompletionStream({
     }
   }
   const url = buildChatCompletionsUrl(baseUrl);
-  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, stream: true, toolChoice, payloadExtras, reasoningEffort });
+  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, stream: true, toolChoice, payloadExtras, reasoningEffort, maxTokens });
   onPayloadPrepared?.(payload);
   const headers = { ...createHeaders(apiKey), ...gatewaySessionHeaders(baseUrl) };
   const buildRequest = (bodyPayload) => ({

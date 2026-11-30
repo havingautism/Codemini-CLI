@@ -194,6 +194,7 @@ import { normalizeReasoningAuto, normalizeReasoningEffort, resolveConfiguredReas
 import { getActiveSoulName, listSouls, normalizeSoulCategory, soulContextFromExecutionMode, soulNameEquals } from './soul.js';
 import { appendAttachmentContext, composeSelectedSkills, normalizeChatSubmission } from './chat-message.js';
 import { CHAT_ACTIONS, validateChatAction } from './chat-action-dispatcher.js';
+import { resolveMaxOutputTokens } from './provider/output-limit.js';
 
 const STREAM_SAVE_DEBOUNCE_MS = 120;
 
@@ -6518,11 +6519,7 @@ async function askModelInSession({
             }),
             timeoutMs: config.gateway.timeout_ms || 1800000,
             maxRetries: config.gateway.max_retries ?? 2,
-            maxTokens: (() => {
-              const configured = Number(config.model?.max_output_tokens);
-              if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
-              return config.sdk?.provider === 'anthropic' ? 16384 : undefined;
-            })(),
+            maxTokens: resolveMaxOutputTokens({ config, model: selectedModel, sdkProvider: config.sdk?.provider }),
             onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
               const { audit, snapshot } = buildPromptRequestAudit(
                 payload,

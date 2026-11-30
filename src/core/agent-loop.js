@@ -1145,7 +1145,7 @@ export async function runAgentLoop({
         });
         continue;
       }
-      if (args?._invalid_json || args?._invalid_schema) {
+      if (args?._invalid_json || args?._invalid_schema || args?._truncated_retry) {
         approvalResults.set(call.id, {
           approved: false,
           args: approvalArgs,
