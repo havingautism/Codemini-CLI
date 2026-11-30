@@ -138,7 +138,13 @@ test('non-git mutations stop before writing when the backup checkpoint fails', a
 
 test('sandboxed delete reports a non-Git workspace change without either backup', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-sandbox-delete-'));
-  const config = { sandbox: { enabled: true, mode: 'workspace-write' }, memory: { enabled: false } };
+  // auto still asks for delete under the OpenCode permission model; this test
+  // is about non-Git checkpoint skipping, so grant delete explicitly.
+  const config = {
+    sandbox: { enabled: true, mode: 'workspace-write' },
+    memory: { enabled: false },
+    permission: { delete: 'allow' },
+  };
   const tracker = await createGitOplogChangeTracker({ workspaceRoot: root, sessionId: 'sandbox-delete' });
   assert.equal(tracker.mode, 'file-oplog');
   __setSandboxProbeTestHooks({ osConfineReady: () => true });
