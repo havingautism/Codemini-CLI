@@ -41,7 +41,11 @@ export function createRuntimeRunner({ baseConfig, feishu, createRuntime = create
     });
     // Nobody can answer a structured question from chat mid-run; the model
     // is told so and can ask in its reply instead.
-    entry.runtime.setRequestUserInput(async () => ({ status: 'cancelled', answers: {} }));
+    entry.runtime.setRequestUserInput(async () => ({
+      status: 'cancelled',
+      answers: {},
+      error: 'No one can fill a form in this Feishu chat. Ask the question in your reply.',
+    }));
     warm.set(session.id, entry);
     return entry;
   };

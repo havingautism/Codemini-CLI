@@ -1019,7 +1019,7 @@ export function Sidebar({
             </button>
           ) : null}
         </div> : null}
-        <div className="codemini-sidebar-actions grid grid-cols-3 auto-rows-fr gap-x-0.5 gap-y-2">
+        <div className="codemini-sidebar-actions grid grid-cols-3 auto-rows-fr gap-0.5">
           {[
             { label: "newChat", Icon: Plus, onClick: openGeneralNewSession },
             { label: "scrapbook", Icon: Notebook, onClick: onOpenScrapbook, view: "scrapbook" },

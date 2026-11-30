@@ -2,8 +2,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
- * Feishu transport adapter contract. Codemini ships no Feishu SDK; a transport
- * module wraps whichever SDK you use (for example an intranet one).
+ * Feishu transport adapter contract. Leave `feishu.transport` empty to use the
+ * built-in client (`builtin-transport.js`). Set it to a module when you need
+ * your own SDK.
  *
  * The module named by `feishu.transport` (absolute/relative path or package
  * name) must export `createFeishuTransport(options, context)` (named or
@@ -49,11 +50,12 @@ function resolveSpecifier(specifier, cwd) {
   return specifier;
 }
 
-/** Load the adapter lazily, so Codemini never needs a Feishu SDK installed. */
+/** Built-in client when transport is empty or "builtin"; otherwise load the external module. */
 export async function loadFeishuTransport(feishuConfig, { cwd = process.cwd(), log = console, importer = (id) => import(id) } = {}) {
   const specifier = String(feishuConfig?.transport || '').trim();
-  if (!specifier) {
-    throw new Error('Set feishu.transport to a module exporting createFeishuTransport (see src/core/feishu/transport.js).');
+  if (!specifier || specifier === 'builtin') {
+    const { createBuiltinFeishuTransport } = await import('./builtin-transport.js');
+    return assertFeishuTransport(await createBuiltinFeishuTransport(feishuConfig, { log }));
   }
   let mod;
   try {

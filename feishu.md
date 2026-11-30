@@ -3,7 +3,7 @@
 Codemini 不内置任何飞书 SDK，有两种接法：
 
 1. **推荐：你自己的飞书机器人进程调用 `codemini feishu run`。** 机器人用你自己的 SDK 收发消息；每收到一条消息，就起一个 `codemini feishu run <key> <task>` 子进程，把 stdout 当作回复发回飞书。Codemini 只负责“按 key 维护上下文 + 跑任务”。
-2. 可选：`codemini feishu serve` 加 transport 适配器，由 Codemini 自己常驻收消息、发审批卡片。见文末，详细接口在 [docs/agents/feishu.md](docs/agents/feishu.md)。
+2. 可选：`codemini feishu serve`。不填 `feishu.transport` 时用内置 SDK 长连接；填了模块路径就仍走你自己的适配器。设置页的「飞书」可以填 App ID、App Secret、Open API 地址、长连接地址，以及只对飞书生效的跳过证书校验。见文末，详细接口在 [docs/agents/feishu.md](docs/agents/feishu.md)。
 
 下面先讲第 1 种。
 

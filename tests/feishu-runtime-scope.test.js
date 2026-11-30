@@ -9,6 +9,9 @@ import { createSession, loadSession } from '../src/core/session-store.js';
 import { loadSavedPermissions } from '../src/core/permission/saved.js';
 import { createRuntimeRunner } from '../src/core/feishu/runner.js';
 import { normalizeFeishuConfig } from '../src/core/feishu/config.js';
+import { resolveShellContext } from '../src/core/shell-profile.js';
+
+const shellTool = resolveShellContext().commandToolName;
 
 const sse = (delta, finish = null) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 
@@ -20,7 +23,7 @@ function mockGateway() {
     const lastText = typeof last?.content === 'string' ? last.content : JSON.stringify(last?.content || '');
     const wantsTool = Array.isArray(body.tools) && body.tools.length && last?.role === 'user' && /first|other chat|again/.test(lastText);
     const stream = wantsTool
-      ? sse({ tool_calls: [{ index: 0, id: `call-${++callId}`, type: 'function', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo feishu-scope' }) } }] }) + sse({}, 'tool_calls')
+      ? sse({ tool_calls: [{ index: 0, id: `call-${++callId}`, type: 'function', function: { name: shellTool, arguments: JSON.stringify({ command: 'echo feishu-scope' }) } }] }) + sse({}, 'tool_calls')
       : sse({ content: 'done' }) + sse({}, 'stop');
     if (body.stream === false) return Response.json({ choices: [{ message: { content: 'done' } }] });
     return new Response(`${stream}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
@@ -69,19 +72,19 @@ test('Feishu runtimes keep "always allow" per session and never write it to the 
   const sessionB = await createSession(project);
 
   await runner.run({ session: sessionA, text: 'first', sessionAllowStore: storeA, requestToolApproval: ask('A1', 'always') });
-  assert.deepEqual(asked, ['A1:Bash']);
+  assert.deepEqual(asked, [`A1:${shellTool}`]);
   assert.ok(storeA.length > 0, 'always rule kept in the Feishu session store');
 
   // Another Feishu session on the same project still asks.
   await runner.run({ session: sessionB, text: 'other chat', sessionAllowStore: storeB, requestToolApproval: ask('B1', 'once') });
-  assert.deepEqual(asked, ['A1:Bash', 'B1:Bash']);
+  assert.deepEqual(asked, [`A1:${shellTool}`, `B1:${shellTool}`]);
   assert.equal(storeB.length, 0);
 
   // The first session, on a fresh runtime, remembers its grant.
   await runner.release(sessionA.id);
   const reloadedA = await loadSession(sessionA.id);
   await runner.run({ session: reloadedA, text: 'again', sessionAllowStore: storeA, requestToolApproval: ask('A2', 'once') });
-  assert.deepEqual(asked, ['A1:Bash', 'B1:Bash'], 'no second prompt for session A');
+  assert.deepEqual(asked, [`A1:${shellTool}`, `B1:${shellTool}`], 'no second prompt for session A');
 
   assert.deepEqual(await loadSavedPermissions(project), [], 'nothing persisted for the project');
   await runner.close();

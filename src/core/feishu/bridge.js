@@ -137,6 +137,13 @@ export function createFeishuBridge({
 
   const runJob = async ({ key, message, target, signal }) => {
     if (signal.aborted) return { skipped: true };
+    let result;
+    let lastSent = '';
+    try {
+    if (String(message.text || '').trimStart().startsWith('!')) {
+      await send(target, '飞书里不能用 ! 直接执行命令。请直接说明要做的事，需要执行的命令会走审批。');
+      return { type: 'system', text: 'bang blocked' };
+    }
     const { session, carry, rotatedFrom } = await resolveSession(key, message.chatId);
     if (rotatedFrom) await send(target, `已空闲超过 ${feishu.idle_reset_hours} 小时，自动开启新会话${carry ? '，并带上了上次会话的摘要' : ''}。`);
     if (!allowStores.has(session.id)) allowStores.set(session.id, []);
@@ -144,7 +151,6 @@ export function createFeishuBridge({
     const text = carry
       ? `<previous-session-summary>\n${carry}\n</previous-session-summary>\n\n${speaker}${message.text}`
       : `${speaker}${message.text}`;
-    let lastSent = '';
     const onEvent = (event) => {
       if (!feishu.progress || event?.type !== 'assistant:response') return;
       const progress = String(event.text || '').trim();
@@ -153,8 +159,6 @@ export function createFeishuBridge({
         send(target, progress);
       }
     };
-    let result;
-    try {
       result = await runner.run({
         session,
         text,
@@ -261,7 +265,10 @@ export function createFeishuBridge({
       Promise.resolve(transport.addReaction?.({ messageId: message.messageId, emoji: 'OneSecond' })).catch(() => {});
     }
     const job = queue.enqueue(key, (signal) => runJob({ key, message, target, signal }), { messageId: message.messageId })
-      .catch((error) => log.error?.(`[feishu] job failed: ${error?.message || error}`));
+      .catch((error) => {
+        log.error?.(`[feishu] job failed: ${error?.message || error}`);
+        return { error };
+      });
     track(job);
     return { queued: true, key, job };
   };

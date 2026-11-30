@@ -404,7 +404,7 @@ test('transport loader imports an adapter module by path and checks its shape', 
   const bad = path.join(dir, 'bad-transport.mjs');
   await fs.writeFile(bad, 'export default () => ({ start() {} });');
   await assert.rejects(loadFeishuTransport({ transport: bad }), /missing: stop, sendText, sendCard, updateCard/);
-  await assert.rejects(loadFeishuTransport({ transport: '' }), /Set feishu.transport/);
+  await assert.rejects(loadFeishuTransport({ transport: '' }), /feishu\.app_id/);
   await assert.rejects(loadFeishuTransport({ transport: './nope.mjs' }, { cwd: dir }), /Could not load/);
 });
 
@@ -442,4 +442,38 @@ test('one-shot mode denies escalations without sending a card', async (t) => {
   assert.equal(runner.decisions[0].outcome, 'headless');
   assert.equal(outcome.text, 'skipped it');
   assert.deepEqual(transport.texts.map((item) => item.text), ['需要人工审批，一次性运行无法审批，已拒绝：rm -rf build', 'skipped it']);
+});
+
+test('bang commands never reach the agent', async (t) => {
+  const dir = await isolated(t);
+  const { bridge, runner, transport } = setup(t, dir);
+  const submitted = await bridge.submitLocal({ key: 'p2p:ou_bruce', text: '!rm -rf .' });
+  const outcome = await submitted.job;
+  await bridge.idle();
+  assert.equal(runner.calls.length, 0);
+  assert.match(transport.lastText(), /不能用 !/);
+  assert.equal(outcome.type, 'system');
+});
+
+test('a session that cannot be created fails the job and tells the chat', async (t) => {
+  const dir = await isolated(t);
+  const { bridge, transport } = setup(t, dir, {}, controlledRunner(), {
+    sessions: {
+      create: async () => { throw new Error('disk full'); },
+      load: async () => null,
+      save: async () => {},
+    },
+  });
+  const submitted = await bridge.submitLocal({ key: 'p2p:ou_bruce', text: 'hello' });
+  const outcome = await submitted.job;
+  await bridge.idle();
+  assert.ok(outcome.error);
+  assert.match(transport.lastText(), /disk full/);
+});
+
+test('chunkText stays inside the limit when a fence line is huge', () => {
+  const text = `\`\`\`${'x'.repeat(5000)}\ncode\n\`\`\``;
+  const chunks = chunkText(text, 200);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every((item) => item.length <= 200), chunks.map((item) => item.length).join(','));
 });

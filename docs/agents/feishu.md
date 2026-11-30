@@ -1,6 +1,6 @@
 # Feishu mode
 
-`codemini feishu serve` runs Codemini as a long-lived Feishu (Lark) bot. Each private chat and each group gets its own persistent Codemini session, visible in Web and desktop like any other session. Codemini ships no Feishu SDK: you plug one in through a small transport adapter.
+`codemini feishu serve` runs Codemini as a long-lived Feishu (Lark) bot. Each private chat and each group gets its own persistent Codemini session, visible in Web and desktop like any other session. Leave `feishu.transport` empty to use the built-in `@larksuiteoapi/node-sdk` long connection. Set `feishu.transport` to your own module when you need a different client; the two paths are separate.
 
 ## Commands
 
@@ -52,8 +52,12 @@ Only senders in `feishu.allow_users` (open_id), or anyone in a group listed in `
 
 | Key | Default | |
 |---|---|---|
-| `transport` | — | Adapter module path or package name (required). |
-| `transport_options` | `{}` | Passed to the adapter, e.g. app id. Prefer env vars for secrets. |
+| `transport` | — | Empty uses the built-in client. A module path or package name uses your adapter instead. |
+| `app_id`, `app_secret` | — | Built-in client credentials. `app_id` must be `cli_` plus 16 hex characters. |
+| `domain` | `https://open.feishu.cn` | Open API origin for tokens, socket discovery, and replies. |
+| `ws_url` | — | Optional `wss://host:port`. Rewrites only the host of the issued socket URL. |
+| `insecure_tls` | `false` | Skip certificate checks for Feishu HTTPS and WSS only. |
+| `transport_options` | `{}` | Passed to an external adapter. The built-in client ignores it. |
 | `project_dir` | cwd | Project for new sessions; `--project` overrides. |
 | `mode` | `code` | Execution mode for Feishu sessions only. |
 | `approval_mode` | `auto` | `review`, `auto`; `full_access` needs `allow_full_access`. |

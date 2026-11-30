@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { connectionHostFromWsUrl, normalizeFeishuDomain } from './endpoints.js';
 
 const list = (value) => (Array.isArray(value) ? value : String(value || '').split(','))
   .map((item) => String(item).trim()).filter(Boolean);
@@ -11,10 +12,19 @@ const positive = (value, fallback) => (Number.isFinite(Number(value)) && Number(
 export function normalizeFeishuConfig(raw = {}, { projectDir = '' } = {}) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const approvalMode = ['review', 'auto', 'full_access'].includes(source.approval_mode) ? source.approval_mode : 'auto';
+  const domain = String(source.domain || '').trim();
+  const wsUrl = String(source.ws_url || '').trim();
+  if (domain) normalizeFeishuDomain(domain);
+  if (wsUrl) connectionHostFromWsUrl(wsUrl);
   return {
-    // Module path or package name exporting createFeishuTransport (see transport.js).
+    // Empty or "builtin" uses the built-in client. A module path keeps the external adapter.
     transport: String(source.transport || '').trim(),
     transport_options: source.transport_options && typeof source.transport_options === 'object' ? source.transport_options : {},
+    app_id: String(source.app_id || '').trim(),
+    app_secret: String(source.app_secret || '').trim(),
+    domain,
+    ws_url: wsUrl,
+    insecure_tls: source.insecure_tls === true,
     project_dir: path.resolve(String(projectDir || source.project_dir || process.cwd())),
     mode: String(source.mode || 'code'),
     // full_access is refused unless explicitly unlocked: anyone who can message
