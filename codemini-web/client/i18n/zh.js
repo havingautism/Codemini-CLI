@@ -430,6 +430,10 @@ export const zh = {
   // File changes
   fileChanges: "文件变更",
   fileChangesOverview: "本轮修改 {{count}} 个文件",
+  fileChangesShowAll: "显示全部",
+  fileChangesShowLess: "收起",
+  fileChangeCreated: "新建",
+  fileChangeDeleted: "删除",
   thought: "思考过程",
   thoughtFor: "思考了 {{duration}}",
   thinkingNow: "正在思考中...",

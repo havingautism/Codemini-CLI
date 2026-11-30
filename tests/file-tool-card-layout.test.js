@@ -23,7 +23,7 @@ test('file read and mutation tool cards share a compact file disclosure row', as
   assert.match(source, /\(\{dir\}\)/);
   assert.match(source, /handleFileAction\(event, "open"\)/);
   assert.match(source, /handleFileAction\(event, "reveal"\)/);
-  assert.match(source, /disableFileHeader: true/);
+  assert.match(source, /fileChangeDiffOptions\(themeType/);
   assert.match(source, /hasFilePreview \? \([\s\S]*?<FilePreview[\s\S]*?<ReadToolOutput[\s\S]*?<CodeOutputPreview content=\{conversationOutput\} wrap/);
   assert.match(css, /\.codemini-file-tool-body \{[\s\S]*?margin: 2px 4px 6px 32px;/);
   assert.match(source, /<CodePreviewFrame label=\{label\} actions=\{stats\}/);

@@ -174,11 +174,11 @@ textarea, input {
 .codemini-sidebar-action {
   display: flex;
   min-width: 0;
-  min-height: 46px;
+  min-height: 44px;
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  padding: 6px 3px 4px;
+  padding: 6px 2px 4px;
   border: 0;
   border-radius: var(--sidebar-row-radius);
   background: transparent;

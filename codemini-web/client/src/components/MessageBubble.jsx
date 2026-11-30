@@ -1,4 +1,6 @@
 import { memo, startTransition, useEffect, useState, useMemo } from "react";
+import { PatchDiff } from "@pierre/diffs/react";
+import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 import { ToolCard } from "./ToolCard";
 import { PlanToolCardGroup } from "./PlanToolCard.jsx";
 import { CodeOutputPreview } from "@/components/beautiful-ui/CodeBlockFrame.jsx";
@@ -88,8 +90,13 @@ import { parseScrapbookEntryId } from "@/lib/message-context-parsers.js";
 import {
   collectFileChangePatch,
   canShowFileChangeUndo,
+  FILE_CHANGE_OVERVIEW_LIMIT,
+  fileChangeCountLabel,
+  fileChangeDiffOptions,
+  prepareFileChangeDiff,
   resolveFileChangeSequenceAction,
-  resolveFileChangePreviewLines,
+  splitFileChangePath,
+  visibleFileChanges,
 } from "@/lib/file-change-preview.js";
 import { ROLE_BADGE_CLASS, ROLE_PILLS } from "./PlanProgress.jsx";
 import { PlanStepStatusGlyph } from "@/components/plan-step-icons.jsx";
@@ -1029,63 +1036,8 @@ function changeHasExpandablePreview(change) {
   return getFileChangeSetIds(change).length > 0;
 }
 
-function renderFileChangePreviewLines(lines) {
-  return (
-    <div className="overflow-hidden bg-(--bg-primary)">
-      <div className="max-h-[420px] overflow-auto font-mono text-xs leading-6">
-        {lines.map((line, idx) => (
-          <div
-            key={idx}
-            className={cn(
-              "grid min-w-full grid-cols-[44px_44px_24px_max-content] border-l-3",
-              line.type === "remove"
-                ? "border-(--accent-red) bg-(--accent-red-bg)"
-                : line.type === "add"
-                  ? "border-(--accent-green) bg-(--accent-green-bg)"
-                  : "border-transparent bg-transparent",
-            )}
-          >
-            <span className="select-none border-r border-(--border-default) pr-2 text-right text-(--text-muted)">
-              {line.oldNumber ?? (line.type === "remove" ? line.number : "")}
-            </span>
-            <span className="select-none border-r border-(--border-default) pr-2 text-right text-(--text-muted)">
-              {line.newNumber ?? (line.type === "add" ? line.number : "")}
-            </span>
-            <span
-              className={cn(
-                "select-none text-center font-semibold",
-                line.type === "remove"
-                  ? "text-(--accent-red)"
-                  : line.type === "add"
-                    ? "text-(--accent-green)"
-                    : "text-(--text-muted)",
-              )}
-            >
-              {line.marker ??
-                (line.type === "remove"
-                  ? "-"
-                  : line.type === "add"
-                    ? "+"
-                    : " ")}
-            </span>
-            <span
-              className={cn(
-                "whitespace-pre pr-4",
-                line.type === "context"
-                  ? "text-(--text-muted)"
-                  : "text-(--text-primary)",
-              )}
-            >
-              {line.text || " "}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function FileChangePreview({ change }) {
+  const themeType = usePatchThemeType();
   const currentSessionId = useCurrentSessionId();
   const localPatch = collectFileChangePatch(change);
   const [loadedPatch, setLoadedPatch] = useState("");
@@ -1139,7 +1091,11 @@ function FileChangePreview({ change }) {
       </div>
     );
   }
-  if (!patch) {
+  const prepared = prepareFileChangeDiff(patch, {
+    path: change?.path,
+    action: change?.action,
+  });
+  if (!prepared.patch) {
     return (
       <div className="px-3 py-3 text-xs text-(--text-muted)">
         {loadError || t("noPreview")}
@@ -1147,11 +1103,16 @@ function FileChangePreview({ change }) {
     );
   }
 
-  const lines = resolveFileChangePreviewLines(patch, change.action);
-  if (lines.length) return renderFileChangePreviewLines(lines);
   return (
-    <div className="px-3 py-3 text-xs text-(--text-muted)">
-      {t("noPreview")}
+    <div className="max-h-[420px] overflow-auto bg-(--bg-primary) text-xs">
+      <PatchDiff
+        className="block min-w-full"
+        patch={prepared.patch}
+        options={fileChangeDiffOptions(themeType, {
+          partial: prepared.partial,
+          patchLength: prepared.patch.length,
+        })}
+      />
     </div>
   );
 }
@@ -1172,16 +1133,17 @@ function summarizeFileChanges(changes = []) {
   };
 }
 
-function FileChangesOverviewBar({ changes }) {
+function FileChangesOverviewBar({ changes, showAll, onToggleShowAll }) {
   const stats = summarizeFileChanges(changes);
   if (!stats.fileCount) return null;
+  const overflow = stats.fileCount > FILE_CHANGE_OVERVIEW_LIMIT;
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-(--border-default) bg-(--bg-tertiary) px-3 py-2.5">
       <span className="text-xs font-medium text-(--text-primary)">
         {t("fileChangesOverview").replace("{{count}}", stats.fileCount)}
       </span>
-      <span className="flex items-center gap-2 font-mono text-[11px]">
+      <span className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
         {stats.totalAdded > 0 && (
           <span className="text-(--accent-green)">+{stats.totalAdded}</span>
         )}
@@ -1189,6 +1151,15 @@ function FileChangesOverviewBar({ changes }) {
           <span className="text-(--accent-red)">−{stats.totalRemoved}</span>
         )}
       </span>
+      {overflow && (
+        <button
+          type="button"
+          className="ml-auto text-xs text-(--accent-blue) hover:underline"
+          onClick={onToggleShowAll}
+        >
+          {showAll ? t("fileChangesShowLess") : t("fileChangesShowAll")}
+        </button>
+      )}
     </div>
   );
 }
@@ -1196,17 +1167,13 @@ function FileChangesOverviewBar({ changes }) {
 function FileChangesSummary({ changes }) {
   const currentSessionId = useCurrentSessionId();
   const [openFiles, setOpenFiles] = useState(() => new Set());
+  const [showAllFiles, setShowAllFiles] = useState(false);
   const [undoing, setUndoing] = useState(() => new Set());
   const [revertedUndoKeys, setRevertedUndoKeys] = useState(() => new Set());
   const [undoErrors, setUndoErrors] = useState(() => new Map());
   const [pendingUndo, setPendingUndo] = useState(null);
   const [fileAction, setFileAction] = useState("");
   const [fileActionError, setFileActionError] = useState(null);
-  const actionColors = {
-    edit: "bg-(--accent-blue-bg) text-(--accent-blue)",
-    create: "bg-(--accent-green-bg) text-(--accent-green)",
-    delete: "bg-(--accent-red-bg) text-(--accent-red)",
-  };
   const handleFileAction = async (event, filePath, action) => {
     event.stopPropagation();
     if (!filePath || fileAction) return;
@@ -1262,9 +1229,13 @@ function FileChangesSummary({ changes }) {
   return (
     <>
       <div className="codemini-message-surface mt-6 overflow-hidden">
-        <FileChangesOverviewBar changes={changes} />
-        {changes.map((c, i) => {
-          const key = `${c.path}-${i}`;
+        <FileChangesOverviewBar
+          changes={changes}
+          showAll={showAllFiles}
+          onToggleShowAll={() => setShowAllFiles((open) => !open)}
+        />
+        {visibleFileChanges(changes, showAllFiles).map((c) => {
+          const key = c.path;
           const fileOpen = openFiles.has(key);
           const hasPreview = changeHasExpandablePreview(c);
           const changeSetIds = getFileChangeSetIds(c);
@@ -1272,6 +1243,8 @@ function FileChangesSummary({ changes }) {
           const isReverted =
             undoKey && (revertedUndoKeys.has(undoKey) || Boolean(c.revertedAt));
           const canOpenFile = Boolean(c.path) && c.action !== "delete";
+          const { directory, filename } = splitFileChangePath(c.path);
+          const counts = fileChangeCountLabel(c);
           return (
             <div
               key={key}
@@ -1317,27 +1290,35 @@ function FileChangesSummary({ changes }) {
                 ) : (
                   <span className="w-[13px] shrink-0" />
                 )}
-                <span
-                  className={cn(
-                    "rounded px-[5px] py-px text-[10px] font-semibold",
-                    actionColors[c.action] ||
-                      "bg-(--muted) text-(--text-muted)",
-                  )}
-                >
-                  {c.action?.toUpperCase()}
-                </span>
                 <FileTypeIcon path={c.path} size="sm" />
-                <span className="min-w-0 flex-1 truncate text-(--text-primary)">
-                  {c.path}
+                <span className="flex min-w-0 flex-1 items-baseline font-mono text-xs">
+                  {directory ? (
+                    <span className="min-w-0 truncate text-(--text-muted)">
+                      {`\u202A${directory}\u202C`}
+                    </span>
+                  ) : null}
+                  <span className="shrink-0 text-(--text-primary)" title={c.path}>
+                    {filename}
+                  </span>
                 </span>
-                {c.linesAdded != null && (
-                  <span className="text-[11px] text-(--accent-green)">
-                    +{c.linesAdded}
+                {counts.kind === "created" && (
+                  <span className="shrink-0 text-[11px] text-(--accent-green)">
+                    {t("fileChangeCreated")}
                   </span>
                 )}
-                {c.linesRemoved != null && (
-                  <span className="text-[11px] text-(--accent-red)">
-                    -{c.linesRemoved}
+                {counts.kind === "deleted" && (
+                  <span className="shrink-0 text-[11px] text-(--accent-red)">
+                    {t("fileChangeDeleted")}
+                  </span>
+                )}
+                {counts.kind === "counts" && (counts.added > 0 || counts.removed > 0) && (
+                  <span className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
+                    {counts.added > 0 && (
+                      <span className="text-(--accent-green)">+{counts.added}</span>
+                    )}
+                    {counts.removed > 0 && (
+                      <span className="text-(--accent-red)">-{counts.removed}</span>
+                    )}
                   </span>
                 )}
                 {canOpenFile && (

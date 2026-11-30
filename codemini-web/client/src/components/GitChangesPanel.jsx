@@ -4,6 +4,11 @@ import { fetchGitDiff } from "@/hooks/use-api";
 import { FileTypeIcon } from "@/components/FileTypeIcon.jsx";
 import { cn } from "@/lib/utils";
 import { t } from "../../i18n/index.js";
+import {
+  fileChangeDiffOptions,
+  prepareFileChangeDiff,
+} from "@/lib/file-change-preview.js";
+import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 
 const statusColors = {
   M: "text-(--accent-orange)",
@@ -11,36 +16,6 @@ const statusColors = {
   D: "text-(--accent-red)",
   "?": "text-(--text-muted)",
 };
-
-const diffScrollCss = `
-  [data-code] {
-    overflow-x: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  }
-
-  [data-code]::-webkit-scrollbar {
-    width: var(--scrollbar-size);
-    height: var(--scrollbar-size);
-  }
-
-  [data-code]::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
-
-  [data-code]::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 3px;
-  }
-
-  [data-code]::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover);
-  }
-
-  [data-code]::-webkit-scrollbar-corner {
-    background: var(--scrollbar-track);
-  }
-`;
 
 function formatDiffPath(filePath) {
   if (!filePath) return "";
@@ -67,26 +42,7 @@ export function GitChangesPanel({
     if (onSelectedFileChange) onSelectedFileChange(next);
     else setSelectedFileInternal(next);
   };
-  const [diffContentWidth, setDiffContentWidth] = useState(null);
-  const diffPanelRef = useRef(null);
-
-  const getIsDark = useCallback(
-    () =>
-      document.documentElement.classList.contains("dark") ||
-      document.documentElement.dataset.theme === "dark",
-    [],
-  );
-  const [isDark, setIsDark] = useState(getIsDark);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const ob = new MutationObserver(() => setIsDark(getIsDark()));
-    ob.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "data-theme"],
-    });
-    return () => ob.disconnect();
-  }, [getIsDark]);
+  const themeType = usePatchThemeType();
 
   const getPatchForFile = useCallback(
     (filePath) => {
@@ -154,50 +110,10 @@ export function GitChangesPanel({
     }
   }, [filesWithDiff, loading, selectedFile]);
 
-  const patchForFile = useMemo(() => {
-    return getPatchForFile(selectedFile);
-  }, [getPatchForFile, selectedFile]);
-
-  useEffect(() => {
-    setDiffContentWidth(null);
-    if (!patchForFile) return undefined;
-
-    const panel = diffPanelRef.current;
-    if (!panel) return undefined;
-
-    let rafId = 0;
-    let timeoutId = 0;
-    let disposed = false;
-
-    const measure = () => {
-      if (disposed) return;
-
-      const host = panel.querySelector("diffs-container");
-      const code = host?.shadowRoot?.querySelector("[data-code]");
-      if (!code) {
-        rafId = window.requestAnimationFrame(measure);
-        return;
-      }
-
-      const nextWidth = Math.ceil(code.scrollWidth);
-      setDiffContentWidth(
-        nextWidth > panel.clientWidth ? nextWidth : null,
-      );
-      timeoutId = window.setTimeout(() => {
-        if (!disposed) setDiffContentWidth(null);
-      }, 200);
-    };
-
-    rafId = window.requestAnimationFrame(measure);
-    window.addEventListener("resize", measure);
-
-    return () => {
-      disposed = true;
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timeoutId);
-      window.removeEventListener("resize", measure);
-    };
-  }, [patchForFile]);
+  const patchForFile = useMemo(
+    () => prepareFileChangeDiff(getPatchForFile(selectedFile), { path: selectedFile }),
+    [getPatchForFile, selectedFile],
+  );
 
   const content = loading ? (
     <div className="flex-1 flex items-center justify-center py-12 text-(--text-muted) text-[13px]">
@@ -242,26 +158,15 @@ export function GitChangesPanel({
       </div>
 
       {/* Diff content */}
-      <div
-        ref={diffPanelRef}
-        className="min-w-0 flex-1 overflow-auto rounded-md border border-(--border-default) bg-(--bg-secondary)"
-      >
-        {patchForFile ? (
+      <div className="min-w-0 flex-1 overflow-auto rounded-md border border-(--border-default) bg-(--bg-secondary) text-xs">
+        {patchForFile.patch ? (
           <PatchDiff
             className="block min-w-full"
-            patch={patchForFile}
-            style={
-              diffContentWidth
-                ? { minWidth: `${diffContentWidth}px` }
-                : undefined
-            }
-            options={{
-              theme: { dark: "pierre-dark", light: "pierre-light" },
-              themeType: isDark ? "dark" : "light",
-              diffStyle: "unified",
-              overflow: "scroll",
-              unsafeCSS: diffScrollCss,
-            }}
+            patch={patchForFile.patch}
+            options={fileChangeDiffOptions(themeType, {
+              partial: patchForFile.partial,
+              patchLength: patchForFile.patch.length,
+            })}
           />
         ) : (
           <div className="flex items-center justify-center h-full text-(--text-muted) text-[12px]">
