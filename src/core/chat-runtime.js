@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
 import { normalizeModelUsage } from './model-usage.js';
 export { normalizeModelUsage } from './model-usage.js';
@@ -7876,6 +7877,10 @@ function formatHistoryList({ currentSession, sessions }) {
 }
 
 const runtimePermissionState = new Map();
+// Runtimes that keep "always allow" to themselves (sessionAllowStore) can share
+// a project root with other runtimes, so the per-root binding below would mix
+// their grants. Their turns read permissions from this context instead.
+const scopedRuntimePermissions = new AsyncLocalStorage();
 
 function bindRuntimePermissions(workspaceRoot, sessionAllows, persistAlwaysAllow) {
   runtimePermissionState.set(path.resolve(workspaceRoot || process.cwd()), { sessionAllows, persistAlwaysAllow });
@@ -7889,6 +7894,8 @@ function getRuntimePermissions(workspaceRoot, sessionAllows = [], persistAlwaysA
   if (Array.isArray(sessionAllows) && sessionAllows.length) {
     return { sessionAllows, persistAlwaysAllow };
   }
+  const scoped = scopedRuntimePermissions.getStore();
+  if (scoped) return scoped;
   const bound = runtimePermissionState.get(path.resolve(workspaceRoot || process.cwd()));
   return {
     sessionAllows: bound?.sessionAllows || (Array.isArray(sessionAllows) ? sessionAllows : []),
@@ -7903,8 +7910,13 @@ export async function createChatRuntime({
   systemPrompt,
   systemPromptFactory,
   requestToolApproval,
-  workspaceRoot
+  workspaceRoot,
+  // Optional caller-owned array. When given, "always allow" grants are kept in
+  // it instead of being saved to the project, and it seeds this runtime, so a
+  // caller can scope grants to one conversation across runtime instances.
+  sessionAllowStore = null
 }) {
+  const scopedAllows = Array.isArray(sessionAllowStore) ? sessionAllowStore : null;
   const root = path.resolve(workspaceRoot || session?.projectDir || process.cwd());
   if (session && typeof session === 'object') session.projectDir = root;
   let requestToolApprovalObserver = typeof requestToolApproval === 'function' ? requestToolApproval : null;
@@ -7913,17 +7925,29 @@ export async function createChatRuntime({
   const savedPermissionsReady = loadSavedPermissions(root)
     .then((rules) => { sessionAllows.push(...rules); })
     .catch(() => {});
+  const addAllow = (list, rule) => {
+    if (!list.some((item) => item.action === rule.action && item.resource === rule.resource)) {
+      list.push({ action: rule.action, resource: rule.resource, effect: 'allow' });
+    }
+  };
   const persistAlwaysAllow = async (rules = []) => {
     await savedPermissionsReady;
     const additions = Array.isArray(rules) ? rules : [];
     for (const rule of additions) {
-      const exists = sessionAllows.some((item) => item.action === rule.action && item.resource === rule.resource);
-      if (!exists) sessionAllows.push({ action: rule.action, resource: rule.resource, effect: 'allow' });
+      addAllow(sessionAllows, rule);
+      if (scopedAllows) addAllow(scopedAllows, rule);
     }
-    await appendSavedPermissions(root, additions).catch(() => {});
+    if (!scopedAllows) await appendSavedPermissions(root, additions).catch(() => {});
   };
   await savedPermissionsReady;
-  bindRuntimePermissions(root, sessionAllows, persistAlwaysAllow);
+  if (scopedAllows) {
+    for (const rule of scopedAllows) addAllow(sessionAllows, rule);
+  } else {
+    bindRuntimePermissions(root, sessionAllows, persistAlwaysAllow);
+  }
+  const withScopedPermissions = (task) => (scopedAllows
+    ? (...args) => scopedRuntimePermissions.run({ sessionAllows, persistAlwaysAllow }, () => task(...args))
+    : task);
   const activeRequestToolApproval = async (request) => {
     let resolveStructuredApproval;
     const structuredDecision = new Promise((resolve) => {
@@ -9556,9 +9580,9 @@ export async function createChatRuntime({
   };
 
   return {
-    submit,
-    submitMessage,
-    retryMessage: async ({ userTurnIndex }, onAgentEvent) => {
+    submit: withScopedPermissions(submit),
+    submitMessage: withScopedPermissions(submitMessage),
+    retryMessage: withScopedPermissions(async ({ userTurnIndex }, onAgentEvent) => {
       if (activeTurnCount > 0) throw new Error('A request is already in progress');
       const retry = prepareRetryTurn(currentSession.messages, userTurnIndex);
       currentSession.messages = retry.messages;
@@ -9571,7 +9595,7 @@ export async function createChatRuntime({
         modelImages: retry.user.model_images || [],
         selectedSkillNames: retry.user.selected_skill_names || [],
       });
-    },
+    }),
     isTurnActive: () => activeTurnCount > 0,
     drainCrewPendingWakes: () => crewCoordinator.drainPendingWakes(),
     refreshCrewProgress: () => refreshCrewProgress(),
@@ -9826,7 +9850,7 @@ export async function createChatRuntime({
       return { filePath };
     },
     dispose: async () => {
-      unbindRuntimePermissions(root);
+      if (!scopedAllows) unbindRuntimePermissions(root);
       await titleCoordinator.dispose();
       onTitleUpdateCallback = null;
       onTitleStatusCallback = null;
