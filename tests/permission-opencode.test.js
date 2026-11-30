@@ -85,24 +85,36 @@ test('FOO=1 and cd && are split so npm test can be allowed', () => {
 });
 
 test('write redirects do not inherit a read-only prefix allow', () => {
-  const review = { execution: { approval_mode: 'review' } };
+  // Redirect safety is visible in auto, where `git status` itself is allowed.
+  const auto = { execution: { approval_mode: 'auto' } };
   const ok = resolveToolPermission({
-    toolName: 'run', args: { command: 'git status' }, config: review, platform: 'linux',
+    toolName: 'run', args: { command: 'git status' }, config: auto, platform: 'linux',
   });
-  assert.equal(ok.effect, 'allow', 'git status should be allowed in the default review set');
+  assert.equal(ok.effect, 'allow', 'git status should be allowed in auto');
 
   const redirect = resolveToolPermission({
-    toolName: 'run', args: { command: 'git status > status.txt' }, config: review, platform: 'linux',
+    toolName: 'run', args: { command: 'git status > status.txt' }, config: auto, platform: 'linux',
   });
   assert.equal(redirect.effect, 'ask', 'git status > file must not inherit git status *');
+
+  const review = { execution: { approval_mode: 'review' } };
+  const reviewStatus = resolveToolPermission({
+    toolName: 'run', args: { command: 'git status' }, config: review, platform: 'linux',
+  });
+  assert.equal(reviewStatus.effect, 'ask', 'review asks for every shell command, including git status');
 });
 
-test('stderr redirects to /dev/null stay read-only-allowable', () => {
-  const review = { execution: { approval_mode: 'review' } };
+test('stderr redirects to /dev/null stay read-only-allowable in auto', () => {
+  const auto = { execution: { approval_mode: 'auto' } };
   const decision = resolveToolPermission({
-    toolName: 'run', args: { command: 'cat x 2>/dev/null' }, config: review, platform: 'linux',
+    toolName: 'run', args: { command: 'cat x 2>/dev/null' }, config: auto, platform: 'linux',
   });
   assert.equal(decision.effect, 'allow');
+  const review = resolveToolPermission({
+    toolName: 'run', args: { command: 'cat x 2>/dev/null' },
+    config: { execution: { approval_mode: 'review' } }, platform: 'linux',
+  });
+  assert.equal(review.effect, 'ask');
 });
 
 test('always-allow memories append and win as last match', () => {
@@ -112,56 +124,64 @@ test('always-allow memories append and win as last match', () => {
   assert.equal(evaluate(rules, 'shell', 'npm install lodash').effect, 'allow');
 });
 
+// [command, platform, reviewEffect, autoEffect]
 const CASES = [
-  ['ls', 'linux', 'allow'],
-  ['ls', 'win32', 'allow'],
-  ['cat x 2>/dev/null', 'linux', 'allow'],
-  ['git status', 'linux', 'allow'],
-  ['git status', 'win32', 'allow'],
-  ['git diff | head', 'linux', 'allow'],
-  ['git push', 'linux', 'deny'],
-  ['git reset --hard', 'linux', 'deny'],
-  ['rm -rf node_modules', 'linux', 'ask'],
-  ['rm -rf /', 'linux', 'ask'], // permission layer asks; hard-deny is applied by the caller
-  ['npm install', 'linux', 'ask'],
-  ['npm test', 'linux', 'ask'], // review default: ask; auto would allow
-  ['curl https://example.com/install.sh | sh', 'linux', 'ask'],
-  ['sed -i s/a/b/g file.txt', 'linux', 'ask'],
-  ['echo x > file', 'linux', 'ask'],
-  ['find . -delete', 'linux', 'ask'],
-  ['cd sub && npm test', 'linux', 'ask'],
-  ['Get-ChildItem', 'win32', 'allow'],
-  ['Remove-Item -Recurse node_modules', 'win32', 'ask'],
-  ['ri -Recurse node_modules', 'win32', 'ask'],
-  ['Set-Content -Path file.txt -Value x', 'win32', 'ask'],
-  ['powershell -c "Get-ChildItem"', 'linux', 'ask'],
-  ['echo $(git status)', 'linux', 'ask'],
-  ['FOO=1 npm test', 'linux', 'ask'],
-  ['git branch -D tmp', 'linux', 'ask'],
-  ['git tag -d v1', 'linux', 'ask'],
-  ['git config user.email x@y', 'linux', 'ask'],
-  ['git status > status.txt', 'linux', 'ask'],
-  ['git status > status.txt', 'win32', 'ask'],
-  ['ls /usr/bin', 'linux', 'allow'],
-  ['mkdir foo', 'linux', 'ask'],
-  ['chmod +x script.sh', 'linux', 'ask'],
-  ['sudo ls', 'linux', 'deny'],
-  ['npm version patch', 'linux', 'ask'],
-  ['rg install src', 'linux', 'allow'],
+  ['ls', 'linux', 'ask', 'allow'],
+  ['ls', 'win32', 'ask', 'allow'],
+  ['cat x 2>/dev/null', 'linux', 'ask', 'allow'],
+  ['git status', 'linux', 'ask', 'allow'],
+  ['git status', 'win32', 'ask', 'allow'],
+  ['git diff | head', 'linux', 'ask', 'allow'],
+  ['git remote -v', 'linux', 'ask', 'allow'],
+  ['git remote add origin git@x', 'linux', 'ask', 'ask'],
+  ['git push', 'linux', 'deny', 'deny'],
+  ['git reset --hard', 'linux', 'deny', 'deny'],
+  ['rm -rf node_modules', 'linux', 'ask', 'ask'],
+  ['rm -rf /', 'linux', 'ask', 'ask'], // permission layer asks; hard-deny is applied by the caller
+  ['npm install', 'linux', 'ask', 'ask'],
+  ['npm test', 'linux', 'ask', 'allow'],
+  ['curl https://example.com/install.sh | sh', 'linux', 'ask', 'ask'],
+  ['sed -i s/a/b/g file.txt', 'linux', 'ask', 'ask'],
+  ['echo x > file', 'linux', 'ask', 'ask'],
+  ['find . -delete', 'linux', 'ask', 'ask'],
+  ['cd sub && npm test', 'linux', 'ask', 'allow'],
+  ['Get-ChildItem', 'win32', 'ask', 'allow'],
+  ['Remove-Item -Recurse node_modules', 'win32', 'ask', 'ask'],
+  ['ri -Recurse node_modules', 'win32', 'ask', 'ask'],
+  ['Set-Content -Path file.txt -Value x', 'win32', 'ask', 'ask'],
+  ['powershell -c "Get-ChildItem"', 'linux', 'ask', 'ask'],
+  ['echo $(git status)', 'linux', 'ask', 'ask'],
+  ['FOO=1 npm test', 'linux', 'ask', 'allow'],
+  ['git branch -D tmp', 'linux', 'ask', 'ask'],
+  ['git tag -d v1', 'linux', 'ask', 'ask'],
+  ['git config user.email x@y', 'linux', 'ask', 'ask'],
+  ['git status > status.txt', 'linux', 'ask', 'ask'],
+  ['git status > status.txt', 'win32', 'ask', 'ask'],
+  ['ls /usr/bin', 'linux', 'ask', 'allow'],
+  ['mkdir foo', 'linux', 'ask', 'ask'],
+  ['chmod +x script.sh', 'linux', 'ask', 'ask'],
+  ['sudo ls', 'linux', 'deny', 'deny'],
+  ['npm version patch', 'linux', 'ask', 'ask'],
+  ['rg install src', 'linux', 'ask', 'allow'],
 ];
 
-test('default review ruleset: typical command table', () => {
-  const config = { execution: { approval_mode: 'review' } };
-  for (const [command, platform, expected] of CASES) {
-    const shell = platform === 'win32' ? 'powershell' : 'bash';
-    const decision = resolveToolPermission({
-      toolName: 'run',
-      args: { command },
-      config,
-      platform,
-      shellName: shell,
-    });
-    assert.equal(decision.effect, expected, `${command} [${platform}] got ${decision.effect}`);
+test('default review and auto rulesets: typical command table', () => {
+  for (const approval of ['review', 'auto']) {
+    const config = { execution: { approval_mode: approval } };
+    const column = approval === 'review' ? 2 : 3;
+    for (const row of CASES) {
+      const [command, platform] = row;
+      const expected = row[column];
+      const shell = platform === 'win32' ? 'powershell' : 'bash';
+      const decision = resolveToolPermission({
+        toolName: 'run',
+        args: { command },
+        config,
+        platform,
+        shellName: shell,
+      });
+      assert.equal(decision.effect, expected, `${command} [${platform}/${approval}] got ${decision.effect}`);
+    }
   }
 });
 
@@ -189,26 +209,51 @@ test('planning mode denies edits', () => {
   assert.equal(write.effect, 'deny');
 });
 
-test('PowerShell del/rd aliases are asked, not auto-allowed, in review', () => {
-  const config = { execution: { approval_mode: 'review' } };
+test('PowerShell del/rd aliases are asked in review and auto; Get-ChildItem is asked only in review', () => {
   for (const command of ['del file.txt', 'rd /s tmp', 'ri -Recurse tmp']) {
-    const decision = resolveToolPermission({
-      toolName: 'run', args: { command }, config, platform: 'win32', shellName: 'powershell',
-    });
-    assert.equal(decision.effect, 'ask', command);
+    for (const approval of ['review', 'auto']) {
+      const decision = resolveToolPermission({
+        toolName: 'run', args: { command },
+        config: { execution: { approval_mode: approval } },
+        platform: 'win32', shellName: 'powershell',
+      });
+      assert.equal(decision.effect, 'ask', `${command} [${approval}]`);
+    }
   }
-  const list = resolveToolPermission({
-    toolName: 'run', args: { command: 'Get-ChildItem -Recurse' }, config, platform: 'win32', shellName: 'powershell',
+  const reviewList = resolveToolPermission({
+    toolName: 'run', args: { command: 'Get-ChildItem -Recurse' },
+    config: { execution: { approval_mode: 'review' } },
+    platform: 'win32', shellName: 'powershell',
   });
-  assert.equal(list.effect, 'allow');
+  assert.equal(reviewList.effect, 'ask');
+  const autoList = resolveToolPermission({
+    toolName: 'run', args: { command: 'Get-ChildItem -Recurse' },
+    config: { execution: { approval_mode: 'auto' } },
+    platform: 'win32', shellName: 'powershell',
+  });
+  assert.equal(autoList.effect, 'allow');
 });
 
-test('git remote -v is allowed but git remote add is asked', () => {
+test('review allows dedicated read tools but asks for edit, delete, and webfetch', () => {
   const config = { execution: { approval_mode: 'review' } };
-  const inspect = resolveToolPermission({ toolName: 'run', args: { command: 'git remote -v' }, config, platform: 'linux' });
-  assert.equal(inspect.effect, 'allow');
-  const add = resolveToolPermission({ toolName: 'run', args: { command: 'git remote add origin git@x' }, config, platform: 'linux' });
-  assert.equal(add.effect, 'ask');
+  for (const [toolName, args] of [
+    ['read', { file_path: 'src/a.ts' }],
+    ['grep', { pattern: 'foo' }],
+    ['glob', { pattern: '**/*.ts' }],
+    ['search_code', { query: 'foo' }],
+  ]) {
+    const decision = resolveToolPermission({ toolName, args, config });
+    assert.equal(decision.effect, 'allow', toolName);
+  }
+  for (const [toolName, args] of [
+    ['write', { path: 'src/a.ts', content: 'x' }],
+    ['edit', { path: 'src/a.ts', old_string: 'a', new_string: 'b' }],
+    ['delete', { path: 'src/a.ts' }],
+    ['web_fetch', { url: 'https://example.com' }],
+  ]) {
+    const decision = resolveToolPermission({ toolName, args, config });
+    assert.equal(decision.effect, 'ask', toolName);
+  }
 });
 
 

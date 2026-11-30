@@ -87,10 +87,11 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
   const memories = Array.isArray(sessionAllows) ? sessionAllows : [];
   const modeOverlays = [];
   const runtimeMode = String(executionMode || config?.execution?.mode || '').toLowerCase();
-  // `plan` is Codemini's coding/build mode and used to dump write/run into
-  // always_allow_tools. Keep workspace edits and non-destructive shell allowed
-  // there (and in crew), but still deny the destructive prefixes and ask
-  // before delete / doom_loop. Daily `review` is unchanged.
+  // `plan` is the internal name for Coding mode (normal = Daily, crew = Crew).
+  // It used to dump write/run into always_allow_tools. Keep that writable
+  // overlay for plan and crew: allow workspace edits and non-destructive
+  // shell, still deny destructive prefixes, and ask before delete / doom_loop.
+  // Approval tightness is `execution.approval_mode`, not this work-mode overlay.
   if ((runtimeMode === 'plan' || runtimeMode === 'crew') && !planReadOnly) {
     modeOverlays.push(
       { action: '*', resource: '*', effect: 'allow' },

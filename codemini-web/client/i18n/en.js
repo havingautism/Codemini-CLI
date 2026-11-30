@@ -1035,7 +1035,7 @@ export const en = {
   replyLanguageEn: "English",
   settingsUnsavedChanges: "Unsaved changes",
   approvalModeHelp:
-    "With a sandbox, Review confirms every shell command. Auto runs known safe commands directly, reviews other commands, and asks you when it cannot allow them. Full Access skips model review and confirmation within the selected sandbox limits.",
+    "Review confirms every shell command, including read-only ones like git status, plus edits, deletes, and web fetches. Auto runs known-safe and routine commands and asks you about the rest. Full Access skips confirmation within the selected sandbox limits. Destructive prefixes such as git push stay denied.",
   sandboxModeHelp:
     "Read-only: commands cannot write disk. Workspace-write: can write the current workspace. Danger full access: turn the sandbox off and run on the host. macOS uses Seatbelt, Linux uses Landlock or bubblewrap, and Windows uses the OS sandbox (one-time windows-install).",
 
@@ -1153,7 +1153,7 @@ export const en = {
   reviewMode: "Review",
   reviewModeDesc: "Confirm every shell command in the sandbox",
   autoMode: "Auto",
-  autoModeDesc: "Run known safe commands and review other commands",
+  autoModeDesc: "Run known-safe and routine commands; ask about the rest",
   fullAccessMode: "Full Access",
   fullAccessModeDesc: "Run without command review. The selected sandbox permissions still apply.",
   sandboxMode: "Sandbox",

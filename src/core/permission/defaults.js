@@ -6,11 +6,16 @@
  * step backwards from Codemini's previous review default.
  *
  * Instead, when the user has not written a `permission` / `permissions` block,
- * we start from the documented common OpenCode setup: ask for shell, allow
- * routine inspection, deny a few obviously destructive prefixes, ask for edits,
- * and ask for doom_loop / external_directory / webfetch.
+ * `execution.approval_mode` selects the default ruleset:
+ * - review (default): every shell command asks, including git status / ls;
+ *   edit / delete / webfetch ask; destructive prefixes (git push, git reset
+ *   --hard, sudo) stay deny. Dedicated read tools (read / grep / glob) allow.
+ * - auto: also allow inspection and routine shell (npm test, etc.) and edits;
+ *   delete still asks; destructive prefixes still deny.
+ * - full_access: * allow, with doom_loop / .env still asked.
  *
- * approval_mode remains a compatibility switch on top of that (see below).
+ * `execution.mode` (normal / plan / crew) is the Daily / Coding / Crew work
+ * mode and is not the approval switch.
  */
 
 export const READONLY_SHELL_ALLOWS = [
@@ -138,7 +143,6 @@ export function defaultRules({ approvalMode = 'review', planReadOnly = false } =
     { action: 'read', resource: '*', effect: 'allow' },
     ...envReadRules(),
     { action: 'shell', resource: '*', effect: 'ask' },
-    ...shellRules(READONLY_SHELL_ALLOWS_SAFE, 'allow'),
     ...shellRules(DESTRUCTIVE_SHELL_DENIES, 'deny'),
     { action: 'edit', resource: '*', effect: mode === 'auto' ? 'allow' : 'ask' },
     // Delete stays ask even in auto — Codemini has a dedicated delete tool, and
@@ -151,6 +155,9 @@ export function defaultRules({ approvalMode = 'review', planReadOnly = false } =
   ];
 
   if (mode === 'auto') {
+    // Inspection and routine commands are allow-listed only in auto.
+    // Review asks for every shell command, including git status / ls.
+    rules.push(...shellRules(READONLY_SHELL_ALLOWS_SAFE, 'allow'));
     rules.push(...shellRules(ROUTINE_SHELL_ALLOWS, 'allow'));
   }
 
