@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_OUTPUT_TOKENS } from './output-limit.js';
 import { fetchWithRetry } from './fetch-with-retry.js';
 import { resolveAnthropicReasoning } from './reasoning-effort.js';
 import { isCompletionTruncated } from './completion-status.js';
@@ -260,7 +261,7 @@ function supportsAutomaticCacheControl(baseUrl, model) {
       && model === 'qwen4-max');
 }
 
-function buildPayload({ baseUrl, model, temperature, messages, tools, stream = false, maxTokens = 16384, toolChoice, reasoningEffort }) {
+function buildPayload({ baseUrl, model, temperature, messages, tools, stream = false, maxTokens = DEFAULT_MAX_OUTPUT_TOKENS, toolChoice, reasoningEffort }) {
   const normalized = normalizeMessages(messages);
   const reasoning = resolveAnthropicReasoning({ baseUrl, model, effort: reasoningEffort, maxTokens });
   const payload = {
@@ -464,7 +465,7 @@ export async function createChatCompletion({
   reasoningEffort,
   onPayloadPrepared,
   timeoutMs = 1800000,
-  maxTokens = 16384,
+  maxTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   maxRetries = 2,
   signal: externalSignal
 }) {
@@ -492,7 +493,7 @@ export async function createChatCompletionStream({
   onReasoningDelta,
   onToolCallDelta,
   timeoutMs = 1800000,
-  maxTokens = 16384,
+  maxTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   maxRetries = 2,
   signal: externalSignal,
 }) {

@@ -194,7 +194,6 @@ import { normalizeReasoningAuto, normalizeReasoningEffort, resolveConfiguredReas
 import { getActiveSoulName, listSouls, normalizeSoulCategory, soulContextFromExecutionMode, soulNameEquals } from './soul.js';
 import { appendAttachmentContext, composeSelectedSkills, normalizeChatSubmission } from './chat-message.js';
 import { CHAT_ACTIONS, validateChatAction } from './chat-action-dispatcher.js';
-import { resolveMaxOutputTokens } from './provider/output-limit.js';
 
 const STREAM_SAVE_DEBOUNCE_MS = 120;
 
@@ -4298,7 +4297,8 @@ function createCompactSummaryGenerator(config, signal) {
     const systemMessage = { role: 'system', content: prompt };
     const fixedTokens = estimateMessagesTokens([systemMessage, { role: 'user', content: '' }]);
     const historyBudget = Math.max(1, ceiling - fixedTokens);
-    const outputBudget = Math.max(1, Math.min(window - ceiling, Number(effectiveConfig.model?.max_output_tokens) || 4096));
+    const COMPACT_SUMMARY_MAX_OUTPUT_TOKENS = 4096;
+    const outputBudget = Math.max(1, Math.min(window - ceiling, COMPACT_SUMMARY_MAX_OUTPUT_TOKENS));
     let previousSize = Infinity;
     let rejectedSize;
     let overflow;
@@ -6519,7 +6519,6 @@ async function askModelInSession({
             }),
             timeoutMs: config.gateway.timeout_ms || 1800000,
             maxRetries: config.gateway.max_retries ?? 2,
-            maxTokens: resolveMaxOutputTokens({ config, model: selectedModel, sdkProvider: config.sdk?.provider }),
             onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
               const { audit, snapshot } = buildPromptRequestAudit(
                 payload,

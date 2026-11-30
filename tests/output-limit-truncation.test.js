@@ -1,29 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  OUTPUT_TOKEN_MAX,
-  knownModelOutputLimit,
-  resolveMaxOutputTokens,
-} from '../src/core/provider/output-limit.js';
+import { DEFAULT_MAX_OUTPUT_TOKENS } from '../src/core/provider/output-limit.js';
 import { createChatCompletion, createChatCompletionStream } from '../src/core/provider/openai-compatible.js';
+import { createChatCompletion as createAnthropicCompletion } from '../src/core/provider/anthropic.js';
 import { createToolRuntime } from '../src/core/tool-runtime.js';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 
-test('resolveMaxOutputTokens: config override, known model limit capped, otherwise gateway default', () => {
-  assert.equal(resolveMaxOutputTokens({ config: { model: { max_output_tokens: 12345 } }, model: 'deepseek-chat' }), 12345);
-  assert.equal(resolveMaxOutputTokens({ config: { model: { max_output_tokens: '20000' } }, model: 'unknown' }), 20000);
-  assert.equal(resolveMaxOutputTokens({ model: 'deepseek-chat' }), OUTPUT_TOKEN_MAX);
-  assert.equal(resolveMaxOutputTokens({ model: 'deepseek-v4-pro' }), OUTPUT_TOKEN_MAX);
-  assert.equal(resolveMaxOutputTokens({ config: { model: { name: 'deepseek-flash' } } }), OUTPUT_TOKEN_MAX);
-  assert.equal(resolveMaxOutputTokens({ model: 'some-local-model' }), undefined);
-  assert.equal(resolveMaxOutputTokens({ model: 'claude-x', sdkProvider: 'anthropic' }), 16384);
-  assert.equal(resolveMaxOutputTokens({ config: { model: { max_output_tokens: 0 } }, model: 'gpt-x' }), undefined);
-  assert.equal(knownModelOutputLimit('deepseek-chat'), 393216);
-  assert.equal(knownModelOutputLimit('deepseek-reasoner-ish'), 0);
+test('every request carries one fixed output limit of 32000', () => {
+  assert.equal(DEFAULT_MAX_OUTPUT_TOKENS, 32000);
 });
 
-test('OpenAI-compatible payload carries the resolved output limit', async (t) => {
+test('OpenAI-compatible payload carries 32000 unless a caller sets its own limit', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   const bodies = [];
@@ -32,22 +20,36 @@ test('OpenAI-compatible payload carries the resolved output limit', async (t) =>
     return Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
   };
   const base = { apiKey: 'k', messages: [{ role: 'user', content: 'hi' }], maxRetries: 0 };
-  await createChatCompletion({ ...base, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', maxTokens: 32000 });
-  await createChatCompletion({ ...base, baseUrl: 'https://api.openai.com/v1', model: 'gpt-x', maxTokens: 4000 });
-  await createChatCompletion({ ...base, baseUrl: 'https://gw.example/v1', model: 'm' });
-  await createChatCompletion({ ...base, baseUrl: 'https://gw.example/v1', model: 'm', maxTokens: 999, payloadExtras: { max_tokens: 256 } });
+  await createChatCompletion({ ...base, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' });
+  await createChatCompletion({ ...base, baseUrl: 'https://gw.example/v1', model: 'some-unknown-model' });
+  await createChatCompletion({ ...base, baseUrl: 'https://api.openai.com/v1', model: 'gpt-x' });
+  await createChatCompletion({ ...base, baseUrl: 'https://gw.example/v1', model: 'm', maxTokens: 256 });
+  await createChatCompletion({ ...base, baseUrl: 'https://gw.example/v1', model: 'm', payloadExtras: { max_tokens: 4096 } });
   assert.equal(bodies[0].body.max_tokens, 32000);
-  assert.equal(bodies[1].body.max_completion_tokens, 4000);
-  assert.equal(bodies[1].body.max_tokens, undefined);
+  assert.equal(bodies[1].body.max_tokens, 32000);
+  assert.equal(bodies[2].body.max_completion_tokens, 32000);
   assert.equal('max_tokens' in bodies[2].body, false);
   assert.equal(bodies[3].body.max_tokens, 256);
+  assert.equal(bodies[4].body.max_tokens, 4096);
 
   globalThis.fetch = async () => new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
     status: 200, headers: { 'content-type': 'text/event-stream' },
   });
   let streamed;
-  await createChatCompletionStream({ ...base, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', maxTokens: 32000, onPayloadPrepared: (p) => { streamed = p; } });
+  await createChatCompletionStream({ ...base, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', onPayloadPrepared: (p) => { streamed = p; } });
   assert.equal(streamed.max_tokens, 32000);
+});
+
+test('Anthropic payload defaults to 32000 as well', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  let body;
+  globalThis.fetch = async (_url, options) => {
+    body = JSON.parse(options.body);
+    return Response.json({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+  };
+  await createAnthropicCompletion({ baseUrl: 'https://api.anthropic.com', apiKey: 'k', model: 'claude-x', messages: [{ role: 'user', content: 'hi' }], maxRetries: 0 });
+  assert.equal(body.max_tokens, 32000);
 });
 
 function writeRuntime(writes) {

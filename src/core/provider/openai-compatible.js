@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_OUTPUT_TOKENS } from './output-limit.js';
 import { fetchWithRetry } from './fetch-with-retry.js';
 import {
   modelUsesFixedKimiSampling,
@@ -401,7 +402,7 @@ export async function createChatCompletion({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
-  maxTokens,
+  maxTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   timeoutMs = 1800000,
   maxRetries = 2,
   signal: externalSignal,
@@ -467,7 +468,7 @@ export async function createChatCompletionStream({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
-  maxTokens,
+  maxTokens = DEFAULT_MAX_OUTPUT_TOKENS,
   onTextDelta,
   onReasoningDelta,
   onToolCallDelta,

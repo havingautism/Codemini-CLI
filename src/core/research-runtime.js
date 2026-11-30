@@ -20,7 +20,6 @@ import {
 import { normalizeGeneratedSessionTitle } from './session-title.js';
 import { getReplyLanguageName } from './reply-language.js';
 import { cleanupResearchSessionArtifacts } from './research-artifacts.js';
-import { resolveMaxOutputTokens } from './provider/output-limit.js';
 
 const activeRuns = new Map();
 
@@ -59,7 +58,6 @@ function makeCompletionFn(config, onEvent, { reasoningOff = false } = {}) {
         }),
       timeoutMs: config.gateway.timeout_ms || 1800000,
       maxRetries: config.gateway.max_retries ?? 2,
-      maxTokens: resolveMaxOutputTokens({ config, model, sdkProvider: config.sdk?.provider }),
       onTextDelta: (delta) => {
         startAssistantStream();
         onEvent?.({ type: 'assistant:delta', text: delta });
