@@ -77,7 +77,9 @@ const DEFAULT_CONFIG = {
     incomplete_retries: 3,
     // Same tool + identical arguments 3 times in a row (opencode doom_loop):
     // ask | allow | deny. Without a person to ask, "ask" refuses the call.
+    // Deprecated fallback: prefer permission.doom_loop.
     doom_loop: 'ask',
+    // Compatibility allow-list for read tools. Deprecated: prefer a permission block.
     always_allow_tools: [
       'read',
       'search_code',
@@ -292,6 +294,39 @@ function deepMerge(base, extra, keyPath = []) {
   return out;
 }
 
+
+const PERMISSION_EFFECTS = new Set(['ask', 'allow', 'deny']);
+
+function normalizePermissionValue(value) {
+  if (typeof value === 'string') {
+    const effect = value.trim().toLowerCase();
+    return PERMISSION_EFFECTS.has(effect) ? effect : undefined;
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      const effect = String(item || '').trim().toLowerCase();
+      if (PERMISSION_EFFECTS.has(effect)) out[key] = effect;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+  return undefined;
+}
+
+function normalizePermissionConfig(permission) {
+  if (permission == null) return undefined;
+  if (Array.isArray(permission)) {
+    return permission.filter((rule) => rule && typeof rule === 'object');
+  }
+  if (typeof permission !== 'object') return undefined;
+  const out = {};
+  for (const [key, value] of Object.entries(permission)) {
+    const normalized = normalizePermissionValue(value);
+    if (normalized !== undefined) out[key] = normalized;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function uniqueStrings(items = []) {
   const out = [];
   const seen = new Set();
@@ -371,12 +406,20 @@ function normalizePolicyLists(config) {
   const rawApprovalMode = String(next.execution.approval_mode || '').toLowerCase().replace(/-/g, '_');
   next.execution.mode = rawExecutionMode === 'spec'
     ? 'plan'
-    : (['normal', 'plan', 'crew'].includes(rawExecutionMode) ? rawExecutionMode : 'normal');
+    : (['explore_plan', 'explore-plan'].includes(rawExecutionMode)
+      ? 'planning'
+      : (['normal', 'plan', 'crew', 'planning'].includes(rawExecutionMode) ? rawExecutionMode : 'normal'));
   next.execution.approval_mode = ['review', 'auto', 'full_access'].includes(rawApprovalMode)
     ? rawApprovalMode
     : 'review';
   const rawDoomLoop = String(next.execution.doom_loop ?? 'ask').trim().toLowerCase();
   next.execution.doom_loop = ['ask', 'allow', 'deny'].includes(rawDoomLoop) ? rawDoomLoop : 'ask';
+  if (next.permission != null) {
+    next.permission = normalizePermissionConfig(next.permission);
+  }
+  if (Array.isArray(next.permissions)) {
+    next.permissions = next.permissions.filter((rule) => rule && typeof rule === 'object');
+  }
   delete next.execution.plan_execution_model;
   const rawTools = Array.isArray(next.execution.always_allow_tools)
     ? next.execution.always_allow_tools

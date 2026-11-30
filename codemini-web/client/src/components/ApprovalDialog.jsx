@@ -366,6 +366,13 @@ export function ApprovalDialog({ request, open, onDecision }) {
                   {t('approvalFeedback')}
                 </Button>
                 <Button
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_ALWAYS)}
+                >
+                  {t('approveAlways')}
+                </Button>
+                <Button
                   disabled={submitting}
                   onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_APPROVE)}
                 >

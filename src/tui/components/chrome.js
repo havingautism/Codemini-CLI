@@ -213,11 +213,12 @@ export class ApprovalDialog {
     this.request = request;
     this.copy = copy;
     this.list = new SelectList([
-      { value: 'approve', label: copy.approve, description: copy.approveDescription },
+      { value: 'once', label: copy.approve, description: copy.approveDescription },
+      { value: 'always', label: copy.approveAlways, description: copy.approveAlwaysDescription },
       { value: 'reject', label: copy.reject, description: copy.rejectDescription }
-    ], 2, selectTheme);
-    this.list.onSelect = (item) => onDecision(item.value === 'approve');
-    this.list.onCancel = () => onDecision(false);
+    ], 3, selectTheme);
+    this.list.onSelect = (item) => onDecision(item.value);
+    this.list.onCancel = () => onDecision('reject');
   }
 
   invalidate() { this.list.invalidate(); }

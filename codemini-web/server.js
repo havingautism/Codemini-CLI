@@ -832,7 +832,7 @@ const TERMINAL_RUNTIME_STATUSES = new Set([
   "interrupted",
   "idle",
 ]);
-const APPROVAL_ACTION_NAMES = new Set(["approval.approve", "approval.reject"]);
+const APPROVAL_ACTION_NAMES = new Set(["approval.approve", "approval.always", "approval.reject"]);
 
 function matchesEmptySessionProject(session, projectDir) {
   if (isGeneralProjectDir(projectDir)) {
@@ -1565,7 +1565,7 @@ export function createWebRuntimeApi({
           return true;
         }
         if (APPROVAL_ACTION_NAMES.has(body.name)) {
-          const approved = body.name === "approval.approve";
+          const approved = body.name === "approval.approve" || body.name === "approval.always";
           if (
             TERMINAL_RUNTIME_STATUSES.has(status) &&
             clearStaleApprovalInteraction(bridge, requestId, approved)

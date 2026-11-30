@@ -134,6 +134,7 @@ export const zh = {
 
   terminalReviewFallback: "需要你确认这条命令。",
   terminalApproveOnce: "仅本次允许",
+  terminalApproveAlways: "始终允许",
   terminalDeny: "拒绝",
   terminalReviewedCommand: "提交完整命令进行审核",
   terminalReviewNetwork: "审核本次命令的联网权限",
@@ -186,7 +187,8 @@ export const zh = {
 
   // Approval
   approveTitle: "确认操作",
-  approve: "允许",
+  approve: "仅本次允许",
+  approveAlways: "始终允许",
   deny: "拒绝",
   approvalFeedback: "其他…",
   approvalFeedbackPrompt: "希望 Codemini 改为怎么做？",

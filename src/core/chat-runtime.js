@@ -36,6 +36,7 @@ import {
   packageProfileArmEntry,
 } from './hook-profiles.js';
 import { runAgentLoop } from './agent-loop.js';
+import { appendSavedPermissions, loadSavedPermissions } from './permission/saved.js';
 import { withTokenUsageSession, getTokenUsageSession } from './token-usage-context.js';
 import { resolveJevReviewConnection } from './jev-command-review.js';
 import { createToolResultStore } from './tool-result-store.js';
@@ -245,13 +246,18 @@ export function peekPendingApproval(state, requestId = null) {
 
 export function resolvePendingApproval(state, requestId, decision = {}) {
   const request = takePendingApproval(state, requestId);
+  const always = decision?.always === true || decision?.reply === 'always';
+  const approved = decision?.approved === true || always;
   request.resolve({
-    approved: decision?.approved === true,
-    ...(decision?.approved === true ? {} : { reason: String(decision?.reason || '') })
+    approved,
+    always,
+    reply: always ? 'always' : approved ? 'once' : 'reject',
+    ...(approved ? {} : { reason: String(decision?.reason || '') })
   });
   return {
     type: 'approval',
-    approved: decision?.approved === true,
+    approved,
+    always,
     requestId
   };
 }
@@ -491,8 +497,9 @@ export const EXECUTION_MODE_TOOL_POLICY = {
 };
 
 export function normalizeExecutionMode(mode) {
-  const normalized = String(mode || 'normal').toLowerCase();
+  const normalized = String(mode || 'normal').toLowerCase().replace(/_/g, '-');
   if (normalized === 'crew') return 'crew';
+  if (['planning', 'explore-plan'].includes(normalized)) return 'planning';
   if (['spec', 'plan', 'code', 'coding'].includes(normalized)) return 'plan';
   if (['normal', 'daily'].includes(normalized)) return 'normal';
   return 'normal';
@@ -4623,6 +4630,8 @@ async function askModelInSession({
   persistSession = true,
   executionMode,
   alwaysAllowTools,
+  sessionAllows = [],
+  persistAlwaysAllow = null,
   signal,
   allowedTools,
   requestUserInput,
@@ -5985,16 +5994,12 @@ async function askModelInSession({
   const nonDuplicateFilteredDeferred = Object.fromEntries(
     Object.entries(filteredDeferred).filter(([name]) => !activeDefinitionNames.has(name)),
   );
-  const modePolicyTools = EXECUTION_MODE_TOOL_POLICY[normalizedExecutionMode];
-  const effectiveAlwaysAllowTools = Array.isArray(modePolicyTools)
-    ? [
-        ...modePolicyTools,
-        ...(typeof requestUserInput === 'function' ? ['request_user_input'] : [])
-      ]
-    : [
-        ...(alwaysAllowTools || config.execution?.always_allow_tools || ['run', 'read']),
-        ...(typeof requestUserInput === 'function' ? ['request_user_input'] : [])
-      ];
+  // Always-allow is a compatibility overlay only. Coding/plan mode no longer
+  // dumps its entire tool list (including write/run) into an implicit allow.
+  const effectiveAlwaysAllowTools = [
+    ...(alwaysAllowTools || config.execution?.always_allow_tools || ['read', 'search_code']),
+    ...(typeof requestUserInput === 'function' ? ['request_user_input'] : [])
+  ];
 
   const modelSourceMessages = compacted ?? session.messages;
   const currentTurnUserIndex = initialMessagesOverride
@@ -6446,6 +6451,10 @@ async function askModelInSession({
         workspaceHasGit: Boolean(config?.runtime?.project_is_git)
       }),
       alwaysAllowTools: effectiveAlwaysAllowTools,
+      ...((bound) => ({
+        sessionAllows: bound.sessionAllows,
+        persistAlwaysAllow: bound.persistAlwaysAllow,
+      }))(getRuntimePermissions(workspaceRoot, sessionAllows, persistAlwaysAllow)),
       forbiddenTools,
       toolResultMaxChars: config.context?.tool_result_max_chars || 12000,
       toolResultStore,
@@ -7887,6 +7896,27 @@ function formatHistoryList({ currentSession, sessions }) {
   return lines.join('\n');
 }
 
+const runtimePermissionState = new Map();
+
+function bindRuntimePermissions(workspaceRoot, sessionAllows, persistAlwaysAllow) {
+  runtimePermissionState.set(path.resolve(workspaceRoot || process.cwd()), { sessionAllows, persistAlwaysAllow });
+}
+
+function unbindRuntimePermissions(workspaceRoot) {
+  runtimePermissionState.delete(path.resolve(workspaceRoot || process.cwd()));
+}
+
+function getRuntimePermissions(workspaceRoot, sessionAllows = [], persistAlwaysAllow = null) {
+  if (Array.isArray(sessionAllows) && sessionAllows.length) {
+    return { sessionAllows, persistAlwaysAllow };
+  }
+  const bound = runtimePermissionState.get(path.resolve(workspaceRoot || process.cwd()));
+  return {
+    sessionAllows: bound?.sessionAllows || (Array.isArray(sessionAllows) ? sessionAllows : []),
+    persistAlwaysAllow: persistAlwaysAllow || bound?.persistAlwaysAllow || null,
+  };
+}
+
 export async function createChatRuntime({
   session,
   config: initialConfig,
@@ -7900,6 +7930,26 @@ export async function createChatRuntime({
   if (session && typeof session === 'object') session.projectDir = root;
   let requestToolApprovalObserver = typeof requestToolApproval === 'function' ? requestToolApproval : null;
   const approvalRequestState = { current: null, byId: new Map() };
+  const sessionAllows = [];
+  let savedPermissionsLoaded = false;
+  const ensureSavedPermissions = async () => {
+    if (savedPermissionsLoaded) return sessionAllows;
+    savedPermissionsLoaded = true;
+    const loaded = await loadSavedPermissions(root);
+    for (const rule of loaded) sessionAllows.push(rule);
+    return sessionAllows;
+  };
+  const persistAlwaysAllow = async (rules = []) => {
+    await ensureSavedPermissions();
+    const additions = Array.isArray(rules) ? rules : [];
+    for (const rule of additions) {
+      const exists = sessionAllows.some((item) => item.action === rule.action && item.resource === rule.resource);
+      if (!exists) sessionAllows.push({ action: rule.action, resource: rule.resource, effect: 'allow' });
+    }
+    await appendSavedPermissions(root, additions).catch(() => {});
+  };
+  ensureSavedPermissions().catch(() => {});
+  bindRuntimePermissions(root, sessionAllows, persistAlwaysAllow);
   const activeRequestToolApproval = async (request) => {
     let resolveStructuredApproval;
     const structuredDecision = new Promise((resolve) => {
@@ -8577,7 +8627,7 @@ export async function createChatRuntime({
     nextConfig.runtime = {
       ...(nextConfig.runtime || {}),
       project_is_git: workspaceIsGit,
-      fileObservations
+      fileObservations,
     };
     return nextConfig;
   };
@@ -9506,7 +9556,12 @@ export async function createChatRuntime({
       [CHAT_ACTIONS.APPROVAL_APPROVE]: async () => resolvePendingApproval(
         approvalRequestState,
         payload.requestId,
-        { approved: true }
+        { approved: true, reply: 'once' }
+      ),
+      [CHAT_ACTIONS.APPROVAL_ALWAYS]: async () => resolvePendingApproval(
+        approvalRequestState,
+        payload.requestId,
+        { approved: true, always: true, reply: 'always' }
       ),
       [CHAT_ACTIONS.APPROVAL_REJECT]: async () => resolvePendingApproval(
         approvalRequestState,
@@ -9792,6 +9847,7 @@ export async function createChatRuntime({
       return { filePath };
     },
     dispose: async () => {
+      unbindRuntimePermissions(root);
       await titleCoordinator.dispose();
       onTitleUpdateCallback = null;
       onTitleStatusCallback = null;

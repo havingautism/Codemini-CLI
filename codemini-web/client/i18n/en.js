@@ -134,6 +134,7 @@ export const en = {
 
   terminalReviewFallback: "This command needs your approval.",
   terminalApproveOnce: "Allow once",
+  terminalApproveAlways: "Always allow",
   terminalDeny: "Deny",
   terminalReviewedCommand: "Submit a complete command for review",
   terminalReviewNetwork: "Review network access for this command",
@@ -183,7 +184,8 @@ export const en = {
   removeLoadedSkill: "Remove skill",
 
   approveTitle: "Confirm Action",
-  approve: "Approve",
+  approve: "Allow once",
+  approveAlways: "Always allow",
   deny: "Deny",
   approvalFeedback: "Other…",
   approvalFeedbackPrompt: "What should Codemini do instead?",

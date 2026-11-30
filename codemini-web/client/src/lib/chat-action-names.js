@@ -13,6 +13,7 @@ export const CHAT_ACTION_NAMES = Object.freeze({
   REFLECT_REVISE: "reflect.revise",
   REFLECT_REJECT: "reflect.reject",
   APPROVAL_APPROVE: "approval.approve",
+  APPROVAL_ALWAYS: "approval.always",
   APPROVAL_REJECT: "approval.reject",
 });
 
