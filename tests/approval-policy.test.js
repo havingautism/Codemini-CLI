@@ -137,7 +137,7 @@ test('sandbox escalation opens approval only in review and auto modes', () => {
   }
 });
 
-test('sandbox escalation gives the user LLM risk advice before approval', async () => {
+test('sandbox escalation still asks even when the command itself would be allowed', async () => {
   let completionIndex = 0;
   let approvalRequests = 0;
   let evaluatorCalls = 0;
@@ -188,7 +188,7 @@ test('sandbox escalation gives the user LLM risk advice before approval', async 
     alwaysAllowTools: ['run'],
     requestToolApproval: async (request) => {
       approvalRequests += 1;
-      assert.equal(request.arguments?._evaluation?.risk, 'medium');
+      assert.equal(request.approvalDetails?.permission?.effect, 'ask');
       return { approved: true };
     },
     skipAnalysisNudge: true,
@@ -197,7 +197,7 @@ test('sandbox escalation gives the user LLM risk advice before approval', async 
 
   assert.equal(result.text, 'done');
   assert.equal(approvalRequests, 1);
-  assert.equal(evaluatorCalls, 1);
+  assert.equal(evaluatorCalls, 0);
   assert.equal(hasSandboxEscalationApproval(handlerArgs), true);
 });
 
@@ -255,7 +255,7 @@ test('full access executes commands without review and does not widen active san
   }
 });
 
-test('auto reviews host commands as unconfined with and without Windows sandbox fallback', async () => {
+test('auto asks for non-routine host commands with and without Windows sandbox fallback', async () => {
   for (const enabled of process.platform === 'win32' ? [false, 'auto'] : [false]) {
     let completionCount = 0;
     let review;
@@ -287,13 +287,13 @@ test('auto reviews host commands as unconfined with and without Windows sandbox 
           review = actual;
           return { risk: 'low', recommendation: 'allow', failed: false };
         },
-        requestToolApproval: async () => assert.fail('low-risk Git command should not open a dialog'),
+        requestToolApproval: async (request) => {
+          assert.equal(request.approvalDetails?.permission?.effect, 'ask');
+          return { approved: true };
+        },
         toolHandlers: { Powershell: async () => { executionCount++; return { ok: true }; } },
       });
-      assert.equal(review?.sandbox?.enabled, false);
-      assert.equal(review?.sandbox?.mode, 'danger-full-access');
-      assert.equal(review?.sandbox?.network, 'allow-all');
-      if (process.platform === 'win32') assert.equal(review?.shell?.default, 'powershell');
+      assert.equal(review, undefined);
       assert.equal(executionCount, 1);
     } finally {
       __setSandboxProbeTestHooks(null);
@@ -621,7 +621,7 @@ test('approval grants one exact outside write without changing allowed_paths', a
   }
 });
 
-test('git auto mode executes low-risk allowed evaluations without manual review', async () => {
+test('git auto mode still asks for unknown commands that are not in the permission allow list', async () => {
   let completionIndex = 0;
   let approvalRequests = 0;
   let handlerArgs = null;
@@ -677,18 +677,18 @@ test('git auto mode executes low-risk allowed evaluations without manual review'
     alwaysAllowTools: ['run'],
     requestToolApproval: async () => {
       approvalRequests += 1;
-      return { approved: false };
+      return { approved: true };
     },
     skipAnalysisNudge: true,
     config,
   });
 
   assert.equal(result.text, 'done');
-  assert.equal(approvalRequests, 0);
-  assert.equal(hasRunCommandSafeModeApproval(handlerArgs), true);
+  assert.equal(approvalRequests, 1);
+  assert.ok(handlerArgs);
 });
 
-test('unconfined non-Git auto mode keeps potentially mutating shell commands behind manual approval', async () => {
+test('unconfined non-Git auto mode allows routine npm run commands and still asks for unknown ones', async () => {
   let completionIndex = 0;
   let approvalRequests = 0;
   let handlerCalled = false;
@@ -750,8 +750,8 @@ test('unconfined non-Git auto mode keeps potentially mutating shell commands beh
     config,
   });
 
-  assert.equal(approvalRequests, 1);
-  assert.equal(handlerCalled, false);
+  assert.equal(approvalRequests, 0);
+  assert.equal(handlerCalled, true);
 });
 
 test('sandbox shell approval follows the selected mode in a non-Git workspace', async (t) => {
@@ -759,15 +759,13 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
   t.after(() => __setSandboxProbeTestHooks(null));
   const low = { risk: 'low', recommendation: 'allow' };
   const cases = [
-    { name: 'low-risk allow runs', evaluation: low, executed: 1, approvals: 0, evaluations: 1 },
-    { name: 'medium risk allow runs', evaluation: { ...low, risk: 'medium' }, executed: 1, approvals: 0, evaluations: 1 },
-    { name: 'deny prompts', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 1, evaluations: 1 },
-    { name: 'known safe command skips the evaluator', command: 'echo hello', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
-    { name: 'review asks even for a known safe command in read-only mode', command: 'echo hello', mode: 'review', sandboxMode: 'read-only', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
-    { name: 'full access runs without review', command: 'echo hello', mode: 'full_access', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
-    { name: 'uncertain allow prompts', evaluation: { ...low, uncertain: true }, executed: 0, approvals: 1, evaluations: 1 },
-    { name: 'hard gate prompts', command: 'git push', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
-    { name: 'tool guard can still deny', evaluation: low, toolGuard: async () => ({ action: 'deny' }), executed: 0, approvals: 0, evaluations: 1 },
+    { name: 'unknown command asks', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
+    { name: 'recommendation deny no longer consults the LLM', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 1, evaluations: 0 },
+    { name: 'known safe command is allowed without the evaluator', command: 'git status', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
+    { name: 'review still asks for unknown commands in read-only mode', command: 'custom-inspect', mode: 'review', sandboxMode: 'read-only', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
+    { name: 'full access runs without review', command: 'git status', mode: 'full_access', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
+    { name: 'git push is denied by permission, not prompted', command: 'git push', evaluation: low, executed: 0, approvals: 0, evaluations: 0 },
+    { name: 'tool guard can still deny', command: 'git status', evaluation: low, toolGuard: async () => ({ action: 'deny' }), executed: 0, approvals: 0, evaluations: 0 },
   ];
 
   for (const sample of cases) {
@@ -820,7 +818,7 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
   }
 });
 
-test('LLM evaluator failures reach manual approval with an explicit failure reason', async () => {
+test('unknown commands ask for approval without consulting the LLM evaluator', async () => {
   let completionIndex = 0;
   let approvalRequest = null;
   const config = {
@@ -872,8 +870,10 @@ test('LLM evaluator failures reach manual approval with an explicit failure reas
     config,
   });
 
-  assert.equal(approvalRequest.arguments._evaluation.failed, true);
-  assert.equal(approvalRequest.arguments._evaluation.failureReason, 'evaluator_error');
+  assert.ok(approvalRequest);
+  assert.equal(approvalRequest.arguments?.command, 'custom-inspect');
+  assert.equal(approvalRequest.approvalDetails?.permission?.effect, 'ask');
+  assert.equal(approvalRequest.arguments?._evaluation, undefined);
 });
 
 test('plan sub-agent approval options inherit role tools and workspace git', () => {

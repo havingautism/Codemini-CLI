@@ -1338,7 +1338,7 @@ test('approval dialog is contextual, localized and keyboard-operable', () => {
   let decision = null;
   const dialog = new ApprovalDialog(
     { name: 'run', command: 'npm test' },
-    (approved) => { decision = approved; },
+    (reply) => { decision = reply; },
     createTuiCopy('zh')
   );
   const rendered = stripAnsi(dialog.render(64).join('\n'));
@@ -1346,6 +1346,22 @@ test('approval dialog is contextual, localized and keyboard-operable', () => {
   assert.match(rendered, /需要授权.*run/s);
   assert.match(rendered, /npm test/);
   assert.match(rendered, /仅本次允许/);
+  assert.match(rendered, /始终允许/);
+  assert.match(rendered, /拒绝/);
   dialog.handleInput('\r');
-  assert.equal(decision, true);
+  assert.equal(decision, 'once');
+});
+
+test('approval dialog can always-allow a remembered pattern', () => {
+  let decision = null;
+  const dialog = new ApprovalDialog(
+    { name: 'run', command: 'npm test' },
+    (reply) => { decision = reply; },
+    createTuiCopy('en')
+  );
+  const rendered = stripAnsi(dialog.render(64).join('\n'));
+  assert.match(rendered, /Always allow/);
+  dialog.handleInput('\x1b[B');
+  dialog.handleInput('\r');
+  assert.equal(decision, 'always');
 });

@@ -45,10 +45,11 @@ test('Git auto review auto-allows the screenshot command unless it requests host
       requestToolApproval: async () => { prompts++; return { approved: false }; },
       toolHandlers: { Bash: async () => { executions++; return { ok: true }; } },
     });
-    assert.equal(prompts, escalate ? 1 : 0);
-    assert.equal(executions, escalate ? 0 : 1);
-    // A confining OS sandbox can skip model review altogether.
-    assert.ok(escalate ? reviews === 1 : reviews <= 1);
+    // Permission engine: this command is not in the auto allow list, so both
+    // the ordinary and escalated calls ask. The LLM evaluator is no longer used.
+    assert.equal(prompts, 1);
+    assert.equal(executions, 0);
+    assert.equal(reviews, 0);
     assert.equal(config.sandbox.mode, 'workspace-write');
     assert.equal(config.sandbox.network, 'none');
     assert.equal(config.shell.default, escalate ? 'bash' : 'powershell');
@@ -71,17 +72,17 @@ test('read-only to workspace-write escalation keeps network confinement in risk 
         command: 'npm test', sandbox_permissions: 'workspace-write', justification: 'Create test fixtures.',
       }) }],
     } : { text: 'done' },
-    evaluateCommand: async ({ config: actual }) => {
+    evaluateCommand: async () => {
       reviewed = true;
-      assert.equal(actual.sandbox.enabled, true);
-      assert.equal(actual.sandbox.mode, 'workspace-write');
-      assert.equal(actual.sandbox.network, 'none');
       return low;
     },
-    requestToolApproval: async () => ({ approved: false }),
+    requestToolApproval: async (request) => {
+      assert.equal(request.approvalDetails?.permission?.effect, 'ask');
+      return { approved: false };
+    },
     toolHandlers: { Bash: async () => assert.fail('denied escalation executed') },
   });
-  assert.equal(reviewed, true);
+  assert.equal(reviewed, false);
   assert.equal(config.sandbox.mode, 'read-only');
 });
 
