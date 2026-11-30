@@ -13,7 +13,7 @@ function printHelp() {
 Usage:
   codemini [prompt] [--plain] [--model <name>] [--fast]
   codemini chat [prompt] [--plain] [--model <name>] [--fast]
-  codemini run <task> [--model <name>] [--fast]
+  codemini run <task> [--model <name>] [--fast] [--approval review|auto|full-access]
   codemini run --harness <role> <task> [--model <name>] [--fast]
   codemini run --pipeline <task> [--model <name>] [--fast]
   codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open]

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 import { shouldLlmReviewAsk, describeReviewedOperation, llmReviewAutoApproves } from '../src/core/permission/llm-review.js';
+import { parseRunArgs, applyRunApprovalMode, normalizeRunApprovalMode } from '../src/commands/run.js';
 import { EVAL_MAX_TOKENS } from '../src/core/command-evaluator.js';
 
 const baseConfig = {
@@ -220,4 +221,15 @@ test('coding mode in auto uses the same LLM review as daily mode', async () => {
 test('full_access never calls the LLM', async () => {
   const state = await drive({ calls: [sh('npm install lodash')], approvalMode: 'full_access', evaluate: async () => assert.fail('no LLM') });
   assert.equal(state.executed.length, 1);
+});
+
+test('codemini run --approval overrides the configured approval mode', () => {
+  assert.equal(parseRunArgs(['list', 'files']).approvalMode, null);
+  assert.equal(parseRunArgs(['--approval', 'auto', 'list', 'files']).approvalMode, 'auto');
+  assert.equal(parseRunArgs(['--approval', 'full-access', 'x']).approvalMode, 'full_access');
+  assert.equal(parseRunArgs(['--approval=review', 'x']).task, 'x');
+  assert.throws(() => normalizeRunApprovalMode('yolo'), /Unknown --approval mode/);
+  const config = { execution: { approval_mode: 'review', mode: 'code' } };
+  assert.deepEqual(applyRunApprovalMode(config, 'auto').execution, { approval_mode: 'auto', mode: 'code' });
+  assert.equal(applyRunApprovalMode(config, null), config);
 });
