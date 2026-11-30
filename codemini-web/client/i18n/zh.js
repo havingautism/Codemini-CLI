@@ -1025,7 +1025,7 @@ export const zh = {
   replyLanguageEn: "English",
   settingsUnsavedChanges: "有未保存的更改",
   approvalModeHelp:
-    "「审阅」对每条 Shell 命令（包括 git status 等只读命令）以及编辑、删除、网页抓取都要确认。「自动」直接执行已知安全与常规命令，其余交给你确认。「完全访问」在所选沙箱权限内跳过确认。git push 等破坏性前缀仍会被拒绝。",
+    "「审阅」对每条 Shell 命令（包括 git status 等只读命令）以及编辑、删除、网页抓取都要确认。「自动」直接执行已知安全与常规命令，其余由模型评审：低、中风险自动放行，高风险或评审失败时交给你确认。「审阅」和「自动」下 git push 等破坏性前缀仍会被拒绝。「完全访问」在所选沙箱权限内跳过确认。",
   sandboxModeHelp:
     "只读：命令无法写盘。工作区可写：可写当前工作区。危险完全访问：关闭沙箱，命令在本机运行。macOS 使用 Seatbelt，Linux 使用 Landlock 或 bubblewrap，Windows 使用系统沙箱（需一次性 windows-install）。",
 
@@ -1142,7 +1142,7 @@ export const zh = {
   reviewMode: "审阅",
   reviewModeDesc: "沙箱内每条 Shell 命令都需确认",
   autoMode: "自动",
-  autoModeDesc: "已知安全与常规命令直接执行，其余需确认",
+  autoModeDesc: "其他命令由模型评审，低中风险放行，高风险需确认",
   fullAccessMode: "完全访问",
   fullAccessModeDesc: "跳过命令审阅，执行仍受所选沙箱权限约束。",
   sandboxMode: "沙箱",

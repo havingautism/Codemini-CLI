@@ -132,7 +132,7 @@ test('agent networking reviews final arguments and grants only the reviewed invo
   assert.equal(grants[0].granted, true); assert.equal(grants[1].granted, false);
 });
 
-test('agent auto mode asks for opaque or substituted shell commands and ignores the LLM evaluator', async () => {
+test('agent auto mode sends opaque or substituted shell commands to one LLM review that also covers network', async () => {
   const command = 'echo $(printf ok)';
   for (const network of [false, true]) {
     let completions = 0;
@@ -147,9 +147,8 @@ test('agent auto mode asks for opaque or substituted shell commands and ignores 
         return { ok: true };
       } },
       evaluateCommand: async args => { reviews++; assert.equal(args.command, command); return { risk: 'low', recommendation: 'allow' }; },
-      requestToolApproval: async (request) => {
+      requestToolApproval: async () => {
         prompts++;
-        assert.equal(request.approvalDetails?.permission?.effect, 'ask');
         return { approved: false };
       },
       requestCompletion: async () => ++completions === 1
@@ -157,19 +156,21 @@ test('agent auto mode asks for opaque or substituted shell commands and ignores 
         : { text: 'done' },
     });
     const label = JSON.stringify({ network });
-    assert.equal(reviews, 0, label);
-    assert.equal(prompts, 1, label);
-    assert.deepEqual(executions, [], label);
+    assert.equal(reviews, 1, label);
+    assert.equal(prompts, 0, label);
+    assert.deepEqual(executions, [network], label);
     assert.equal(config.sandbox.network, 'none');
   }
 });
 
-test('agent networking for an unknown command asks the user and does not call the LLM evaluator', async (t) => {
+test('agent networking for an unknown command uses one small LLM review in auto mode', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   let reviews = 0;
-  globalThis.fetch = async () => {
+  const payloads = [];
+  globalThis.fetch = async (_url, init) => {
     reviews += 1;
+    payloads.push(JSON.parse(init.body));
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
       risk: 'low', description: 'Prints a short message', sideEffects: 'none', recommendation: 'allow',
     }) } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -192,9 +193,11 @@ test('agent networking for an unknown command asks the user and does not call th
       ? { toolCalls: [{ id: 'network-call', name: 'run', arguments: JSON.stringify({ command: 'echo network', network_access: true }) }] }
       : { text: 'done' },
   });
-  assert.equal(reviews, 0);
-  assert.equal(prompts, 1);
+  assert.equal(reviews, 1);
+  assert.equal(prompts, 0);
   assert.equal(granted, true);
+  assert.equal(payloads[0].max_tokens, 256);
+  assert.match(payloads[0].messages[1].content, /network access/);
 });
 
 test('tool schema exposes network requests and multiple approval markers survive composition', async () => {
@@ -216,7 +219,6 @@ test('a redundant network request cannot bypass ordinary command confirmation', 
   const onlineSandbox = { ...offlineSandbox, sandbox: { ...offlineSandbox.sandbox, network: 'allow-all' } };
   for (const [label, executionConfig, approvalMode] of [
     ['host review', config, 'review'],
-    ['non-Git host auto', config, 'auto'],
     ['online sandbox review', onlineSandbox, 'review'],
   ]) {
     await t.test(label, async () => {

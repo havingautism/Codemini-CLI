@@ -42,6 +42,7 @@ import {
   permissionErrorMessage,
   resolveToolPermission,
 } from './permission/index.js';
+import { reviewAskWithLlm, shouldLlmReviewAsk } from './permission/llm-review.js';
 import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
 import {
   inspectOutsideWorkspaceMutation,
@@ -571,6 +572,8 @@ export function resolveDoomLoopPolicy(config = {}) {
   const value = String(raw).trim().toLowerCase();
   return DOOM_LOOP_POLICIES.has(value) ? value : 'ask';
 }
+
+const NETWORK_REVIEW_CAPABILITY = 'shell command with network access for this command and its child processes only';
 
 function isAlwaysPermissionDecision(decision) {
   return decision?.always === true || decision?.reply === 'always';
@@ -1372,7 +1375,48 @@ export async function runAgentLoop({
         continue;
       }
       const needsApproval = permissionDecision.effect === 'ask';
-      if (needsApproval) {
+      // approval_mode=auto: ask the command evaluator before a person.
+      // Rule allows (session "always allow", user config) never get here.
+      let llmApproved = false;
+      let llmReview = null;
+      // One review covers a requested network grant too, so a networked
+      // command costs a single evaluator call.
+      const llmReviewCoversNetwork = sandboxNetworkNeedsGrant && isShellToolName(toolName)
+        && approvalArgs?.network_access === true;
+      if (needsApproval && shouldLlmReviewAsk({
+        approvalMode: normalizedApprovalMode,
+        decision: permissionDecision,
+        isSandboxEscalation,
+        outsideWorkspace: Boolean(outsideWorkspaceApproval),
+      }) && !preflightErrorContent) {
+        const evaluateFn = typeof evaluateCommand === 'function'
+          ? evaluateCommand
+          : (await import('./command-evaluator.js')).evaluateCommandWithLLM;
+        llmReview = await reviewAskWithLlm({
+          evaluate: evaluateFn,
+          toolName,
+          args: approvalArgs,
+          action: permissionDecision.action,
+          config: shellReviewConfig,
+          workspaceRoot,
+          ...(llmReviewCoversNetwork ? { capability: NETWORK_REVIEW_CAPABILITY } : {}),
+          signal,
+        });
+        onEvent?.({
+          type: 'access:review',
+          name: toolName,
+          id: call.id,
+          command: llmReview.command,
+          evaluation: llmReview.evaluation,
+          autoApproved: llmReview.autoApproved,
+        });
+        if (llmReview.autoApproved) {
+          llmApproved = true;
+        } else if (isShellToolName(toolName)) {
+          approvalArgs = { ...approvalArgs, _risk: llmReview.risk, _evaluation: llmReview.evaluation };
+        }
+      }
+      if (needsApproval && !llmApproved) {
         approved = false;
         if (toolName === 'delete') {
           try {
@@ -1422,6 +1466,7 @@ export async function runAgentLoop({
                 ? normalApprovalDetails
                 : {}),
               ...(outsideWorkspaceApproval ? { outsideWorkspaceMutation: outsideWorkspaceApproval } : {}),
+              ...(llmReview ? { risk: llmReview.risk, evaluation: llmReview.evaluation } : {}),
               permission: permissionDetails,
             }
           });
@@ -1461,9 +1506,9 @@ export async function runAgentLoop({
           approvalReason = String(guard.reason || guard.action);
         }
       }
-      // The permission decision (rule or a person) is the approval for
-      // safe-mode soft blocks such as "command not in allowlist"; without the
-      // marker the run tool would still refuse the command.
+      // The permission decision (rule, LLM review, or a person) is the
+      // approval for safe-mode soft blocks such as "command not in allowlist";
+      // without the marker the run tool would still refuse the command.
       if (approved && isShellToolName(toolName) && policyCheck.allowed === false) {
         approvalArgs = markRunCommandSafeModeApproved(approvalArgs);
       }
@@ -1471,7 +1516,9 @@ export async function runAgentLoop({
         approved,
         args: approvalArgs,
         reason: approvalReason,
-        userApproved: Boolean(approved && needsApproval),
+        userApproved: Boolean(approved && needsApproval && !llmApproved),
+        llmApproved,
+        llmApprovedNetwork: Boolean(llmApproved && llmReviewCoversNetwork),
       });
     }
 
@@ -1717,6 +1764,7 @@ export async function runAgentLoop({
       if (sandboxNetworkNeedsGrant && isShellToolName(toolName)
           && effectiveArgs?.network_access === true && !approvedHostEscalation) {
         let networkDecision;
+        let networkLlmReview = null;
         if (skipReview) {
           networkDecision = {
             approved: false,
@@ -1724,6 +1772,23 @@ export async function runAgentLoop({
           };
         } else if (approvalState.userApproved) {
           // The user already approved this tool call, including network_access in the args.
+          networkDecision = { approved: true };
+        } else if (approvalState.llmApprovedNetwork) {
+          // The auto-mode LLM review already covered network access for this call.
+          networkDecision = { approved: true };
+        } else if (normalizedApprovalMode === 'auto' && (networkLlmReview = await reviewAskWithLlm({
+          evaluate: typeof evaluateCommand === 'function'
+            ? evaluateCommand
+            : (await import('./command-evaluator.js')).evaluateCommandWithLLM,
+          toolName,
+          args: effectiveArgs,
+          action: 'shell',
+          config: shellReviewConfig,
+          workspaceRoot,
+          capability: NETWORK_REVIEW_CAPABILITY,
+          signal,
+        })).autoApproved) {
+          onEvent?.({ type: 'access:review', name: toolName, id: call.id, command: networkLlmReview.command, evaluation: networkLlmReview.evaluation, autoApproved: true, network: true });
           networkDecision = { approved: true };
         } else if (typeof requestToolApproval === 'function') {
           const decision = await requestToolApproval({
@@ -1735,6 +1800,7 @@ export async function runAgentLoop({
               capability: 'Network access for this command and its child processes only',
             },
             approvalDetails: {
+              ...(networkLlmReview ? { risk: networkLlmReview.risk, evaluation: networkLlmReview.evaluation } : {}),
               permission: {
                 action: 'shell',
                 effect: 'ask',

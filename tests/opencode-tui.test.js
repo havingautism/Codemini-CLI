@@ -1365,3 +1365,28 @@ test('approval dialog can always-allow a remembered pattern', () => {
   dialog.handleInput('\r');
   assert.equal(decision, 'always');
 });
+
+test('approval dialog shows the auto-mode LLM risk and reason next to once / always', () => {
+  const dialog = new ApprovalDialog(
+    {
+      name: 'run',
+      command: 'rm -rf node_modules',
+      approvalDetails: { risk: 'high', evaluation: { risk: 'high', recommendation: 'deny', description: '递归删除依赖目录', sideEffects: '需要重新安装' } },
+    },
+    () => {},
+    createTuiCopy('zh')
+  );
+  const rendered = stripAnsi(dialog.render(80).join('\n'));
+  assert.match(rendered, /风险: 高 · 递归删除依赖目录 · 需要重新安装/);
+  assert.match(rendered, /仅本次允许/);
+  assert.match(rendered, /始终允许/);
+
+  const failed = new ApprovalDialog(
+    { name: 'run', command: 'x', approvalDetails: { evaluation: { failed: true, failureReason: 'timeout' } } },
+    () => {},
+    createTuiCopy('en')
+  );
+  assert.match(stripAnsi(failed.render(80).join('\n')), /LLM review failed; decide manually/);
+  const plain = new ApprovalDialog({ name: 'run', command: 'x' }, () => {}, createTuiCopy('en'));
+  assert.doesNotMatch(stripAnsi(plain.render(80).join('\n')), /Risk:/);
+});

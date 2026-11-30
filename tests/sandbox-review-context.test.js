@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 import { getBuiltinTools } from '../src/core/tools.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
+import { resolveShellContext } from '../src/core/shell-profile.js';
 
 const command = 'node --test tests/write-tool-contract.test.js 2>&1 | Select-Object -Last 15';
 const low = { risk: 'low', recommendation: 'allow', failed: false };
@@ -38,18 +39,19 @@ test('Git auto review auto-allows the screenshot command unless it requests host
         assert.equal(reviewed.sandbox.enabled, !escalate);
         assert.equal(reviewed.sandbox.mode, escalate ? 'danger-full-access' : 'workspace-write');
         assert.equal(reviewed.sandbox.network, escalate ? 'allow-all' : 'none');
-        assert.equal(reviewed.shell.default, process.platform === 'win32' ? 'powershell' : 'bash');
+        // The shell the command will really run under (pwsh may be installed on Linux).
+        assert.equal(reviewed.shell.default, resolveShellContext(config, { cwd: process.cwd() }).shell);
         if (escalate) assert.match(capability, /Sandbox escalation.*Run tests on the host/);
         return low;
       },
       requestToolApproval: async () => { prompts++; return { approved: false }; },
       toolHandlers: { Bash: async () => { executions++; return { ok: true }; } },
     });
-    // Permission engine: this command is not in the auto allow list, so both
-    // the ordinary and escalated calls ask. The LLM evaluator is no longer used.
-    assert.equal(prompts, 1);
-    assert.equal(executions, 0);
-    assert.equal(reviews, 0);
+    // Auto: the ordinary call is not in the allow list, so the LLM reviews it
+    // and a low-risk verdict runs it. Host escalation stays a human decision.
+    assert.equal(prompts, escalate ? 1 : 0);
+    assert.equal(executions, escalate ? 0 : 1);
+    assert.equal(reviews, escalate ? 0 : 1);
     assert.equal(config.sandbox.mode, 'workspace-write');
     assert.equal(config.sandbox.network, 'none');
     assert.equal(config.shell.default, escalate ? 'bash' : 'powershell');

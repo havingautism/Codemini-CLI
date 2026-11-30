@@ -255,7 +255,7 @@ test('full access executes commands without review and does not widen active san
   }
 });
 
-test('auto asks for non-routine host commands with and without Windows sandbox fallback', async () => {
+test('auto sends non-routine host commands to the LLM review with and without Windows sandbox fallback', async () => {
   for (const enabled of process.platform === 'win32' ? [false, 'auto'] : [false]) {
     let completionCount = 0;
     let review;
@@ -287,13 +287,10 @@ test('auto asks for non-routine host commands with and without Windows sandbox f
           review = actual;
           return { risk: 'low', recommendation: 'allow', failed: false };
         },
-        requestToolApproval: async (request) => {
-          assert.equal(request.approvalDetails?.permission?.effect, 'ask');
-          return { approved: true };
-        },
+        requestToolApproval: async () => assert.fail('a low-risk verdict needs no prompt'),
         toolHandlers: { Powershell: async () => { executionCount++; return { ok: true }; } },
       });
-      assert.equal(review, undefined);
+      assert.ok(review, 'the LLM reviewed the command');
       assert.equal(executionCount, 1);
     } finally {
       __setSandboxProbeTestHooks(null);
@@ -621,7 +618,7 @@ test('approval grants one exact outside write without changing allowed_paths', a
   }
 });
 
-test('git auto mode still asks for unknown commands that are not in the permission allow list', async () => {
+test('git auto mode lets the LLM approve a low-risk command that is not in the permission allow list', async () => {
   let completionIndex = 0;
   let approvalRequests = 0;
   let handlerArgs = null;
@@ -684,8 +681,9 @@ test('git auto mode still asks for unknown commands that are not in the permissi
   });
 
   assert.equal(result.text, 'done');
-  assert.equal(approvalRequests, 1);
+  assert.equal(approvalRequests, 0);
   assert.ok(handlerArgs);
+  assert.equal(hasRunCommandSafeModeApproval(handlerArgs), true);
 });
 
 test('unconfined non-Git auto mode allows routine npm run commands and still asks for unknown ones', async () => {
@@ -759,8 +757,10 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
   t.after(() => __setSandboxProbeTestHooks(null));
   const low = { risk: 'low', recommendation: 'allow' };
   const cases = [
-    { name: 'unknown command asks', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
-    { name: 'recommendation deny no longer consults the LLM', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 1, evaluations: 0 },
+    { name: 'unknown command is approved by a low-risk LLM verdict', evaluation: low, executed: 1, approvals: 0, evaluations: 1 },
+    { name: 'medium risk is approved too', evaluation: { risk: 'medium', recommendation: 'allow' }, executed: 1, approvals: 0, evaluations: 1 },
+    { name: 'recommendation deny goes to a person', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 1, evaluations: 1 },
+    { name: 'high risk goes to a person', evaluation: { risk: 'high', recommendation: 'allow' }, executed: 0, approvals: 1, evaluations: 1 },
     { name: 'known safe command is allowed without the evaluator', command: 'git status', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
     { name: 'review still asks for unknown commands in read-only mode', command: 'custom-inspect', mode: 'review', sandboxMode: 'read-only', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
     { name: 'full access runs without review', command: 'git status', mode: 'full_access', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
@@ -818,7 +818,7 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
   }
 });
 
-test('unknown commands ask for approval without consulting the LLM evaluator', async () => {
+test('an LLM review failure falls back to a person with the failure attached', async () => {
   let completionIndex = 0;
   let approvalRequest = null;
   const config = {
@@ -873,7 +873,8 @@ test('unknown commands ask for approval without consulting the LLM evaluator', a
   assert.ok(approvalRequest);
   assert.equal(approvalRequest.arguments?.command, 'custom-inspect');
   assert.equal(approvalRequest.approvalDetails?.permission?.effect, 'ask');
-  assert.equal(approvalRequest.arguments?._evaluation, undefined);
+  assert.equal(approvalRequest.arguments?._evaluation?.failed, true);
+  assert.equal(approvalRequest.approvalDetails?.evaluation?.failureReason, 'evaluator_error');
 });
 
 test('plan sub-agent approval options inherit role tools and workspace git', () => {

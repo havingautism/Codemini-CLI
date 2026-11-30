@@ -41,3 +41,10 @@ test('a person-approved command outside the safe-mode allowlist really runs', { 
   const output = await runCurl({ approvalMode: 'review', approver: async () => ({ approved: true }) });
   assert.match(output, /\[exit: 0\]/, output.slice(0, 200));
 });
+
+test('an LLM-approved command outside the safe-mode allowlist really runs in auto', { skip: !hasCurl && 'curl not installed' }, async () => {
+  let evaluations = 0;
+  const output = await runCurl({ approvalMode: 'auto', evaluate: async () => { evaluations++; return { risk: 'low', recommendation: 'allow' }; } });
+  assert.match(output, /\[exit: 0\]/, output.slice(0, 200));
+  assert.equal(evaluations, 1);
+});

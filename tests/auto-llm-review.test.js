@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { runAgentLoop } from '../src/core/agent-loop.js';
+import { shouldLlmReviewAsk, describeReviewedOperation, llmReviewAutoApproves } from '../src/core/permission/llm-review.js';
+import { EVAL_MAX_TOKENS } from '../src/core/command-evaluator.js';
+
+const baseConfig = {
+  memory: { enabled: false },
+  shell: { default: 'bash' },
+  sandbox: { enabled: false, network: 'allow-all' },
+  policy: { safe_mode: true, blocked_command_patterns: ['rm -rf /'] },
+};
+
+let workspace;
+test.before(async () => { workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-auto-llm-')); });
+test.after(async () => { await fs.rm(workspace, { recursive: true, force: true }); });
+
+const verdict = (risk, recommendation = 'allow') => async () => ({
+  risk, recommendation, description: `${risk} risk command`, sideEffects: 'none', failed: false,
+});
+
+async function drive({
+  calls,
+  approvalMode = 'auto',
+  executionMode = 'normal',
+  config = baseConfig,
+  evaluate = verdict('low'),
+  approver,
+  sessionAllows = [],
+}) {
+  const state = { evaluations: [], approvals: [], executed: [], results: [] };
+  let turn = 0;
+  const handler = (name) => async (args) => { state.executed.push({ name, args }); return { ok: true }; };
+  const result = await runAgentLoop({
+    systemPrompt: 'test',
+    userPrompt: 'test',
+    model: 'test-model',
+    workspaceRoot: workspace,
+    config,
+    approvalMode,
+    executionMode,
+    sessionAllows,
+    skipAnalysisNudge: true,
+    requestCompletion: async () => {
+      if (turn >= calls.length) return { text: 'done', toolCalls: [] };
+      const batch = calls[turn++];
+      return {
+        text: '',
+        toolCalls: (Array.isArray(batch) ? batch : [batch]).map((call, index) => ({
+          id: `call-${turn}-${index}`,
+          name: call.name || 'Bash',
+          arguments: JSON.stringify(call.args),
+          argumentsComplete: true,
+        })),
+      };
+    },
+    evaluateCommand: async (input) => { state.evaluations.push(input); return evaluate(input); },
+    toolHandlers: { Bash: handler('Bash'), web_fetch: handler('web_fetch') },
+    ...(approver ? {
+      requestToolApproval: async (request) => { state.approvals.push(request); return approver(request); },
+    } : {}),
+  });
+  state.result = result;
+  state.toolMessages = (result.messages || []).filter((m) => m.role === 'tool').map((m) => String(m.content || ''));
+  return state;
+}
+
+const sh = (command, extra = {}) => ({ args: { command, ...extra } });
+
+test('LLM review helpers: auto only, ask only, rule-settled calls skipped', () => {
+  const ask = { action: 'shell', effect: 'ask' };
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: ask }), true);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'review', decision: ask }), false);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'full_access', decision: ask }), false);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action: 'shell', effect: 'allow' } }), false);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action: 'shell', effect: 'deny' } }), false);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action: 'doom_loop', effect: 'ask' } }), false);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: ask, isSandboxEscalation: true }), false);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: ask, outsideWorkspace: true }), false);
+  for (const action of ['edit', 'delete', 'webfetch']) {
+    assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action, effect: 'ask' } }), true, action);
+  }
+  assert.equal(describeReviewedOperation('delete', { path: 'dist' }, 'delete').command, 'delete dist');
+  assert.equal(describeReviewedOperation('web_fetch', { url: 'https://x.dev' }, 'webfetch').command, 'fetch https://x.dev');
+  assert.equal(llmReviewAutoApproves({ risk: 'low', recommendation: 'allow' }), true);
+  assert.equal(llmReviewAutoApproves({ risk: 'medium', recommendation: 'allow' }), true);
+  assert.equal(llmReviewAutoApproves({ risk: 'high', recommendation: 'allow' }), false);
+  assert.equal(llmReviewAutoApproves({ risk: 'medium', recommendation: 'deny' }), false);
+  assert.equal(llmReviewAutoApproves({ risk: 'low', recommendation: 'allow', failed: true }), false);
+  assert.ok(EVAL_MAX_TOKENS <= 512);
+});
+
+test('1) hard denies never reach the LLM or a person', async () => {
+  for (const command of ['git push origin main', 'git reset --hard HEAD~1', 'sudo rm x', 'rm -rf /']) {
+    const state = await drive({ calls: [sh(command)], approver: async () => ({ approved: true }) });
+    assert.equal(state.evaluations.length, 0, command);
+    assert.equal(state.approvals.length, 0, command);
+    assert.equal(state.executed.length, 0, command);
+  }
+});
+
+test('2) session always-allow and user allow rules skip the LLM', async () => {
+  const session = await drive({
+    calls: [sh('npm install lodash')],
+    sessionAllows: [{ action: 'shell', resource: 'npm install *', effect: 'allow' }],
+  });
+  assert.equal(session.evaluations.length, 0);
+  assert.equal(session.executed.length, 1);
+
+  const user = await drive({
+    calls: [sh('npm install lodash')],
+    config: { ...baseConfig, permission: { bash: { '*': 'ask', 'npm install *': 'allow' } } },
+  });
+  assert.equal(user.evaluations.length, 0);
+  assert.equal(user.executed.length, 1);
+
+  const builtin = await drive({ calls: [sh('ls -la'), sh('npm test')] });
+  assert.equal(builtin.evaluations.length, 0, 'auto default allow-list needs no review');
+  assert.equal(builtin.executed.length, 2);
+});
+
+test('3) low and medium risk run without asking, also headless', async () => {
+  for (const risk of ['low', 'medium']) {
+    for (const approver of [async () => assert.fail('unexpected prompt'), null]) {
+      const state = await drive({ calls: [sh('npm install lodash')], evaluate: verdict(risk), approver: approver || undefined });
+      assert.equal(state.evaluations.length, 1, risk);
+      assert.equal(state.evaluations[0].command, 'npm install lodash');
+      assert.equal(state.approvals.length, 0, risk);
+      assert.equal(state.executed.length, 1, risk);
+    }
+  }
+});
+
+test('3) high risk asks with the LLM risk and reason; once and always both work', async () => {
+  const once = await drive({
+    calls: [sh('npm install lodash'), sh('npm install lodash')],
+    evaluate: verdict('high'),
+    approver: async () => ({ approved: true, reply: 'once' }),
+  });
+  assert.equal(once.approvals.length, 2, 'once does not remember');
+  assert.equal(once.evaluations.length, 2);
+  assert.equal(once.executed.length, 2);
+  const details = once.approvals[0].approvalDetails;
+  assert.equal(details.risk, 'high');
+  assert.equal(details.evaluation.description, 'high risk command');
+  assert.equal(details.permission.effect, 'ask');
+  assert.deepEqual(details.permission.saves, ['npm install *']);
+
+  const always = await drive({
+    calls: [sh('npm install lodash'), sh('npm install chalk')],
+    evaluate: verdict('high'),
+    approver: async () => ({ approved: true, always: true, reply: 'always' }),
+  });
+  assert.equal(always.approvals.length, 1, 'always remembers the prefix');
+  assert.equal(always.evaluations.length, 1, 'remembered prefix skips the LLM');
+  assert.equal(always.executed.length, 2);
+
+  const rejected = await drive({
+    calls: [sh('npm install lodash')],
+    evaluate: verdict('medium', 'deny'),
+    approver: async () => ({ approved: false, reply: 'reject' }),
+  });
+  assert.equal(rejected.approvals.length, 1, 'a deny recommendation goes to a person');
+  assert.equal(rejected.executed.length, 0);
+});
+
+test('3) high risk and LLM failures are denied headless', async () => {
+  for (const evaluate of [verdict('high'), async () => { throw new Error('timeout'); }, async () => ({ failed: true, failureReason: 'timeout', risk: 'high', recommendation: 'deny' })]) {
+    const state = await drive({ calls: [sh('npm install lodash')], evaluate });
+    assert.equal(state.evaluations.length, 1);
+    assert.equal(state.executed.length, 0);
+    assert.ok(state.toolMessages.some((text) => /needs approval, and nobody is present/.test(text)), state.toolMessages.join('\n'));
+  }
+});
+
+test('3) LLM failure falls back to a person with the failure shown', async () => {
+  const state = await drive({
+    calls: [sh('npm install lodash')],
+    evaluate: async () => { throw new Error('provider down'); },
+    approver: async () => ({ approved: true }),
+  });
+  assert.equal(state.approvals.length, 1);
+  assert.equal(state.approvals[0].approvalDetails.evaluation.failed, true);
+  assert.equal(state.approvals[0].approvalDetails.risk, '');
+  assert.equal(state.executed.length, 1);
+});
+
+test('auto reviews web_fetch asks too', async () => {
+  const state = await drive({ calls: [{ name: 'web_fetch', args: { url: 'https://example.com' } }], evaluate: verdict('low') });
+  assert.equal(state.evaluations.length, 1);
+  assert.match(state.evaluations[0].command, /^fetch https:\/\/example\.com/);
+  assert.equal(state.executed.length, 1);
+});
+
+test('review mode never calls the LLM and asks every shell command, coding mode included', async () => {
+  for (const executionMode of ['normal', 'code']) {
+    const state = await drive({
+      calls: [sh('ls'), sh('git status')],
+      approvalMode: 'review',
+      executionMode,
+      evaluate: async () => assert.fail('review must not call the LLM'),
+      approver: async () => ({ approved: true }),
+    });
+    assert.equal(state.approvals.length, 2, executionMode);
+    assert.equal(state.executed.length, 2, executionMode);
+    const headless = await drive({ calls: [sh('ls')], approvalMode: 'review', executionMode, evaluate: async () => assert.fail('no LLM') });
+    assert.equal(headless.executed.length, 0, executionMode);
+  }
+});
+
+test('coding mode in auto uses the same LLM review as daily mode', async () => {
+  const state = await drive({ calls: [sh('npm install lodash')], executionMode: 'code', evaluate: verdict('high') });
+  assert.equal(state.evaluations.length, 1);
+  assert.equal(state.executed.length, 0);
+});
+
+test('full_access never calls the LLM', async () => {
+  const state = await drive({ calls: [sh('npm install lodash')], approvalMode: 'full_access', evaluate: async () => assert.fail('no LLM') });
+  assert.equal(state.executed.length, 1);
+});

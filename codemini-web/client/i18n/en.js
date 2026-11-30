@@ -1035,7 +1035,7 @@ export const en = {
   replyLanguageEn: "English",
   settingsUnsavedChanges: "Unsaved changes",
   approvalModeHelp:
-    "Review confirms every shell command, including read-only ones like git status, plus edits, deletes, and web fetches. Auto runs known-safe and routine commands and asks you about the rest. Full Access skips confirmation within the selected sandbox limits. Destructive prefixes such as git push stay denied.",
+    "Review confirms every shell command, including read-only ones like git status, plus edits, deletes, and web fetches. Auto runs known-safe and routine commands, has the model review the rest, runs low- and medium-risk ones, and asks you about high-risk ones or when the review fails. In Review and Auto, destructive prefixes such as git push stay denied. Full Access skips confirmation within the selected sandbox limits.",
   sandboxModeHelp:
     "Read-only: commands cannot write disk. Workspace-write: can write the current workspace. Danger full access: turn the sandbox off and run on the host. macOS uses Seatbelt, Linux uses Landlock or bubblewrap, and Windows uses the OS sandbox (one-time windows-install).",
 
@@ -1153,7 +1153,7 @@ export const en = {
   reviewMode: "Review",
   reviewModeDesc: "Confirm every shell command in the sandbox",
   autoMode: "Auto",
-  autoModeDesc: "Run known-safe and routine commands; ask about the rest",
+  autoModeDesc: "Model reviews other commands; low and medium risk run, high risk asks",
   fullAccessMode: "Full Access",
   fullAccessModeDesc: "Run without command review. The selected sandbox permissions still apply.",
   sandboxMode: "Sandbox",

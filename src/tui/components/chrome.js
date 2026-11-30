@@ -208,6 +208,21 @@ export class Footer {
   }
 }
 
+// approval_mode=auto: show the LLM review that sent this call to a person.
+function approvalReviewLine(request, copy, maxWidth) {
+  const details = request?.approvalDetails || {};
+  const evaluation = details.evaluation || request?.arguments?._evaluation || null;
+  if (!evaluation) return '';
+  if (evaluation.failed) return color.warning(oneLine(copy.approvalReviewFailed || 'LLM review failed', maxWidth));
+  const risk = String(details.risk || evaluation.risk || '').toLowerCase();
+  const label = copy.approvalRiskLevels?.[risk] || risk;
+  const paint = risk === 'high' ? color.error : risk === 'medium' ? color.warning : color.success;
+  const reason = [evaluation.description, evaluation.sideEffects && evaluation.sideEffects !== 'none' ? evaluation.sideEffects : '']
+    .filter(Boolean).join(' · ');
+  const text = oneLine(`${copy.approvalRisk || 'Risk'}: ${label}${reason ? ` · ${reason}` : ''}`, maxWidth);
+  return paint(text);
+}
+
 export class ApprovalDialog {
   constructor(request, onDecision, copy) {
     this.request = request;
@@ -233,9 +248,11 @@ export class ApprovalDialog {
       Math.max(20, innerWidth - 4)
     );
     const question = detail || this.copy.approvalQuestion;
+    const review = approvalReviewLine(this.request, this.copy, Math.max(20, innerWidth - 4));
     return modalFrame([
       fill(`${title}${tool ? `  ${color.muted(tool)}` : ''}`, innerWidth, color.overlayBg),
       fill(color.text(question), innerWidth, color.overlayBg),
+      ...(review ? [fill(review, innerWidth, color.overlayBg)] : []),
       color.overlayBg(' '.repeat(innerWidth)),
       ...this.list.render(innerWidth).map((line) => fill(line, innerWidth, color.overlayBg, 0))
     ], width);
