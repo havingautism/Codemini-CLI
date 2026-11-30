@@ -33,6 +33,40 @@ export function isCodingTurnToolAllowed(policy, toolName) {
   return true;
 }
 
+/**
+ * Tool policy for the coding/crew tool list. Depends on the mode only, never
+ * on the turn's text, so the tools prefix stays cacheable across turns.
+ * save_memory is deferred, so keeping it listed costs no schema tokens.
+ */
+export function codingModeToolPolicy({ crewActive = false } = {}) {
+  return {
+    crewActive,
+    allowSubagent: true,
+    allowFork: !crewActive,
+    allowSaveMemory: true,
+  };
+}
+
+const TURN_REFUSAL_CODE = 'TOOL_DISABLED_THIS_TURN';
+
+/**
+ * Execution-time refusals derived from this turn's text (user opt-outs,
+ * non-memory turns). Returned as agent-loop forbiddenTools entries.
+ */
+export function codingTurnForbiddenTools(policy) {
+  const out = [];
+  if (!policy.allowSubagent) {
+    out.push({ name: 'run_subagent', code: TURN_REFUSAL_CODE, reason: 'The user asked not to delegate this turn; do the work directly.' });
+  }
+  if (!policy.allowFork && !policy.crewActive) {
+    out.push({ name: 'fork_task', code: TURN_REFUSAL_CODE, reason: 'The user asked not to fork or parallelize this turn; do the work directly.' });
+  }
+  if (!policy.allowSaveMemory) {
+    out.push({ name: 'save_memory', code: TURN_REFUSAL_CODE, reason: 'save_memory is only for explicit user requests to remember something; this turn has none.' });
+  }
+  return out;
+}
+
 export function buildCodingTurnPolicyBlock(policy) {
   return [
     policy.crewActive
@@ -40,6 +74,9 @@ export function buildCodingTurnPolicyBlock(policy) {
       : '',
     policy.crewActive && !policy.allowSubagent
       ? 'Delegation is disabled by the user. Explain the mode conflict before implementation; do not bypass the Crew parent restrictions.'
+      : '',
+    !policy.crewActive && (!policy.allowSubagent || !policy.allowFork)
+      ? 'The user asked not to delegate: do not use run_subagent or fork_task this turn.'
       : '',
   ].filter(Boolean).join('\n');
 }

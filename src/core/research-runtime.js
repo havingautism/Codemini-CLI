@@ -45,6 +45,7 @@ function makeCompletionFn(config, onEvent, { reasoningOff = false } = {}) {
       baseUrl: config.gateway.base_url,
       apiKey: config.gateway.api_key,
       model,
+      maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
       toolChoice,
@@ -58,11 +59,6 @@ function makeCompletionFn(config, onEvent, { reasoningOff = false } = {}) {
         }),
       timeoutMs: config.gateway.timeout_ms || 1800000,
       maxRetries: config.gateway.max_retries ?? 2,
-      maxTokens: (() => {
-        const configured = Number(config.model?.max_output_tokens);
-        if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
-        return config.sdk?.provider === 'anthropic' ? 16384 : undefined;
-      })(),
       onTextDelta: (delta) => {
         startAssistantStream();
         onEvent?.({ type: 'assistant:delta', text: delta });

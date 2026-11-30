@@ -1,3 +1,4 @@
+import { normalizeExecutionMode } from './execution-mode.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getGlobalDatabase, transaction } from './sqlite-database.js';
@@ -46,7 +47,8 @@ export function saveScheduledTask(input, id = '', now = Date.now()) {
     const name = String(merged.name || '').trim();
     const prompt = String(merged.prompt || '').trim();
     if (!name || name.length > 120 || !prompt || prompt.length > 50000) throw new Error('A name (1–120 characters) and prompt (1–50000 characters) are required.');
-    if (!['normal', 'plan'].includes(merged.mode)) throw new Error('Choose daily or coding mode.');
+    merged.mode = normalizeExecutionMode(merged.mode);
+    if (!['normal', 'code'].includes(merged.mode)) throw new Error('Choose daily or coding mode.');
     const approvalMode = merged.approvalMode ?? 'auto';
     if (!['review', 'auto', 'full_access'].includes(approvalMode) && !(previous && approvalMode === '')) throw new Error('Invalid approval mode.');
     if (typeof merged.projectDir !== 'string' || !path.isAbsolute(merged.projectDir)) throw new Error('Project directory must be an absolute path.');

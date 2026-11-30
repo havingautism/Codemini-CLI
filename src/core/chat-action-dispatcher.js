@@ -13,6 +13,7 @@ export const CHAT_ACTIONS = Object.freeze({
   REFLECT_REVISE: 'reflect.revise',
   REFLECT_REJECT: 'reflect.reject',
   APPROVAL_APPROVE: 'approval.approve',
+  APPROVAL_ALWAYS: 'approval.always',
   APPROVAL_REJECT: 'approval.reject'
 });
 
@@ -31,6 +32,7 @@ const REFLECT_ACTIONS = new Set([
 ]);
 const APPROVAL_ACTIONS = new Set([
   CHAT_ACTIONS.APPROVAL_APPROVE,
+  CHAT_ACTIONS.APPROVAL_ALWAYS,
   CHAT_ACTIONS.APPROVAL_REJECT
 ]);
 

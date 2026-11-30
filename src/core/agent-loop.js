@@ -1,4 +1,3 @@
-import { reviewCommandAccess } from './command-access-review.js';
 import path from 'node:path';
 import { trimInline as _trimInline } from './string-utils.js';
 import { captureToInbox, listInbox } from './memory-store.js';
@@ -16,7 +15,7 @@ import {
 import { evaluateCommandPolicy } from './command-policy.js';
 import { evaluateCrewParentCommand } from './crew-shell.js';
 import { buildRunFailureMessage, getToolOutputSanitizeOptions, sanitizeTextForModel } from './tool-output.js';
-import { createToolRuntime, buildInvalidToolArgumentsResult } from './tool-runtime.js';
+import { createToolRuntime, buildInvalidToolArgumentsResult, buildDoomLoopResult, toolCallSignature } from './tool-runtime.js';
 import { createToolResultStore, summarizeToolResult } from './tool-result-store.js';
 import {
   applyAggressiveToolPruneBeta,
@@ -39,12 +38,14 @@ import {
   markSandboxEscalationApproved,
 } from './tools.js';
 import {
-  MEMORY_ALWAYS_ALLOW_TOOLS,
-  STAGED_WRITE_ALWAYS_ALLOW_TOOLS
-} from './constants.js';
+  alwaysAllowRules,
+  permissionErrorMessage,
+  resolveToolPermission,
+} from './permission/index.js';
+import { reviewAskWithLlm, shouldLlmReviewAsk } from './permission/llm-review.js';
+import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
 import {
   inspectOutsideWorkspaceMutation,
-  toolRequiresUserApproval
 } from './approval-policy.js';
 import { remapCrewToolArguments, crewLedgerArgumentBlock } from './crew-worktree.js';
 import { normalizeSandboxMode, requiresSandboxNetworkGrant, validateSandboxEscalationArgs } from './sandbox-policy.js';
@@ -229,7 +230,7 @@ function compactToolResult(result, toolName, args, maxChars = 12000) {
 // ─── Auto-capture tool errors to dream loop inbox ────────────────────
 
 const DREAM_AUTO_CAPTURE_TOOLS = new Set([
-  'edit', 'create', 'write', 'commit_write', 'apply_patch', 'run', 'delete'
+  'edit', 'create', 'write', 'apply_patch', 'run', 'delete'
 ]);
 
 const DREAM_AUTO_CAPTURE_COOLDOWN_MS = 60_000;
@@ -343,7 +344,7 @@ async function checkAutoDreamThreshold(config) {
 
 function extractFileChange(toolName, result) {
   if (!result || typeof result !== 'object') return null;
-  const FILE_TOOLS = new Set(['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete']);
+  const FILE_TOOLS = new Set(['edit', 'create', 'write', 'apply_patch', 'delete']);
   if (!FILE_TOOLS.has(toolName)) return null;
 
   /* delete */
@@ -489,7 +490,7 @@ export function extractToolResultMeta(toolName, result) {
     };
   }
 
-  if (!['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete'].includes(name)) return null;
+  if (!['edit', 'create', 'write', 'apply_patch', 'delete'].includes(name)) return null;
   const meta = {};
   for (const key of [
     'path',
@@ -562,6 +563,41 @@ export function resolveShellApprovalStrategy({
         && !windowsFastLane
         && (policyBlocked || requiresApprovalEvaluation(command, shell, platform))),
   };
+}
+
+const DOOM_LOOP_POLICIES = new Set(['ask', 'allow', 'deny']);
+
+export function resolveDoomLoopPolicy(config = {}) {
+  const raw = config?.permission?.doom_loop ?? config?.execution?.doom_loop ?? 'ask';
+  const value = String(raw).trim().toLowerCase();
+  return DOOM_LOOP_POLICIES.has(value) ? value : 'ask';
+}
+
+const NETWORK_REVIEW_CAPABILITY = 'shell command with network access for this command and its child processes only';
+
+function isAlwaysPermissionDecision(decision) {
+  return decision?.always === true || decision?.reply === 'always';
+}
+
+function isApprovedPermissionDecision(decision) {
+  return Boolean(decision?.approved) || isAlwaysPermissionDecision(decision);
+}
+
+function isPolicyHardGate(policyCheck = {}) {
+  if (policyCheck.allowed !== false) return false;
+  const reason = String(policyCheck.reason || '');
+  return reason === 'blocked by dangerous command pattern'
+    || /^(?:absolute path outside|relative path escapes|cd escapes|blocked protected system path|blocked command:)/i.test(reason);
+}
+
+async function rememberAlwaysAllows(sessionAllowRules, persistAlwaysAllow, action, saves) {
+  const rules = alwaysAllowRules(action, saves);
+  if (!rules.length) return rules;
+  sessionAllowRules.push(...rules);
+  if (typeof persistAlwaysAllow === 'function') {
+    await persistAlwaysAllow(rules);
+  }
+  return rules;
 }
 
 function normalizeAssistantText(value) {
@@ -650,6 +686,8 @@ export async function runAgentLoop({
   approvalMode = 'auto',
   projectIsGit = false,
   alwaysAllowTools = [],
+  sessionAllows = [],
+  persistAlwaysAllow = null,
   forbiddenTools = [],
   requestToolApproval,
   toolResultMaxChars = 12000,
@@ -728,16 +766,26 @@ export async function runAgentLoop({
   let finalText = '';
   let lastAssistantText = '';
   let pendingSummaryNudges = 0;
+  // Doom-loop interventions that could not ask a person (headless / full access).
+  let doomLoopBlocks = 0;
   const alwaysAllowSet = new Set([
     ...MEMORY_ALWAYS_ALLOW_TOOLS,
-    ...STAGED_WRITE_ALWAYS_ALLOW_TOOLS,
     ...(Array.isArray(alwaysAllowTools) ? alwaysAllowTools : []).map((t) => String(t))
   ]);
-  const forbiddenToolSet = new Set(
-    (Array.isArray(forbiddenTools) ? forbiddenTools : [])
-      .map((name) => String(name || '').trim())
-      .filter(Boolean),
-  );
+  const sessionAllowRules = Array.isArray(sessionAllows) ? sessionAllows : [];
+  // Entries are tool names (fork-branch restriction) or
+  // { name, reason, code } objects for other execution-time refusals.
+  const forbiddenToolMap = new Map();
+  for (const entry of Array.isArray(forbiddenTools) ? forbiddenTools : []) {
+    const name = String((entry && typeof entry === 'object' ? entry.name : entry) || '').trim();
+    if (!name) continue;
+    forbiddenToolMap.set(name, {
+      reason: entry && typeof entry === 'object' && entry.reason
+        ? String(entry.reason)
+        : `Tool "${name}" is not available inside a fork branch.`,
+      code: entry && typeof entry === 'object' && entry.code ? String(entry.code) : 'FORK_TOOL_FORBIDDEN',
+    });
+  }
   let lastAutoDreamCheckStep = 0;
 
   let stopHookBlockCount = 0;
@@ -1116,7 +1164,8 @@ export async function runAgentLoop({
 
     // Approval checks first — must be done synchronously before any execution
     const approvalResults = new Map();
-    for (const { call, toolName, displayName, args, isModelVisible } of callsWithMeta) {
+    let doomLoopStop = null;
+    for (const { call, toolName, displayName, args, isModelVisible, isDoomLoop, repeatCount } of callsWithMeta) {
       let approved = true;
       let approvalReason = '';
       let approvalArgs = remapCrewToolArguments(args, workspaceRoot);
@@ -1156,6 +1205,63 @@ export async function runAgentLoop({
           errorContent: clipToolResult(buildInvalidToolArgumentsResult(toolName, args), toolResultMaxChars)
         });
         continue;
+      }
+      if (isDoomLoop) {
+        // permission.doom_loop (default "ask"). Headless / no approver auto-rejects
+        // the ask; a rejection or a second unattended block ends the loop.
+        const doomDecision = resolveToolPermission({
+          toolName,
+          args: approvalArgs,
+          config,
+          workspaceRoot,
+          sessionAllows: sessionAllowRules,
+          alwaysAllowTools: [...alwaysAllowSet],
+          executionMode,
+          approvalMode: normalizedApprovalMode,
+          isDoomLoop: true,
+        });
+        const policy = doomDecision.effect;
+        if (policy !== 'allow') {
+          const canAsk = policy === 'ask' && typeof requestToolApproval === 'function';
+          let allowed = false;
+          if (canAsk) {
+            onEvent?.({ type: 'tool:doom_loop', name: toolName, id: call.id, repeats: repeatCount, action: 'ask' });
+            const decision = await requestToolApproval({
+              id: call.id,
+              name: toolName,
+              displayName,
+              arguments: approvalArgs,
+              approvalDetails: {
+                doomLoop: { tool: toolName, repeats: repeatCount },
+                permission: {
+                  action: 'doom_loop',
+                  effect: 'ask',
+                  resources: doomDecision.resources,
+                  saves: doomDecision.saves,
+                },
+              },
+            });
+            allowed = isApprovedPermissionDecision(decision);
+            if (allowed && isAlwaysPermissionDecision(decision)) {
+              await rememberAlwaysAllows(sessionAllowRules, persistAlwaysAllow, 'doom_loop', doomDecision.saves || ['*']);
+            }
+            if (allowed) toolRuntime.resetRepeatTracking();
+            else doomLoopStop = { tool: toolName, repeats: repeatCount, reason: 'rejected' };
+          } else {
+            doomLoopBlocks += 1;
+            const stop = policy === 'ask' && doomLoopBlocks >= 2;
+            onEvent?.({ type: 'tool:doom_loop', name: toolName, id: call.id, repeats: repeatCount, action: stop ? 'stop' : 'block' });
+            if (stop) doomLoopStop = { tool: toolName, repeats: repeatCount, reason: 'repeated' };
+          }
+          if (!allowed) {
+            approvalResults.set(call.id, {
+              approved: false,
+              args: approvalArgs,
+              errorContent: clipToolResult(buildDoomLoopResult(toolName, repeatCount), toolResultMaxChars),
+            });
+            continue;
+          }
+        }
       }
       if (isShellToolName(toolName) && config?.runtime?.crew_parent_shell === true) {
         const crewShell = evaluateCrewParentCommand(String(approvalArgs?.command || args?.command || ''));
@@ -1206,20 +1312,25 @@ export async function runAgentLoop({
         });
         continue;
       }
-      const shellApproval = isShellToolName(toolName)
-        ? resolveShellApprovalStrategy({
-            command: args?.command || '',
+      const policyCheck = isShellToolName(toolName)
+        ? evaluateCommandPolicy(
+            String(approvalArgs?.command || args?.command || ''),
             config,
             workspaceRoot,
-            osSandboxConfining,
-            approvalMode: normalizedApprovalMode,
-            projectIsGit,
-          })
-        : null;
-      const runPolicyCheck = shellApproval?.policyCheck || { allowed: true };
-      const isSafeModePolicyBlocked = shellApproval?.policyBlocked === true;
-      const isSafeModeRun = shellApproval?.needsLlmReview === true;
-      const isDeterministicCommandGate = shellApproval?.deterministicGate === true;
+            process.platform,
+          )
+        : { allowed: true };
+      if (isPolicyHardGate(policyCheck)) {
+        approvalResults.set(call.id, {
+          approved: false,
+          args: approvalArgs,
+          errorContent: clipToolResult({
+            error: policyCheck.reason,
+            suggestion: policyCheck.suggestion || '',
+          }, toolResultMaxChars),
+        });
+        continue;
+      }
       try {
         // OS sandbox already fences outside writes; skip the soft outside-dir review.
         if (!skipReview && !osSandboxConfining) {
@@ -1234,24 +1345,78 @@ export async function runAgentLoop({
           error: `Could not inspect file mutation target: ${error instanceof Error ? error.message : String(error)}`
         }, toolResultMaxChars);
       }
-      const deferredNetworkReview = sandboxNetworkNeedsGrant && isShellToolName(toolName)
-        && args?.network_access === true && !isSandboxEscalation && !outsideWorkspaceApproval;
-      const routineReadOnlyCall = readOnlySandbox && !isShellToolName(toolName) && !isSandboxEscalation;
-      const needsApproval = Boolean(preflightErrorContent) || !deferredNetworkReview && !routineReadOnlyCall && toolRequiresUserApproval({
-        approvalMode: normalizedApprovalMode,
-        projectIsGit,
+      const permissionDecision = resolveToolPermission({
         toolName,
-        isSafeModeRun,
-        isDeterministicCommandGate,
+        args: approvalArgs,
+        config,
+        workspaceRoot,
+        platform: process.platform,
+        sessionAllows: sessionAllowRules,
+          alwaysAllowTools: [...alwaysAllowSet],
+        executionMode,
+        approvalMode: normalizedApprovalMode,
+        outsideWorkspace: Boolean(outsideWorkspaceApproval),
         isSandboxEscalation,
-        isOutsideWorkspaceMutation: Boolean(outsideWorkspaceApproval),
-        osSandboxConfining,
-        alwaysAllowTools: [...alwaysAllowSet]
       });
-      if (skipReview && isSafeModePolicyBlocked && !isDeterministicCommandGate) {
-        approvalArgs = markRunCommandSafeModeApproved(approvalArgs);
+      if (preflightErrorContent) {
+        approvalResults.set(call.id, {
+          approved: false,
+          args: approvalArgs,
+          errorContent: preflightErrorContent
+        });
+        continue;
       }
-      if (needsApproval) {
+      if (permissionDecision.effect === 'deny') {
+        approvalResults.set(call.id, {
+          approved: false,
+          args: approvalArgs,
+          errorContent: clipToolResult({ error: permissionErrorMessage(permissionDecision) }, toolResultMaxChars),
+        });
+        continue;
+      }
+      const needsApproval = permissionDecision.effect === 'ask';
+      // approval_mode=auto: ask the command evaluator before a person.
+      // Rule allows (session "always allow", user config) never get here.
+      let llmApproved = false;
+      let llmReview = null;
+      // One review covers a requested network grant too, so a networked
+      // command costs a single evaluator call.
+      const llmReviewCoversNetwork = sandboxNetworkNeedsGrant && isShellToolName(toolName)
+        && approvalArgs?.network_access === true;
+      if (needsApproval && shouldLlmReviewAsk({
+        approvalMode: normalizedApprovalMode,
+        decision: permissionDecision,
+        isSandboxEscalation,
+        outsideWorkspace: Boolean(outsideWorkspaceApproval),
+      }) && !preflightErrorContent) {
+        const evaluateFn = typeof evaluateCommand === 'function'
+          ? evaluateCommand
+          : (await import('./command-evaluator.js')).evaluateCommandWithLLM;
+        llmReview = await reviewAskWithLlm({
+          evaluate: evaluateFn,
+          toolName,
+          args: approvalArgs,
+          action: permissionDecision.action,
+          config: shellReviewConfig,
+          workspaceRoot,
+          ...(llmReviewCoversNetwork ? { capability: NETWORK_REVIEW_CAPABILITY } : {}),
+          signal,
+        });
+        onEvent?.({
+          type: 'access:review',
+          name: toolName,
+          id: call.id,
+          command: llmReview.command,
+          evaluation: llmReview.evaluation,
+          autoApproved: llmReview.autoApproved,
+        });
+        if (llmReview.autoApproved) {
+          llmApproved = true;
+        } else if (isShellToolName(toolName)) {
+          approvalArgs = { ...approvalArgs, _risk: llmReview.risk, _evaluation: llmReview.evaluation };
+        }
+      }
+      if (needsApproval && !llmApproved) {
         approved = false;
         if (toolName === 'delete') {
           try {
@@ -1265,99 +1430,13 @@ export async function runAgentLoop({
             preflightErrorContent = clipToolResult({ error: message }, toolResultMaxChars);
           }
         }
-        /* Escalations always get LLM risk advice; other commands keep the existing review policy. */
-        if (isShellToolName(toolName) && (isSafeModeRun || isDeterministicCommandGate || isSandboxEscalation) && !preflightErrorContent) {
-          approvalArgs = {
-            ...approvalArgs,
-            _policyBlock: isSafeModePolicyBlocked
-              ? { reason: runPolicyCheck.reason, suggestion: runPolicyCheck.suggestion || '' }
-              : null,
-          };
-          if (isSafeModeRun || isSandboxEscalation) {
-            try {
-              const evaluateCommandFn = typeof evaluateCommand === 'function'
-                ? evaluateCommand
-                : (await import('./command-evaluator.js')).evaluateCommandWithLLM;
-              let evaluation = await evaluateCommandFn({
-                command: args?.command || '',
-                // Review the requested execution boundary, not the sandbox
-                // being left. Full host access also removes network confinement.
-                config: isSandboxEscalation ? {
-                  ...shellReviewConfig,
-                  sandbox: {
-                    ...config.sandbox,
-                    ...sandboxEscalation.policy,
-                    network: sandboxEscalation.policy.enabled
-                      ? config?.sandbox?.network
-                      : 'allow-all',
-                  },
-                  shell: {
-                    ...shellReviewConfig.shell,
-                    default: process.platform === 'win32' && !sandboxEscalation.policy.enabled
-                      ? 'powershell' : shellContext.shell,
-                  },
-                } : shellReviewConfig,
-                capability: isSandboxEscalation
-                  ? `Sandbox escalation to ${sandboxEscalation.mode}: ${sandboxEscalation.justification}`
-                  : 'shell command',
-                workspaceRoot
-              });
-              if (evaluation?.failed && !evaluation.failureReason) {
-                evaluation = { ...evaluation, failureReason: 'evaluator_error' };
-              }
-              approvalArgs = {
-                ...approvalArgs,
-                _risk: evaluation.failed ? '' : evaluation.risk,
-                _evaluation: evaluation,
-              };
-              if (!osSandboxConfining && !isSandboxEscalation && shouldDenyHighRiskRunEvaluation(config, evaluation)) {
-                preflightErrorContent = clipToolResult({
-                  error: 'Command blocked by safe mode: high-risk command denied because dangerous commands are disabled',
-                  evaluation
-                }, toolResultMaxChars);
-                approvalResults.set(call.id, {
-                  approved: false,
-                  args: approvalArgs,
-                  errorContent: preflightErrorContent
-                });
-                continue;
-              }
-              if (
-                !isSandboxEscalation
-                && !isDeterministicCommandGate
-                && normalizedApprovalMode === 'auto'
-                && (osSandboxConfining
-                  ? isSandboxCommandApproval(evaluation, config)
-                  : projectIsGit && isLowRiskCommandApproval(evaluation))
-              ) {
-                if (isSafeModePolicyBlocked) {
-                  approvalArgs = markRunCommandSafeModeApproved(approvalArgs);
-                }
-                approved = true;
-              }
-            } catch (_) {
-              approvalArgs = {
-                ...approvalArgs,
-                _risk: '',
-                _evaluation: {
-                  risk: 'high',
-                  description: '',
-                  sideEffects: '',
-                  recommendation: 'deny',
-                  failed: true,
-                  failureReason: 'evaluator_error'
-                },
-              };
+        if (isShellToolName(toolName) || toolName === 'delete') {
+          try {
+            const approval = await toolRuntime.prepareApproval(toolName, approvalArgs);
+            if (approval !== undefined && toolName !== 'delete') {
+              approvalArgs = { ...approvalArgs, approval };
             }
-          }
-          if (!approved) {
-            try {
-              const approval = await toolRuntime.prepareApproval(toolName, approvalArgs);
-              if (approval !== undefined) {
-                approvalArgs = { ...approvalArgs, approval };
-              }
-            } catch (_) { /* skip */ }
-          }
+          } catch (_) { /* skip preview failures */ }
         }
         if (preflightErrorContent) {
           approvalResults.set(call.id, {
@@ -1367,40 +1446,59 @@ export async function runAgentLoop({
           });
           continue;
         }
-        if (!approved && typeof requestToolApproval === 'function') {
+        if (typeof requestToolApproval === 'function') {
           const normalApprovalDetails = toolName === 'delete'
             ? approvalArgs.approval
             : (isShellToolName(toolName) ? approvalArgs.approval : undefined);
+          const permissionDetails = {
+            action: permissionDecision.action,
+            effect: 'ask',
+            resources: permissionDecision.resources,
+            saves: permissionDecision.saves,
+          };
           const decision = await requestToolApproval({
             id: call.id,
             name: toolName,
             displayName,
             arguments: approvalArgs,
-            approvalDetails: outsideWorkspaceApproval
-              ? {
-                  ...(normalApprovalDetails && typeof normalApprovalDetails === 'object'
-                    ? normalApprovalDetails
-                    : {}),
-                  outsideWorkspaceMutation: outsideWorkspaceApproval
-                }
-              : normalApprovalDetails
+            approvalDetails: {
+              ...(normalApprovalDetails && typeof normalApprovalDetails === 'object'
+                ? normalApprovalDetails
+                : {}),
+              ...(outsideWorkspaceApproval ? { outsideWorkspaceMutation: outsideWorkspaceApproval } : {}),
+              ...(llmReview ? { risk: llmReview.risk, evaluation: llmReview.evaluation } : {}),
+              permission: permissionDetails,
+            }
           });
-          approved = Boolean(decision?.approved);
+          approved = isApprovedPermissionDecision(decision);
           approvalReason = approved ? '' : String(decision?.reason || '').trim();
+          if (approved && isAlwaysPermissionDecision(decision)) {
+            await rememberAlwaysAllows(
+              sessionAllowRules,
+              persistAlwaysAllow,
+              permissionDecision.action,
+              permissionDecision.saves,
+            );
+          }
           if (approved && outsideWorkspaceApproval) {
             approvalArgs = markOutsideWorkspaceMutationApproved(
               approvalArgs,
               outsideWorkspaceApproval
             );
           }
-          if (approved && isShellToolName(toolName) && isSafeModePolicyBlocked) {
-            approvalArgs = markRunCommandSafeModeApproved(approvalArgs);
-          }
           if (approved && isSandboxEscalation) {
             approvalArgs = markSandboxEscalationApproved(approvalArgs);
           }
+        } else {
+          approvalResults.set(call.id, {
+            approved: false,
+            args: approvalArgs,
+            errorContent: clipToolResult({ error: permissionErrorMessage(permissionDecision) }, toolResultMaxChars),
+          });
+          continue;
         }
       }
+
       if (approved && !skipReview && typeof toolGuard === 'function') {
         const guard = await toolGuard({ toolName, displayName, args: approvalArgs, callId: call.id, step }).catch(() => ({ action: 'review', reason: 'guard_error' }));
         if (guard?.action === 'deny' || guard?.action === 'review' || guard?.action === 'confirm') {
@@ -1408,7 +1506,19 @@ export async function runAgentLoop({
           approvalReason = String(guard.reason || guard.action);
         }
       }
-      approvalResults.set(call.id, { approved, args: approvalArgs, reason: approvalReason });
+      // The permission decision (rule, LLM review, or a person) is the
+      // approval for safe-mode soft blocks such as "command not in allowlist";
+      // without the marker the run tool would still refuse the command.
+      if (approved && isShellToolName(toolName) && policyCheck.allowed === false) {
+        approvalArgs = markRunCommandSafeModeApproved(approvalArgs);
+      }
+      approvalResults.set(call.id, {
+        approved,
+        args: approvalArgs,
+        reason: approvalReason,
+        userApproved: Boolean(approved && needsApproval && !llmApproved),
+        llmApprovedNetwork: Boolean(llmApproved && llmReviewCoversNetwork),
+      });
     }
 
     // Collect results keyed by call.id, then write to messages in original order
@@ -1436,6 +1546,10 @@ export async function runAgentLoop({
     async function executeOne({ call, args, toolName, displayName, isParallelSafe }) {
       const startedAt = Date.now();
       const approvalState = approvalResults.get(call.id) || { approved: true, args };
+      const originalCallSignature = skillHooksSession ? toolCallSignature(toolName, approvalState.args) : null;
+      const originalNetworkApproved = approvalState.args?.network_access === true
+        && (approvalState.userApproved || approvalState.llmApprovedNetwork);
+      let hookApprovedNetwork = false;
       let effectiveArgs = approvalState.args || args;
 
       if (signal?.aborted) {
@@ -1450,14 +1564,14 @@ export async function runAgentLoop({
         };
       }
 
-      if (forbiddenToolSet.has(toolName)) {
-        const reason = `Tool "${toolName}" is not available inside a fork branch.`;
+      if (forbiddenToolMap.has(toolName)) {
+        const { reason, code: forbiddenCode } = forbiddenToolMap.get(toolName);
         if (onEvent) {
           onEvent({ type: 'tool:blocked', name: toolName, displayName, id: call.id, arguments: effectiveArgs });
         }
         return {
           callId: call.id,
-          content: JSON.stringify({ error: reason, code: 'FORK_TOOL_FORBIDDEN' }),
+          content: JSON.stringify({ error: reason, code: forbiddenCode }),
           blocked: true,
           durationMs: 0,
           summary: reason,
@@ -1537,23 +1651,22 @@ export async function runAgentLoop({
             status: 'error'
           };
         }
-        let hookRequiresApproval = !skipReview && preToolUse.decision === 'ask';
-        let updatedShellApproval = null;
+        const inputChanged = preToolUse.updatedInput && typeof preToolUse.updatedInput === 'object'
+          && toolCallSignature(toolName, preToolUse.updatedInput) !== originalCallSignature;
+        let hookRequiresApproval = !skipReview && preToolUse.decision === 'ask'
+          && (!approvalState.userApproved || inputChanged);
         if (preToolUse.updatedInput && typeof preToolUse.updatedInput === 'object') {
           effectiveArgs = preToolUse.updatedInput;
-          updatedShellApproval = isShellToolName(toolName)
-            ? resolveShellApprovalStrategy({
-                command: effectiveArgs?.command || '',
+          const updatedPolicyCheck = isShellToolName(toolName)
+            ? evaluateCommandPolicy(
+                String(effectiveArgs?.command || ''),
                 config,
                 workspaceRoot,
-                osSandboxConfining,
-                approvalMode: normalizedApprovalMode,
-                projectIsGit,
-              })
-            : null;
-          const updatedRunPolicy = updatedShellApproval?.policyCheck || { allowed: true };
-          if (isShellToolName(toolName) && updatedRunPolicy.reason === 'blocked by dangerous command pattern') {
-            const reason = updatedRunPolicy.reason;
+                process.platform,
+              )
+            : { allowed: true };
+          if (isPolicyHardGate(updatedPolicyCheck)) {
+            const reason = updatedPolicyCheck.reason;
             return {
               callId: call.id,
               content: clipToolResult({ error: reason }, toolResultMaxChars),
@@ -1563,18 +1676,29 @@ export async function runAgentLoop({
               status: 'blocked'
             };
           }
-          hookRequiresApproval = hookRequiresApproval || (!readOnlySandbox || isShellToolName(toolName)) && toolRequiresUserApproval({
-            approvalMode: normalizedApprovalMode,
-            projectIsGit,
+          const hookPermission = resolveToolPermission({
             toolName,
-            isSafeModeRun: updatedShellApproval?.needsLlmReview === true,
-            isDeterministicCommandGate: updatedShellApproval?.deterministicGate === true,
-            osSandboxConfining,
-            alwaysAllowTools: [...alwaysAllowSet]
+            args: effectiveArgs,
+            config,
+            workspaceRoot,
+            platform: process.platform,
+            sessionAllows: sessionAllowRules,
+          alwaysAllowTools: [...alwaysAllowSet],
+            executionMode,
+            approvalMode: normalizedApprovalMode,
           });
-          if (skipReview && updatedShellApproval?.policyBlocked && !updatedShellApproval.deterministicGate) {
-            effectiveArgs = markRunCommandSafeModeApproved(effectiveArgs);
+          if (hookPermission.effect === 'deny') {
+            const reason = permissionErrorMessage(hookPermission);
+            return {
+              callId: call.id,
+              content: clipToolResult({ error: reason }, toolResultMaxChars),
+              blocked: true,
+              durationMs: Date.now() - startedAt,
+              summary: reason,
+              status: 'blocked'
+            };
           }
+          hookRequiresApproval = hookRequiresApproval || hookPermission.effect === 'ask';
         }
         if (hookRequiresApproval) {
           if (typeof requestToolApproval !== 'function') {
@@ -1596,7 +1720,7 @@ export async function runAgentLoop({
             displayName,
             arguments: effectiveArgs,
           });
-          if (!decision?.approved) {
+          if (!isApprovedPermissionDecision(decision)) {
             const reason = preToolUse.decision === 'ask'
               ? 'Tool use requested by a PreToolUse hook was not approved.'
               : 'Hook-modified tool input was not approved.';
@@ -1609,9 +1733,7 @@ export async function runAgentLoop({
               status: 'blocked'
             };
           }
-          if (updatedShellApproval?.policyBlocked) {
-            effectiveArgs = markRunCommandSafeModeApproved(effectiveArgs);
-          }
+          hookApprovedNetwork = isShellToolName(toolName) && effectiveArgs?.network_access === true;
         }
         if (preToolUse.decision === 'defer') {
           const reason = 'Tool call deferred by a PreToolUse hook.';
@@ -1648,25 +1770,64 @@ export async function runAgentLoop({
         && normalizeSandboxMode(effectiveArgs?.sandbox_permissions) === 'danger-full-access';
       if (sandboxNetworkNeedsGrant && isShellToolName(toolName)
           && effectiveArgs?.network_access === true && !approvedHostEscalation) {
-        const decision = skipReview
-          ? {
-              approved: false,
-              reason: 'Network access is disabled by the active sandbox settings.',
-            }
-          : await reviewCommandAccess({
-              command: effectiveArgs.command, config: shellReviewConfig, workspaceRoot,
+        let networkDecision;
+        let networkLlmReview = null;
+        if (skipReview) {
+          networkDecision = {
+            approved: false,
+            reason: 'Network access is disabled by the active sandbox settings.',
+          };
+        } else if (hookApprovedNetwork || (originalNetworkApproved
+          && (!skillHooksSession || toolCallSignature(toolName, effectiveArgs) === originalCallSignature))) {
+          networkDecision = { approved: true };
+        } else if (normalizedApprovalMode === 'auto' && (networkLlmReview = await reviewAskWithLlm({
+          evaluate: typeof evaluateCommand === 'function'
+            ? evaluateCommand
+            : (await import('./command-evaluator.js')).evaluateCommandWithLLM,
+          toolName,
+          args: effectiveArgs,
+          action: 'shell',
+          config: shellReviewConfig,
+          workspaceRoot,
+          capability: NETWORK_REVIEW_CAPABILITY,
+          signal,
+        })).autoApproved) {
+          onEvent?.({ type: 'access:review', name: toolName, id: call.id, command: networkLlmReview.command, evaluation: networkLlmReview.evaluation, autoApproved: true, network: true });
+          networkDecision = { approved: true };
+        } else if (typeof requestToolApproval === 'function') {
+          const decision = await requestToolApproval({
+            id: `${call.id}-network`,
+            name: toolName,
+            displayName,
+            arguments: {
+              ...effectiveArgs,
               capability: 'Network access for this command and its child processes only',
-              requestApproval: requestToolApproval, evaluate: evaluateCommand, signal,
-              forceHuman: normalizedApprovalMode === 'review',
-              canAutoApprove: isSandboxCommandApproval,
-              onReview: details => onEvent?.({ type: 'access:review', ...details }),
-            });
-        if (!decision.approved) {
-          return { callId: call.id, content: clipToolResult({ error: decision.reason || 'Network access denied' }, toolResultMaxChars), blocked: true, status: 'blocked' };
+            },
+            approvalDetails: {
+              ...(networkLlmReview ? { risk: networkLlmReview.risk, evaluation: networkLlmReview.evaluation } : {}),
+              permission: {
+                action: 'shell',
+                effect: 'ask',
+                resources: [String(effectiveArgs?.command || '')],
+                saves: [],
+              },
+              network: true,
+            },
+          });
+          networkDecision = {
+            approved: isApprovedPermissionDecision(decision),
+            reason: decision?.reason,
+          };
+        } else {
+          networkDecision = {
+            approved: false,
+            reason: 'Network access needs approval, and nobody is present to give it',
+          };
+        }
+        if (!networkDecision.approved) {
+          return { callId: call.id, content: clipToolResult({ error: networkDecision.reason || 'Network access denied' }, toolResultMaxChars), blocked: true, status: 'blocked' };
         }
         networkAccessApproved = true;
-        // The gate reviewed the final command after any hook rewrites.
-        effectiveArgs = markRunCommandSafeModeApproved(effectiveArgs);
       }
 
       if (onEvent) onEvent({ type: 'tool:start', name: toolName, displayName, id: call.id, arguments: effectiveArgs });
@@ -1982,6 +2143,13 @@ export async function runAgentLoop({
       await fireStopHooks(workflowCompleteText);
       emitStepEnd('workflow');
       return settleLoop({ text: workflowCompleteText, messages, steps: step, workflowComplete: true });
+    }
+    if (doomLoopStop) {
+      const stopText = doomLoopStop.reason === 'rejected'
+        ? `Stopped: ${doomLoopStop.tool} was called ${doomLoopStop.repeats} times in a row with identical arguments and the repeat was not allowed.`
+        : `Stopped: ${doomLoopStop.tool} kept being called with identical arguments after a repeated call was refused.`;
+      emitStepEnd('doom_loop');
+      return settleLoop({ text: [lastAssistantText, stopText].filter(Boolean).join('\n\n'), messages, steps: step, doomLoop: doomLoopStop });
     }
     if (typeof shouldCheckpoint === 'function') {
       const checkpoint = await shouldCheckpoint({

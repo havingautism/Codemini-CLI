@@ -23,6 +23,16 @@ async function guard(tool, fn) {
   }
 }
 
+const HOST_NETWORK_ERROR = /\bERR_(?:CONNECTION_[A-Z_]+|EMPTY_RESPONSE|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|SSL_PROTOCOL_ERROR)\b/;
+
+function navigationError(tool, error) {
+  const message = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+  const hint = HOST_NETWORK_ERROR.test(message)
+    ? ' This browser uses the host network and proxy settings. Compare the same URL in the host browser. The sandbox.network setting applies to shell commands.'
+    : '';
+  return browserError(tool, /timeout/i.test(message) ? 'TIMEOUT' : 'NAVIGATION_FAILED', message + hint);
+}
+
 function requirePage(session, tool) {
   if (!session.isOpen() || !session.cdp) {
     return browserError(tool, 'BROWSER_NOT_OPEN', 'Call browser_act with action "open" before using this tool.');
@@ -124,7 +134,11 @@ async function open(session, args = {}) {
         viewport_height: height.value,
       });
       if (resolvedUrl.url !== 'about:blank') {
-        await gotoUrl(session, resolvedUrl.url, { waitUntil: 'domcontentloaded', timeout: timeout.value });
+        try {
+          await gotoUrl(session, resolvedUrl.url, { waitUntil: 'domcontentloaded', timeout: timeout.value });
+        } catch (error) {
+          return navigationError('browser_open', error);
+        }
       }
       const title = await session.page.title();
       const url = session.page.url();
@@ -167,8 +181,7 @@ async function navigate(session, args = {}) {
         wait_until: waitUntil,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return browserError('browser_navigate', /timeout/i.test(message) ? 'TIMEOUT' : 'NAVIGATION_FAILED', message.split('\n')[0]);
+      return navigationError('browser_navigate', error);
     }
   });
 }

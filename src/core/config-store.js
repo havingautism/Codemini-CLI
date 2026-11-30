@@ -1,14 +1,13 @@
+import { normalizeMaxOutputTokens } from './provider/output-limit.js';
+import { normalizeExecutionMode } from './execution-mode.js';
 import fs from 'node:fs/promises';
 import { normalizeDistillationConfig } from './harness/distillation.js';
 import { TASK_DECISION_ASSISTANT_AVAILABLE } from './harness/availability.js';
 import { getConfigFilePath } from './paths.js';
-import { atomicWriteUtf8 } from './staged-write.js';
+import { atomicWriteUtf8 } from './atomic-write.js';
 import { normalizeReplyLanguage } from './reply-language.js';
 import { normalizeShellName } from './shell-profile.js';
-import {
-  MEMORY_ALWAYS_ALLOW_TOOLS,
-  STAGED_WRITE_ALWAYS_ALLOW_TOOLS
-} from './constants.js';
+import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
 import { normalizeReasoningAuto, normalizeReasoningEffort } from './provider/reasoning-effort.js';
 import { normalizeSkillContexts } from './skill-contexts.js';
 import { normalizeSandboxMode, normalizeSandboxPowerShellVersion } from './sandbox-policy.js';
@@ -39,7 +38,8 @@ const DEFAULT_CONFIG = {
     reasoning_enabled: true,
     reasoning_auto: false,
     reasoning_effort: 'high',
-    max_context_tokens: 202752
+    max_context_tokens: 202752,
+    max_output_tokens: null
   },
   context: {
     max_tokens: 32000,
@@ -78,20 +78,22 @@ const DEFAULT_CONFIG = {
     approval_mode: 'review',
     max_steps: 500,
     incomplete_retries: 3,
+    // Same tool + identical arguments 3 times in a row (opencode doom_loop):
+    // ask | allow | deny. Without a person to ask, "ask" refuses the call.
+    // Deprecated fallback: prefer permission.doom_loop.
+    doom_loop: 'ask',
+    // Compatibility allow-list for read tools. Deprecated: prefer a permission block.
     always_allow_tools: [
       'read',
       'search_code',
       'list_background_tasks',
       'get_background_task',
-      ...STAGED_WRITE_ALWAYS_ALLOW_TOOLS,
       ...MEMORY_ALWAYS_ALLOW_TOOLS
     ]
   },
   tools: {
     max_parallel_calls: 10,
-    syntax_diagnostics: true,
-    write_chunk_max_chars: 12000,
-    staged_write_max_chars: 4194304
+    syntax_diagnostics: true
   },
   shell: {
     default: 'bash',
@@ -295,6 +297,39 @@ function deepMerge(base, extra, keyPath = []) {
   return out;
 }
 
+
+const PERMISSION_EFFECTS = new Set(['ask', 'allow', 'deny']);
+
+function normalizePermissionValue(value) {
+  if (typeof value === 'string') {
+    const effect = value.trim().toLowerCase();
+    return PERMISSION_EFFECTS.has(effect) ? effect : undefined;
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      const effect = String(item || '').trim().toLowerCase();
+      if (PERMISSION_EFFECTS.has(effect)) out[key] = effect;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+  return undefined;
+}
+
+function normalizePermissionConfig(permission) {
+  if (permission == null) return undefined;
+  if (Array.isArray(permission)) {
+    return permission.filter((rule) => rule && typeof rule === 'object');
+  }
+  if (typeof permission !== 'object') return undefined;
+  const out = {};
+  for (const [key, value] of Object.entries(permission)) {
+    const normalized = normalizePermissionValue(value);
+    if (normalized !== undefined) out[key] = normalized;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function uniqueStrings(items = []) {
   const out = [];
   const seen = new Set();
@@ -368,16 +403,23 @@ function normalizePolicyLists(config) {
     : next.model.reasoning_enabled !== false && next.model.reasoning_enabled !== 'false';
   // A stored "auto" effort is the old slider stop. The auto switch now defaults off,
   // and an unspecified or legacy auto effort falls back to high.
+  next.model.max_output_tokens = normalizeMaxOutputTokens(next.model.max_output_tokens) ?? null;
   next.model.reasoning_auto = normalizeReasoningAuto(next.model.reasoning_auto);
   next.model.reasoning_effort = normalizeReasoningEffort(next.model.reasoning_effort);
-  const rawExecutionMode = String(next.execution.mode || '').toLowerCase();
   const rawApprovalMode = String(next.execution.approval_mode || '').toLowerCase().replace(/-/g, '_');
-  next.execution.mode = rawExecutionMode === 'spec'
-    ? 'plan'
-    : (['normal', 'plan', 'crew'].includes(rawExecutionMode) ? rawExecutionMode : 'normal');
+  // plan / spec / coding are historical aliases for the Coding mode value "code".
+  next.execution.mode = normalizeExecutionMode(next.execution.mode);
   next.execution.approval_mode = ['review', 'auto', 'full_access'].includes(rawApprovalMode)
     ? rawApprovalMode
     : 'review';
+  const rawDoomLoop = String(next.execution.doom_loop ?? 'ask').trim().toLowerCase();
+  next.execution.doom_loop = ['ask', 'allow', 'deny'].includes(rawDoomLoop) ? rawDoomLoop : 'ask';
+  if (next.permission != null) {
+    next.permission = normalizePermissionConfig(next.permission);
+  }
+  if (Array.isArray(next.permissions)) {
+    next.permissions = next.permissions.filter((rule) => rule && typeof rule === 'object');
+  }
   delete next.execution.plan_execution_model;
   const rawTools = Array.isArray(next.execution.always_allow_tools)
     ? next.execution.always_allow_tools
@@ -389,10 +431,10 @@ function normalizePolicyLists(config) {
       'list_background_tasks',
       'get_background_task',
       ...MEMORY_ALWAYS_ALLOW_TOOLS,
-      ...STAGED_WRITE_ALWAYS_ALLOW_TOOLS,
       ...rawTools
     ].filter((name) => String(name) !== 'list_files')
-      .filter((name) => !['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete', 'run', 'stop_background_task'].includes(String(name)))
+      .filter((name) => !['begin_write', 'write_chunk', 'commit_write', 'abort_write'].includes(String(name)))
+      .filter((name) => !['edit', 'create', 'write', 'apply_patch', 'delete', 'run', 'stop_background_task'].includes(String(name)))
   );
   next.ui = next.ui || {};
   next.ui.language = normalizeUiLanguage(next.ui.language);
@@ -730,6 +772,9 @@ export async function saveConfig(config) {
 
 async function saveConfigAtPath(configPath, config) {
   const toWrite = structuredClone(config);
+  if (toWrite?.execution && Object.prototype.hasOwnProperty.call(toWrite.execution, 'mode')) {
+    toWrite.execution.mode = normalizeExecutionMode(toWrite.execution.mode);
+  }
   if (toWrite?.context) dropDeprecatedPreflightTrigger(toWrite.context, { warn: true });
   await backupValidConfig(configPath);
   await atomicWriteUtf8(configPath, `${JSON.stringify(toWrite, null, 2)}\n`);

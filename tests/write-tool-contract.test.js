@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { atomicWriteUtf8 } from '../src/core/staged-write.js';
+import { atomicWriteUtf8 } from '../src/core/atomic-write.js';
 import { getBuiltinTools, markSandboxEscalationApproved } from '../src/core/tools.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 
@@ -133,15 +133,4 @@ test('atomic replacement preserves POSIX executable permissions', { skip: proces
   await fs.writeFile(target, '#!/bin/sh\nexit 0\n', { mode: 0o750 });
   await atomicWriteUtf8(target, '#!/bin/sh\nexit 1\n');
   assert.equal((await fs.stat(target)).mode & 0o777, 0o750);
-});
-
-test('staged commits keep hashes and diffs in metadata, not model feedback', async (t) => {
-  const { bundle } = await fixture(t);
-  const begin = await bundle.handlers.begin_write({ path: 'large.txt' });
-  await bundle.handlers.write_chunk({ write_id: begin.write_id, sequence: 0, content: 'payload'.repeat(100) });
-  const result = await bundle.handlers.commit_write({ write_id: begin.write_id, path: 'large.txt', total_chunks: 1 });
-  assert.equal(result.sha256.length, 64);
-  assert.ok(result.diff_preview);
-  assert.ok(bundle.formatters.commit_write(result).length < 80);
-  assert.doesNotMatch(bundle.formatters.commit_write(result), /payload|sha256/);
 });

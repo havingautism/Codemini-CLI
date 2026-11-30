@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
 import { normalizeModelUsage } from './model-usage.js';
 export { normalizeModelUsage } from './model-usage.js';
 import {
@@ -36,6 +38,7 @@ import {
   packageProfileArmEntry,
 } from './hook-profiles.js';
 import { runAgentLoop } from './agent-loop.js';
+import { appendSavedPermissions, loadSavedPermissions } from './permission/saved.js';
 import { withTokenUsageSession, getTokenUsageSession } from './token-usage-context.js';
 import { resolveJevReviewConnection } from './jev-command-review.js';
 import { createToolResultStore } from './tool-result-store.js';
@@ -90,7 +93,8 @@ import {
   COMPACT_DONE_SUMMARY_EN,
 } from './context-compact.js';
 import { getReplyLanguage, stripReplyLanguageDirective, buildSystemPromptWithReplyLanguage, appendStructuredOutputLanguageRule } from './reply-language.js';
-import { composeSystemPrompt } from './system-prompt-composer.js';
+import { composeSystemPrompt, insertBeforeVolatileTail } from './system-prompt-composer.js';
+import { getDailyModePromptAdditions } from './default-system-prompt.js';
 import { buildExecutionModeSwitchNotice, buildTurnContextPrefix, buildTurnUserPrompt } from './turn-context.js';
 import { buildSubAgentShellRulesPrompt, buildSubAgentRuntimeNote, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getProjectIndexDir, getProjectPlansDir, getProjectSpecsDir, getProjectWorkspaceDir, getSessionsDir, getSkillsDir } from './paths.js';
@@ -136,6 +140,8 @@ import {
 } from './memory-policy.js';
 import {
   buildCodingTurnPolicyBlock,
+  codingModeToolPolicy,
+  codingTurnForbiddenTools,
   createCodingTurnPolicy,
   isCodingTurnToolAllowed,
 } from './coding-turn-policy.js';
@@ -245,13 +251,18 @@ export function peekPendingApproval(state, requestId = null) {
 
 export function resolvePendingApproval(state, requestId, decision = {}) {
   const request = takePendingApproval(state, requestId);
+  const always = decision?.always === true || decision?.reply === 'always';
+  const approved = decision?.approved === true || always;
   request.resolve({
-    approved: decision?.approved === true,
-    ...(decision?.approved === true ? {} : { reason: String(decision?.reason || '') })
+    approved,
+    always,
+    reply: always ? 'always' : approved ? 'once' : 'reject',
+    ...(approved ? {} : { reason: String(decision?.reason || '') })
   });
   return {
     type: 'approval',
-    approved: decision?.approved === true,
+    approved,
+    always,
     requestId
   };
 }
@@ -476,12 +487,12 @@ function normalizeUiLocale(value) {
 const SUB_AGENT_ROLES = ['planner', 'explorer', 'architect', 'advisor', 'coder', 'refactorer', 'reviewer', 'tester', 'debugger', 'writer', 'summarizer'];
 const EXECUTOR_AGENT_ROLES = SUB_AGENT_ROLES.filter((role) => role !== 'planner');
 export const EXECUTION_MODE_TOOL_POLICY = {
-  plan: [
+  code: [
     'read', 'search_code', 'grep', 'ast_grep', 'list', 'glob', 'ast_query', 'read_ast_node',
     'query_project_index', 'query_project_graph', 'tool_search', 'skill', 'web_fetch', 'web_search',
     'save_memory',
     'tasks',
-    'edit', 'write', 'begin_write', 'write_chunk', 'commit_write', 'abort_write', 'apply_patch', 'delete', 'run',
+    'edit', 'write', 'apply_patch', 'delete', 'run',
     'run_subagent', 'fork_task', 'land_workers', 'cancel_worker', 'crew_status', 'crew_send', 'crew_inbox', 'request_user_input',
     // Coding mode auto-allows this whole list, including run and edit.
     // browser_act and browser_diagnose follow that same path. Review mode
@@ -490,27 +501,10 @@ export const EXECUTION_MODE_TOOL_POLICY = {
   ]
 };
 
-export function normalizeExecutionMode(mode) {
-  const normalized = String(mode || 'normal').toLowerCase();
-  if (normalized === 'crew') return 'crew';
-  if (['spec', 'plan', 'code', 'coding'].includes(normalized)) return 'plan';
-  if (['normal', 'daily'].includes(normalized)) return 'normal';
-  return 'normal';
-}
-
-/** Coding capabilities (tools, skills, hooks, soul). Not the coding session contract. */
-export function usesEngineeringRuntime(mode) {
-  const normalized = normalizeExecutionMode(mode);
-  return normalized === 'plan' || normalized === 'crew';
-}
-
-function isExecutionModeInput(value) {
-  const normalized = String(value || '').trim().toLowerCase();
-  return ['normal', 'daily', 'plan', 'code', 'coding', 'spec', 'crew'].includes(normalized);
-}
+export { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
 
 function displayExecutionMode(mode) {
-  return normalizeExecutionMode(mode) === 'plan' ? 'code' : 'normal';
+  return normalizeExecutionMode(mode) === 'code' ? 'code' : 'normal';
 }
 
 export function resolveExecutionModeAllowedTools(executionMode, callerAllowedTools, config, commandPlatform = process.platform) {
@@ -535,7 +529,6 @@ export function resolveExecutionModeAllowedTools(executionMode, callerAllowedToo
 
 const CREW_PARENT_MUTATION_TOOLS = new Set([
   'write', 'edit', 'delete', 'apply_patch', 'create',
-  'begin_write', 'write_chunk', 'commit_write', 'abort_write',
 ]);
 
 export function applyCrewParentToolPolicy(allowedTools, { crewActive = false } = {}) {
@@ -557,9 +550,9 @@ export function applyCrewParentToolPolicy(allowedTools, { crewActive = false } =
   return names;
 }
 
-export function buildExecutionModePromptBlock(executionMode, platform = process.platform, shell = '') {
+export function buildExecutionModePromptBlock(executionMode, platform = process.platform, shell = '', config = {}) {
   const commandToolName = shellToolName({ platform, shell });
-  if (normalizeExecutionMode(executionMode) === 'plan') {
+  if (normalizeExecutionMode(executionMode) === 'code') {
     return [
       'Execution Mode: coding',
       'Implement only when requested. Preserve public contracts, project conventions, and platform compatibility.',
@@ -597,7 +590,9 @@ export function buildExecutionModePromptBlock(executionMode, platform = process.
       '',
     'Web research workflow:',
     '- Search for current, changeable, unfamiliar, high-stakes, recommendation, or explicitly verified information. Use targeted queries, cite material claims, and distinguish inference from sourced facts.',
-    `- Use ${commandToolName} or workspace tools only when they directly support the request.`
+    `- Use ${commandToolName} or workspace tools only when they directly support the request.`,
+    '',
+    getDailyModePromptAdditions(config),
   ].join('\n');
 }
 
@@ -606,8 +601,7 @@ export function buildExecutionModePromptBlock(executionMode, platform = process.
 // planner/summarizer intentionally omit search_code: they must not browse code.
 const SUBAGENT_READ_TOOLS = ['read', 'search_code', 'tool_search', 'skill'];
 const SUBAGENT_EDIT_TOOLS = [
-  'edit', 'write', 'begin_write', 'write_chunk', 'commit_write',
-  'abort_write', 'apply_patch', 'delete',
+  'edit', 'write', 'apply_patch', 'delete',
 ];
 
 export const ROLE_TOOL_POLICY = {
@@ -641,21 +635,21 @@ export const FORK_FORBIDDEN_TOOLS = [
   'fork_task', 'run_subagent', 'land_workers', 'cancel_worker', 'request_user_input', 'update_plan', 'create_plan',
 ];
 
-const WINDOWS_STAGED_WRITE_TOOLS = [
+const REMOVED_STAGED_WRITE_TOOLS = [
   'begin_write',
   'write_chunk',
   'commit_write',
   'abort_write',
-  'apply_patch',
 ];
 
 const SUBAGENT_MUTATING_TOOLS = new Set([
-  'edit', 'write', 'begin_write', 'write_chunk', 'commit_write', 'apply_patch', 'delete'
+  'edit', 'write', 'apply_patch', 'delete'
 ]);
 
 /**
- * Align allow-lists with the platform CRUD surface: drop Windows staged write /
- * apply_patch on unix, and ensure filesystem inspection tools on every platform.
+ * Align allow-lists with the platform CRUD surface: drop removed staged-write
+ * names everywhere, drop apply_patch off Windows, and ensure filesystem
+ * inspection tools on every platform.
  */
 export function adaptToolNamesForPlatform(
   toolNames = [],
@@ -663,7 +657,8 @@ export function adaptToolNamesForPlatform(
   { promoteInspection = true } = {},
 ) {
   const source = Array.isArray(toolNames) ? toolNames : [];
-  const drop = platform === 'win32' ? new Set() : new Set(WINDOWS_STAGED_WRITE_TOOLS);
+  const drop = new Set(REMOVED_STAGED_WRITE_TOOLS);
+  if (platform !== 'win32') drop.add('apply_patch');
   const out = [];
   const seen = new Set();
   for (const name of source) {
@@ -1380,7 +1375,7 @@ function registerSubAgentArtifactPath(pathValue, out, seen) {
 
 function extractPathFromToolArguments(toolName, args = {}) {
   const name = String(toolName || '').toLowerCase();
-  if (!['edit', 'create', 'write', 'commit_write', 'apply_patch', 'delete'].includes(name)) return '';
+  if (!['edit', 'create', 'write', 'apply_patch', 'delete'].includes(name)) return '';
   return String(
     args.path ||
     args.file_path ||
@@ -3906,7 +3901,7 @@ function estimateBaselinePromptOverhead(config, executionMode) {
   // System prompt overhead: default prompt + soul + reply language directive
   let overhead = 2800;
   // Plan mode uses richer tool definitions and plan-specific prompts
-  if (executionMode === 'plan' || executionMode === 'crew') overhead += 1500;
+  if (executionMode === 'code' || executionMode === 'crew') overhead += 1500;
   // Project context snippet (file index, AST map)
   if (config.context?.project_context_enabled !== false) overhead += 1200;
   // Always-installed skills add prompt content
@@ -4121,7 +4116,7 @@ function resolveFastModel(config) {
   return String(config?.model?.fast_name || config?.model?.lite_name || config?.model?.name || '').trim();
 }
 
-const ROUTE_TRACE_EDIT_TOOLS = new Set(['edit', 'write', 'begin_write', 'write_chunk', 'commit_write', 'apply_patch', 'delete']);
+const ROUTE_TRACE_EDIT_TOOLS = new Set(['edit', 'write', 'apply_patch', 'delete']);
 
 /**
  * Extract only the previous completed user turn. Older work must not make an
@@ -4298,7 +4293,8 @@ function createCompactSummaryGenerator(config, signal) {
     const systemMessage = { role: 'system', content: prompt };
     const fixedTokens = estimateMessagesTokens([systemMessage, { role: 'user', content: '' }]);
     const historyBudget = Math.max(1, ceiling - fixedTokens);
-    const outputBudget = Math.max(1, Math.min(window - ceiling, Number(effectiveConfig.model?.max_output_tokens) || 4096));
+    const COMPACT_SUMMARY_MAX_OUTPUT_TOKENS = 4096;
+    const outputBudget = Math.max(1, Math.min(window - ceiling, COMPACT_SUMMARY_MAX_OUTPUT_TOKENS));
     let previousSize = Infinity;
     let rejectedSize;
     let overflow;
@@ -4385,7 +4381,7 @@ export function isEngineeringWorkflowPending(session) {
 }
 
 export function resolveRuntimeExecutionMode(executionMode, config, session) {
-  if (isEngineeringWorkflowPending(session)) return 'plan';
+  if (isEngineeringWorkflowPending(session)) return 'code';
   return normalizeExecutionMode(executionMode || config?.execution?.mode || 'normal');
 }
 
@@ -4623,6 +4619,8 @@ async function askModelInSession({
   persistSession = true,
   executionMode,
   alwaysAllowTools,
+  sessionAllows = [],
+  persistAlwaysAllow = null,
   signal,
   allowedTools,
   requestUserInput,
@@ -4894,6 +4892,7 @@ async function askModelInSession({
       normalizedExecutionMode,
       executionShellContext.commandPlatform,
       executionShellContext.shell,
+      config,
     );
   const crewWorkers = crewState
     ? listCrewWorkersFromState(await readCrewStateFile(workspaceRoot))
@@ -4901,30 +4900,16 @@ async function askModelInSession({
   const crewModePrompt = crewSessionMode ? buildCrewModePromptBlock(crewState, crewWorkers) : '';
   const modePromptBlocks = [executionModePrompt, crewModePrompt].filter(Boolean).join('\n\n');
   const projectContextSnippet = await projectContextPromise;
-  // Compose effectiveSystemPrompt without redundant composeSystemPrompt wrapping:
-  // systemPrompt already went through composeSystemPrompt in buildActiveSystemPrompt.
-  // Insert the execution-mode block immediately BEFORE the reply-language
-  // directive. The directive sits above the volatile tail (<relevant_memory>),
-  // so the stable prefix stays cacheable and memory remains the last block.
+  // systemPrompt already went through composeSystemPrompt in
+  // buildActiveSystemPrompt. The execution-mode block goes right before the
+  // volatile memory tail, so everything above it stays a byte-identical,
+  // cacheable prefix across turns.
   const systemPromptText = String(systemPrompt || '');
   // Fork branches pass the parent's already-composed effectiveSystemPrompt and
-  // must keep it byte-identical for prefix-cache reuse, so skip re-inserting
-  // the execution-mode block (the parent's prompt already contains it).
+  // subagents carry their own role prompt; both skip the mode block.
   const effectiveSystemPrompt = skipExecutionModeInsert
     ? systemPromptText
-    : (() => {
-        const directiveIndex = systemPromptText.lastIndexOf('[Reply language]');
-        return directiveIndex >= 0
-          ? [
-              systemPromptText.slice(0, directiveIndex).trimEnd(),
-              modePromptBlocks,
-              systemPromptText.slice(directiveIndex),
-            ].filter(Boolean).join('\n\n')
-          : buildSystemPromptWithReplyLanguage(
-              [systemPromptText.trim(), modePromptBlocks].filter(Boolean).join('\n\n'),
-              config,
-            );
-      })();
+    : insertBeforeVolatileTail(systemPromptText, modePromptBlocks);
   const projectContextPrompt = buildTurnUserPrompt({
     turnContextPrefix: buildTurnContextPrefix(config),
     projectContextSnippet,
@@ -5813,7 +5798,7 @@ async function askModelInSession({
           }
         }
       : undefined,
-    onForkTask: normalizedExecutionMode === 'plan' && !crewState
+    onForkTask: normalizedExecutionMode === 'code' && !crewState
       ? async ({
           prompt,
           tasks = [],
@@ -5985,16 +5970,12 @@ async function askModelInSession({
   const nonDuplicateFilteredDeferred = Object.fromEntries(
     Object.entries(filteredDeferred).filter(([name]) => !activeDefinitionNames.has(name)),
   );
-  const modePolicyTools = EXECUTION_MODE_TOOL_POLICY[normalizedExecutionMode];
-  const effectiveAlwaysAllowTools = Array.isArray(modePolicyTools)
-    ? [
-        ...modePolicyTools,
-        ...(typeof requestUserInput === 'function' ? ['request_user_input'] : [])
-      ]
-    : [
-        ...(alwaysAllowTools || config.execution?.always_allow_tools || ['run', 'read']),
-        ...(typeof requestUserInput === 'function' ? ['request_user_input'] : [])
-      ];
+  // Always-allow is a compatibility overlay only. Coding/plan mode no longer
+  // dumps its entire tool list (including write/run) into an implicit allow.
+  const effectiveAlwaysAllowTools = [
+    ...(alwaysAllowTools || config.execution?.always_allow_tools || ['read', 'search_code']),
+    ...(typeof requestUserInput === 'function' ? ['request_user_input'] : [])
+  ];
 
   const modelSourceMessages = compacted ?? session.messages;
   const currentTurnUserIndex = initialMessagesOverride
@@ -6446,6 +6427,10 @@ async function askModelInSession({
         workspaceHasGit: Boolean(config?.runtime?.project_is_git)
       }),
       alwaysAllowTools: effectiveAlwaysAllowTools,
+      ...((bound) => ({
+        sessionAllows: bound.sessionAllows,
+        persistAlwaysAllow: bound.persistAlwaysAllow,
+      }))(getRuntimePermissions(workspaceRoot, sessionAllows, persistAlwaysAllow)),
       forbiddenTools,
       toolResultMaxChars: config.context?.tool_result_max_chars || 12000,
       toolResultStore,
@@ -6510,6 +6495,7 @@ async function askModelInSession({
             baseUrl: config.gateway.base_url,
             apiKey: config.gateway.api_key,
             model: selectedModel,
+            maxTokens: config.model?.max_output_tokens,
             messages,
             tools,
             reasoningEffort: resolveConfiguredReasoningEffort({
@@ -6519,11 +6505,6 @@ async function askModelInSession({
             }),
             timeoutMs: config.gateway.timeout_ms || 1800000,
             maxRetries: config.gateway.max_retries ?? 2,
-            maxTokens: (() => {
-              const configured = Number(config.model?.max_output_tokens);
-              if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
-              return config.sdk?.provider === 'anthropic' ? 16384 : undefined;
-            })(),
             onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
               const { audit, snapshot } = buildPromptRequestAudit(
                 payload,
@@ -6843,6 +6824,9 @@ export async function runSubAgentTask({
     requestToolApproval,
     persistSession: false,
     executionMode: 'normal',
+    // The daily-mode block ("answer without changing state") contradicts a
+    // worker's role; the subagent prompt already states its contract.
+    skipExecutionModeInsert: true,
     allowedTools: approvalOptions.allowedTools,
     alwaysAllowTools: approvalOptions.alwaysAllowTools,
     skipAnalysisNudge: true,
@@ -6930,7 +6914,7 @@ export async function runForkTask({
   parentToolCallId = '',
   agentRole = 'fork',
   alwaysAllowTools = [],
-  executionMode = 'plan',
+  executionMode = 'code',
 }) {
   const branchSession = {
     id: `fork-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -7892,6 +7876,33 @@ function formatHistoryList({ currentSession, sessions }) {
   return lines.join('\n');
 }
 
+const runtimePermissionState = new Map();
+// Runtimes that keep "always allow" to themselves (sessionAllowStore) can share
+// a project root with other runtimes, so the per-root binding below would mix
+// their grants. Their turns read permissions from this context instead.
+const scopedRuntimePermissions = new AsyncLocalStorage();
+
+function bindRuntimePermissions(workspaceRoot, sessionAllows, persistAlwaysAllow) {
+  runtimePermissionState.set(path.resolve(workspaceRoot || process.cwd()), { sessionAllows, persistAlwaysAllow });
+}
+
+function unbindRuntimePermissions(workspaceRoot) {
+  runtimePermissionState.delete(path.resolve(workspaceRoot || process.cwd()));
+}
+
+function getRuntimePermissions(workspaceRoot, sessionAllows = [], persistAlwaysAllow = null) {
+  if (Array.isArray(sessionAllows) && sessionAllows.length) {
+    return { sessionAllows, persistAlwaysAllow };
+  }
+  const scoped = scopedRuntimePermissions.getStore();
+  if (scoped) return scoped;
+  const bound = runtimePermissionState.get(path.resolve(workspaceRoot || process.cwd()));
+  return {
+    sessionAllows: bound?.sessionAllows || (Array.isArray(sessionAllows) ? sessionAllows : []),
+    persistAlwaysAllow: persistAlwaysAllow || bound?.persistAlwaysAllow || null,
+  };
+}
+
 export async function createChatRuntime({
   session,
   config: initialConfig,
@@ -7899,12 +7910,44 @@ export async function createChatRuntime({
   systemPrompt,
   systemPromptFactory,
   requestToolApproval,
-  workspaceRoot
+  workspaceRoot,
+  // Optional caller-owned array. When given, "always allow" grants are kept in
+  // it instead of being saved to the project, and it seeds this runtime, so a
+  // caller can scope grants to one conversation across runtime instances.
+  sessionAllowStore = null
 }) {
+  const scopedAllows = Array.isArray(sessionAllowStore) ? sessionAllowStore : null;
   const root = path.resolve(workspaceRoot || session?.projectDir || process.cwd());
   if (session && typeof session === 'object') session.projectDir = root;
   let requestToolApprovalObserver = typeof requestToolApproval === 'function' ? requestToolApproval : null;
   const approvalRequestState = { current: null, byId: new Map() };
+  const sessionAllows = [];
+  const savedPermissionsReady = loadSavedPermissions(root)
+    .then((rules) => { sessionAllows.push(...rules); })
+    .catch(() => {});
+  const addAllow = (list, rule) => {
+    if (!list.some((item) => item.action === rule.action && item.resource === rule.resource)) {
+      list.push({ action: rule.action, resource: rule.resource, effect: 'allow' });
+    }
+  };
+  const persistAlwaysAllow = async (rules = []) => {
+    await savedPermissionsReady;
+    const additions = Array.isArray(rules) ? rules : [];
+    for (const rule of additions) {
+      addAllow(sessionAllows, rule);
+      if (scopedAllows) addAllow(scopedAllows, rule);
+    }
+    if (!scopedAllows) await appendSavedPermissions(root, additions).catch(() => {});
+  };
+  await savedPermissionsReady;
+  if (scopedAllows) {
+    for (const rule of scopedAllows) addAllow(sessionAllows, rule);
+  } else {
+    bindRuntimePermissions(root, sessionAllows, persistAlwaysAllow);
+  }
+  const withScopedPermissions = (task) => (scopedAllows
+    ? (...args) => scopedRuntimePermissions.run({ sessionAllows, persistAlwaysAllow }, () => task(...args))
+    : task);
   const activeRequestToolApproval = async (request) => {
     let resolveStructuredApproval;
     const structuredDecision = new Promise((resolve) => {
@@ -8283,7 +8326,7 @@ export async function createChatRuntime({
     if (!result.ok) {
       if (previousMode !== 'crew') {
         const previouslyArmed = new Set([...skillHooksSession.activeSkills.keys()]);
-        executionMode = previousMode === 'normal' ? 'normal' : 'plan';
+        executionMode = previousMode === 'normal' ? 'normal' : 'code';
         if (config.execution) config.execution.mode = executionMode;
         await setConfigValue('execution.mode', executionMode);
         await reloadWorkspaceHooks();
@@ -8304,7 +8347,7 @@ export async function createChatRuntime({
     };
     return result;
   };
-  if (crewState && normalizeExecutionMode(executionMode) === 'plan') {
+  if (crewState && normalizeExecutionMode(executionMode) === 'code') {
     executionMode = 'crew';
     if (config.execution) config.execution.mode = 'crew';
     await setConfigValue('execution.mode', 'crew');
@@ -8312,9 +8355,9 @@ export async function createChatRuntime({
   if (normalizeExecutionMode(executionMode) === 'crew' && !crewState) {
     const entered = await enterCrewMode({ cwd: root, sessionId: currentSession?.id });
     if (!entered.ok) {
-      executionMode = 'plan';
-      if (config.execution) config.execution.mode = 'plan';
-      await setConfigValue('execution.mode', 'plan');
+      executionMode = 'code';
+      if (config.execution) config.execution.mode = 'code';
+      await setConfigValue('execution.mode', 'code');
     } else {
       await persistCrewState(entered.crew);
     }
@@ -8582,7 +8625,7 @@ export async function createChatRuntime({
     nextConfig.runtime = {
       ...(nextConfig.runtime || {}),
       project_is_git: workspaceIsGit,
-      fileObservations
+      fileObservations,
     };
     return nextConfig;
   };
@@ -8803,7 +8846,7 @@ export async function createChatRuntime({
       workspaceRoot: root,
       skillsPrompt,
       memorySnapshot,
-      extraPrompts: includeMemoryGuide ? [memoryGuide] : [],
+      extraPrompts: includeMemoryGuide && config?.memory?.enabled !== false ? [memoryGuide] : [],
       soulContext: usesEngineeringRuntime(executionMode) ? 'coding' : 'daily',
     });
   };
@@ -8946,7 +8989,7 @@ export async function createChatRuntime({
         finalSummary: auto.finalSummary || auto.summary || '',
         steps: Array.isArray(auto.steps) ? auto.steps : []
       };
-      executionMode = 'plan';
+      executionMode = 'code';
       await reloadWorkspaceHooks();
       currentSession.specState = null;
       if (currentSession.planState?.status === 'pending_spec_approval') currentSession.planState = null;
@@ -9170,7 +9213,7 @@ export async function createChatRuntime({
     }
     const expandedText = await expandFileMentions(inputText, root);
     const turnMode = normalizeExecutionMode(executionMode);
-    const isCodingMode = turnMode === 'plan';
+    const isCodingMode = turnMode === 'code';
     const isCrewMode = turnMode === 'crew';
     const memoryRoute = classifyMemoryRoute(expandedText);
     const crewActive = isCrewMode && Boolean(normalizeCrewState(crewState));
@@ -9263,14 +9306,18 @@ export async function createChatRuntime({
       codingPolicyBlock,
       ...hookContexts,
     ].filter(Boolean).join('\n\n');
+    // The tool list depends on the mode only, never on this turn's text, so
+    // the tools prefix stays cacheable. A user opt-out ("no subagents") is
+    // enforced at execution time instead (see codingTurnForbiddenTools).
     const codingRouteAllowedTools = isCodingMode || isCrewMode
       ? applyCrewParentToolPolicy(
-          EXECUTION_MODE_TOOL_POLICY.plan.filter((toolName) => (
-            isCodingTurnToolAllowed(codingPolicy, toolName)
+          EXECUTION_MODE_TOOL_POLICY.code.filter((toolName) => (
+            isCodingTurnToolAllowed(codingModeToolPolicy({ crewActive }), toolName)
           )),
           { crewActive },
         )
       : undefined;
+    const turnForbiddenTools = isCodingMode || isCrewMode ? codingTurnForbiddenTools(codingPolicy) : [];
     await persistLastSystemPrompt(activeReplySystemPrompt);
     const result = await askModel({
       text: expandedText,
@@ -9286,6 +9333,7 @@ export async function createChatRuntime({
       requestUserInput: activeRequestUserInput,
       executionMode,
       allowedTools: codingRouteAllowedTools,
+      ...(turnForbiddenTools.length ? { forbiddenTools: turnForbiddenTools } : {}),
       signal,
       compactedForModel,
       onCompactedUpdate: setCompactedView,
@@ -9511,7 +9559,12 @@ export async function createChatRuntime({
       [CHAT_ACTIONS.APPROVAL_APPROVE]: async () => resolvePendingApproval(
         approvalRequestState,
         payload.requestId,
-        { approved: true }
+        { approved: true, reply: 'once' }
+      ),
+      [CHAT_ACTIONS.APPROVAL_ALWAYS]: async () => resolvePendingApproval(
+        approvalRequestState,
+        payload.requestId,
+        { approved: true, always: true, reply: 'always' }
       ),
       [CHAT_ACTIONS.APPROVAL_REJECT]: async () => resolvePendingApproval(
         approvalRequestState,
@@ -9527,9 +9580,9 @@ export async function createChatRuntime({
   };
 
   return {
-    submit,
-    submitMessage,
-    retryMessage: async ({ userTurnIndex }, onAgentEvent) => {
+    submit: withScopedPermissions(submit),
+    submitMessage: withScopedPermissions(submitMessage),
+    retryMessage: withScopedPermissions(async ({ userTurnIndex }, onAgentEvent) => {
       if (activeTurnCount > 0) throw new Error('A request is already in progress');
       const retry = prepareRetryTurn(currentSession.messages, userTurnIndex);
       currentSession.messages = retry.messages;
@@ -9542,7 +9595,7 @@ export async function createChatRuntime({
         modelImages: retry.user.model_images || [],
         selectedSkillNames: retry.user.selected_skill_names || [],
       });
-    },
+    }),
     isTurnActive: () => activeTurnCount > 0,
     drainCrewPendingWakes: () => crewCoordinator.drainPendingWakes(),
     refreshCrewProgress: () => refreshCrewProgress(),
@@ -9607,7 +9660,7 @@ export async function createChatRuntime({
     setExecutionMode: async (next) => {
       if (!isExecutionModeInput(next)) return false;
       const normalized = normalizeExecutionMode(next);
-      if (!['normal', 'plan'].includes(normalized)) return false;
+      if (!['normal', 'code'].includes(normalized)) return false;
       if (normalized === normalizeExecutionMode(executionMode)) return true;
       if (normalizeExecutionMode(executionMode) === 'crew') {
         const deactivated = await deactivateCrew();
@@ -9797,6 +9850,7 @@ export async function createChatRuntime({
       return { filePath };
     },
     dispose: async () => {
+      if (!scopedAllows) unbindRuntimePermissions(root);
       await titleCoordinator.dispose();
       onTitleUpdateCallback = null;
       onTitleStatusCallback = null;

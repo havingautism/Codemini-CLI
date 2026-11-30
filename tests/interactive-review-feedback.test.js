@@ -81,6 +81,8 @@ test('tool approval rejection preserves custom feedback for the agent loop', () 
 
   assert.deepEqual(resolution, {
     approved: false,
+    always: false,
+    reply: 'reject',
     reason: 'Use the existing helper instead.',
   });
 });
@@ -108,7 +110,7 @@ test('pending approvals stay addressable when a second request arrives', () => {
   assert.equal(peekPendingApproval(state), null);
   assert.deepEqual(resolutions, [
     ['a', { approved: true }],
-    ['b', { approved: false, reason: 'no' }],
+    ['b', { approved: false, always: false, reply: 'reject', reason: 'no' }],
   ]);
 });
 

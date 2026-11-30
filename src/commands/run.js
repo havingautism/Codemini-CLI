@@ -38,8 +38,10 @@ export function parseRunArgs(args) {
       harness: { type: 'string' },
       pipeline: { type: 'boolean' },
       skill: { type: 'string', multiple: true },
+      approval: { type: 'string' },
     },
   });
+  const approvalMode = normalizeRunApprovalMode(values.approval);
   return {
     task: positionals.join(' '),
     model: values.model,
@@ -47,7 +49,27 @@ export function parseRunArgs(args) {
     harness: values.harness?.toLowerCase() || null,
     pipeline: values.pipeline === true,
     skillNames: (values.skill || []).map((value) => value.trim()).filter(Boolean),
+    approvalMode,
   };
+}
+
+const RUN_APPROVAL_MODES = new Set(['review', 'auto', 'full_access']);
+
+// `--approval auto` lets an unattended run use the LLM command review instead
+// of the configured mode (default review, where every shell ask is denied
+// because nobody is present to approve it).
+export function normalizeRunApprovalMode(value) {
+  if (value == null) return null;
+  const normalized = String(value).trim().toLowerCase().replace(/-/g, '_');
+  if (!RUN_APPROVAL_MODES.has(normalized)) {
+    throw new Error(`Unknown --approval mode: ${value}. Use review, auto, or full-access.`);
+  }
+  return normalized;
+}
+
+export function applyRunApprovalMode(config, approvalMode) {
+  if (!approvalMode) return config;
+  return { ...config, execution: { ...(config?.execution || {}), approval_mode: approvalMode } };
 }
 
 function filterToolsForRole(definitions, handlers, deferredDefinitions, role) {
@@ -67,6 +89,7 @@ function makeCompletionFn(config) {
       baseUrl: config.gateway.base_url,
       apiKey: config.gateway.api_key,
       model,
+      maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
       reasoningEffort: resolveConfiguredReasoningEffort({
@@ -198,6 +221,7 @@ async function planPipeline({ goal, config, systemPrompt, model }) {
     baseUrl: config.gateway.base_url,
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
+    maxTokens: config.model?.max_output_tokens,
     messages: [
       { role: 'system', content: plannerSystemPrompt },
       { role: 'user', content: `Plan the following task:\n${goal}` }
@@ -332,7 +356,7 @@ export async function handleRun(args) {
     throw new Error('run requires <task>');
   }
 
-  const config = await loadConfig();
+  const config = applyRunApprovalMode(await loadConfig(), parsed.approvalMode);
   const selectedModel = parsed.fast ? (config.model?.fast_name || config.model?.name) : parsed.model;
   const workspaceRoot = process.cwd();
   const systemPrompt = await buildSystemPrompt(config, workspaceRoot);

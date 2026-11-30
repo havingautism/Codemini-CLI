@@ -129,7 +129,7 @@ test('smoke: normal mode turn exposes daily tools, not crew parent tools', async
 
 test('smoke: plan (coding) mode turn exposes coding tools, not crew parent tools', async () => {
   await withSmokeRuntime('plan', async ({ bodies, runtime }) => {
-    assert.equal(runtime.getRuntimeState().mode, 'plan');
+    assert.equal(runtime.getRuntimeState().mode, 'code');
     assert.equal(runtime.getRuntimeState().crewActive, false);
     const result = await runtime.submitMessage({ text: 'hello coding smoke' });
     assert.equal(result?.text, 'smoke-ok');
@@ -169,7 +169,7 @@ test('smoke: leaving crew restores plan tools and drops crew parent tools', asyn
     const left = await runtime.setCrewMode(false);
     assert.equal(left.ok, true);
     assert.equal(runtime.getRuntimeState().crewActive, false);
-    assert.equal(runtime.getRuntimeState().mode, 'plan');
+    assert.equal(runtime.getRuntimeState().mode, 'code');
     const result = await runtime.submitMessage({ text: 'back to coding' });
     assert.equal(result?.text, 'smoke-ok');
     const names = toolNames(bodies.at(-1));
@@ -183,7 +183,7 @@ test('smoke: leaving crew restores plan tools and drops crew parent tools', asyn
 
 test('smoke: coding alias normalizes to plan with coding tools', async () => {
   await withSmokeRuntime('coding', async ({ bodies, runtime }) => {
-    assert.equal(runtime.getRuntimeState().mode, 'plan');
+    assert.equal(runtime.getRuntimeState().mode, 'code');
     assert.equal(runtime.getRuntimeState().crewActive, false);
     const result = await runtime.submitMessage({ text: 'hello coding alias' });
     assert.equal(result?.text, 'smoke-ok');

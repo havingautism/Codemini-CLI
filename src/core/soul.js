@@ -245,6 +245,7 @@ export async function loadSoulPrompt(config = {}, { context } = {}) {
           prompt: `[Soul preset: ${preset} · ${result.category}]\n${result.content}`,
           category: result.category,
           name: preset,
+          builtin: dir === BUNDLED_SOULS_DIR,
         };
       }
     } catch {}
@@ -256,10 +257,11 @@ export async function loadSoulPrompt(config = {}, { context } = {}) {
     prompt: `[Soul preset: ${fallbackName} · ${fallback.category || category}]\n${String(fallback.content || '').trim()}`,
     category: fallback.category || category,
     name: fallbackName,
+    builtin: true,
   };
 }
 
-function buildSoulGuard(category = 'coding') {
+export function buildSoulGuard(category = 'coding') {
   if (category === 'daily') {
     return [
       '[Soul guard]',
@@ -274,6 +276,11 @@ function buildSoulGuard(category = 'coding') {
     'Never sacrifice correctness, security, data safety, or explicit user requirements.',
     'Technical terms, code, file paths, and command output must remain precise and unchanged.',
   ].join('\n');
+}
+
+/** True for the bundled Default soul, which only restates the base tone. */
+export function isDefaultSoul(loaded = {}) {
+  return loaded?.builtin === true && loaded?.name === 'Default';
 }
 
 export async function buildSystemPromptWithSoul(baseSystemPrompt, config = {}, options = {}) {

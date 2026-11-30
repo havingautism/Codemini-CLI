@@ -296,4 +296,18 @@ describe('StreamdownRenderer streaming markdown', () => {
     assert.match(source, /parseIncompleteMarkdown/);
     assert.match(source, /const mode = streaming \? 'streaming' : 'static'/);
   });
+
+  it('markdown tables reuse the code block copy affordance', async () => {
+    const source = await fs.readFile(
+      'codemini-web/client/src/components/StreamdownRenderer.jsx',
+      'utf8',
+    );
+    const styles = await fs.readFile(
+      'codemini-web/client/src/conversation-design.css',
+      'utf8',
+    );
+    assert.match(source, /<CodeBlockCopyButton code=\{copyText\} title=\{t\('copyTable'\)\}/);
+    assert.match(source, /codemini-markdown-table-actions/);
+    assert.match(styles, /\.codemini-markdown-table-actions \[data-streamdown="code-block-copy-button"\]/);
+  });
 });

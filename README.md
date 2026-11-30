@@ -124,6 +124,7 @@ codemini run --pipeline "Run tests, fix failures, and summarize the result"
 | --- | --- |
 | `codemini` / `codemini chat` | Start an interactive terminal session. |
 | `codemini run <task>` | Run a one-off task. |
+| `codemini run --approval auto <task>` | Run unattended with the LLM command review (low/medium risk run, high risk is refused). The default `review` mode refuses every shell command when nobody can approve. |
 | `codemini run --harness <role> <task>` | Run with a specific harness role. |
 | `codemini run --pipeline <task>` | Run a staged workflow with artifact passing. |
 | `codemini --web` / `codemini web` | Start the local Web UI. |

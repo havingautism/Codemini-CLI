@@ -98,7 +98,8 @@ test('ceiling reserves max(16k, 15% of the window) and a legacy preflight percen
     model: { max_context_tokens: 200_000, max_output_tokens: 64_000 },
     context: {},
   });
-  assert.equal(outputLimited.ceiling, 200_000 - 64_000);
+  // The output limit is fixed and not configurable; a stale setting is ignored.
+  assert.equal(outputLimited.ceiling, 200_000 - 30_000);
 
   const configured = resolveCompactBudget({
     model: { max_context_tokens: 200_000 },
@@ -143,7 +144,7 @@ test('buffer accepts a percentage or a token count, and ignores a buffer as larg
     model: { max_context_tokens: 200_000, max_output_tokens: 64_000 },
     context: { buffer: '15%' },
   });
-  assert.equal(outputWins.trigger, 200_000 - 64_000);
+  assert.equal(outputWins.trigger, 200_000 - 30_000);
 });
 
 test('auto_compact=false skips automatic compaction and overflow recovery, not a forced manual compact', async () => {
@@ -399,7 +400,8 @@ test('a long turn compacts at most twice and then stays under the target', async
     model: 'test-model',
     approvalMode: 'full_access',
     skipAnalysisNudge: true,
-    config: wide,
+    // Identical reads on purpose; this test is about compaction, not the doom-loop guard.
+    config: { ...wide, execution: { ...(wide.execution || {}), doom_loop: 'allow' } },
     initialMessages: bulky,
     toolHandlers: { read: async () => ({ text: 'step-output-' + 'z'.repeat(4000) }) },
     requestCompletion: async ({ messages }) => {

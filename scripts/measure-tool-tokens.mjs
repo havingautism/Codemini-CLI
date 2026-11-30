@@ -154,7 +154,7 @@ function hideDormantPlanTools(bundle, { planState = false } = {}) {
 function parentAllowList({ mode, crewActive, config, commandPlatform }) {
   if (mode === 'normal') return null;
   const policy = createCodingTurnPolicy({ text: '', crewActive });
-  const planned = EXECUTION_MODE_TOOL_POLICY.plan.filter((name) => isCodingTurnToolAllowed(policy, name));
+  const planned = EXECUTION_MODE_TOOL_POLICY.code.filter((name) => isCodingTurnToolAllowed(policy, name));
   const requested = crewActive ? applyCrewParentToolPolicy(planned, { crewActive: true }) : planned;
   if (mode === 'crew') {
     return adaptToolNamesForPlatform(
@@ -208,7 +208,7 @@ function hostContext(host) {
 export function measureParentModes() {
   const modes = [];
   for (const host of HOSTS.map(hostContext)) {
-    for (const mode of ['normal', 'plan', 'crew']) {
+    for (const mode of ['normal', 'code', 'crew']) {
       const crewActive = mode === 'crew';
       const engineering = mode !== 'normal';
       const bundle = hideDormantPlanTools(loadBundle({

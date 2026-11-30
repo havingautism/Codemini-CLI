@@ -1,5 +1,5 @@
 import { Component, useMemo, useRef } from 'react';
-import { defaultComponents, Streamdown } from 'streamdown';
+import { CodeBlockCopyButton, defaultComponents, Streamdown } from 'streamdown';
 import { mermaid } from '@streamdown/mermaid';
 import { cn } from '@/lib/utils';
 import { ArrowSquareOut, Check, Copy, Download, X } from '@/lib/icons';
@@ -104,23 +104,60 @@ class StreamdownErrorBoundary extends Component {
   }
 }
 
+function hastPlainText(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.value || '';
+  if (node.type === 'element' && node.tagName === 'br') return ' ';
+  return (node.children || []).map(hastPlainText).join('');
+}
+
+function markdownTableFromNode(node) {
+  const rows = [];
+  for (const section of node?.children || []) {
+    if (section?.type !== 'element') continue;
+    if (section.tagName === 'tr') rows.push(section);
+    if (section.tagName === 'thead' || section.tagName === 'tbody') {
+      rows.push(...(section.children || []).filter((child) => child?.type === 'element' && child.tagName === 'tr'));
+    }
+  }
+  const cells = rows.map((row) => (row.children || [])
+    .filter((cell) => cell?.type === 'element' && (cell.tagName === 'th' || cell.tagName === 'td'))
+    .map((cell) => hastPlainText(cell).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|')));
+  const columnCount = Math.max(0, ...cells.map((row) => row.length));
+  if (!columnCount) return '';
+  const renderRow = (row) => `| ${Array.from({ length: columnCount }, (_, index) => row[index] || '').join(' | ')} |`;
+  return [
+    renderRow(cells[0]),
+    `| ${Array.from({ length: columnCount }, () => '---').join(' | ')} |`,
+    ...cells.slice(1).map(renderRow),
+  ].join('\n');
+}
+
 function PersistentMarkdownTable({
   children,
   className,
-  node: _node,
+  node,
   ...props
 }) {
+  const copyText = useMemo(() => markdownTableFromNode(node), [node]);
   return (
     <div className="codemini-markdown-table-strip my-4 max-w-full">
-      <HorizontalScrollStrip fadeEdges contentClassName="block min-w-full gap-0 px-0">
-        <table
-          {...props}
-          className={cn('w-max min-w-full border-collapse', className)}
-          data-streamdown="table"
-        >
-          {children}
-        </table>
-      </HorizontalScrollStrip>
+      <div className="codemini-markdown-table-frame">
+        <HorizontalScrollStrip fadeEdges contentClassName="block min-w-full gap-0 px-0">
+          <table
+            {...props}
+            className={cn('w-max min-w-full border-collapse', className)}
+            data-streamdown="table"
+          >
+            {children}
+          </table>
+        </HorizontalScrollStrip>
+      </div>
+      {copyText ? (
+        <div className="codemini-markdown-table-actions">
+          <CodeBlockCopyButton code={copyText} title={t('copyTable')} aria-label={t('copyTable')} />
+        </div>
+      ) : null}
     </div>
   );
 }

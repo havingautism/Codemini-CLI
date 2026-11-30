@@ -13,7 +13,8 @@ const REFLECT_REVIEW_ACTIONS = [
 ];
 
 const APPROVAL_REVIEW_ACTIONS = [
-  ['approval.approve', 'Approve'],
+  ['approval.approve', 'Approve once'],
+  ['approval.always', 'Always allow'],
   ['approval.reject', 'Reject']
 ];
 

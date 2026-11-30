@@ -1,6 +1,6 @@
 {
   "name": "codemini-cli",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "An extremely restrained coding + tasks CLI. Every platform. Every terminal. Minimal by design.",
   "keywords": [
     "cli",
@@ -79,8 +79,10 @@
     "@firecrawl/anydoc": "0.2.5",
     "@hono/node-server": "^2.1.11",
     "@jridgewell/trace-mapping": "^0.3.31",
+    "@larksuiteoapi/node-sdk": "^1.77.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@vscode/ripgrep": "^1.18.0",
+    "axios": "^1.21.1",
     "cheerio": "^1.2.0",
     "cli-truncate": "^6.2.0",
     "eventsource-parser": "^4.1.3",

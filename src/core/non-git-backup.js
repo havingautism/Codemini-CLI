@@ -37,6 +37,8 @@ export async function createNonGitBackupManager({ workspaceRoot = process.cwd(),
     files: {}
   });
 
+  manifest.files = Object.assign(Object.create(null), manifest.files);
+
   async function backupOnce(filePath) {
     const input = normalizePath(String(filePath || '').trim()).replace(/:\d+(?:-\d+)?$/, '');
     if (!input) return { ok: false, reason: 'invalid-path' };
@@ -47,16 +49,13 @@ export async function createNonGitBackupManager({ workspaceRoot = process.cwd(),
       return { ok: false, reason: 'outside-workspace' };
     }
     const normalized = normalizePath(relative);
-    const existing = manifest.files?.[normalized];
-    if (existing) {
-      return { ...existing, ok: true, reused: true, created: false };
-    }
-
+    const existing = manifest.files[normalized];
     let stat;
     try {
-      stat = await fs.stat(target);
+      stat = await fs.lstat(target);
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
+      if (existing) return { ...existing, ok: true, reused: true, created: false };
       const entry = {
         path: normalized,
         existed: false,
@@ -69,25 +68,48 @@ export async function createNonGitBackupManager({ workspaceRoot = process.cwd(),
       return { ...entry, ok: true, reused: false, created: false };
     }
 
-    if (!stat.isFile()) {
-      const entry = {
-        path: normalized,
-        existed: true,
-        backupPath: '',
-        backupRelativePath: '',
-        skipped: true,
-        reason: stat.isDirectory() ? 'directory' : 'not-file',
-        createdAt: new Date().toISOString()
-      };
-      manifest.files[normalized] = entry;
-      await writeJson(manifestPath, manifest);
-      return { ...entry, ok: true, reused: false, created: false };
+    if (existing && !existing.skipped && (existing.directory === true) === stat.isDirectory()) {
+      return { ...existing, ok: true, reused: true, created: false };
     }
+    if (stat.isDirectory()) {
+      const backupRelative = path.relative(target, backupRoot);
+      if (backupRelative === '' || (!path.isAbsolute(backupRelative) && backupRelative !== '..'
+        && !backupRelative.startsWith(`..${path.sep}`))) {
+        return { ok: false, reason: 'directory-contains-checkpoints' };
+      }
+      const destination = await fs.mkdtemp(path.join(backupRoot, 'directory-'));
+      const backupPath = path.join(destination, 'contents');
+      try {
+        await fs.cp(target, backupPath, { recursive: true, verbatimSymlinks: true });
+        const entry = {
+          path: normalized,
+          existed: true,
+          directory: true,
+          backupPath,
+          backupRelativePath: normalizePath(path.relative(root, backupPath)),
+          createdAt: new Date().toISOString()
+        };
+        manifest.files[normalized] = entry;
+        await writeJson(manifestPath, manifest);
+        return { ...entry, ok: true, reused: false, created: true };
+      } catch (error) {
+        if (existing) manifest.files[normalized] = existing;
+        else delete manifest.files[normalized];
+        await fs.rm(destination, { recursive: true, force: true }).catch(() => {});
+        throw error;
+      }
+    }
+
+    if (!stat.isFile() && !stat.isSymbolicLink()) return { ok: false, reason: 'not-file' };
 
     const safeRelative = safeBackupRelativePath(normalized);
     const backupPath = path.join(filesRoot, safeRelative);
     await fs.mkdir(path.dirname(backupPath), { recursive: true });
-    await fs.copyFile(target, backupPath);
+    if (stat.isSymbolicLink()) {
+      await fs.cp(target, backupPath, { verbatimSymlinks: true, force: false, errorOnExist: true });
+    } else {
+      await fs.copyFile(target, backupPath);
+    }
     const entry = {
       path: normalized,
       existed: true,

@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FILE_CHANGE_OVERVIEW_LIMIT,
   canShowFileChangeUndo,
+  fileChangeCountLabel,
+  fileChangeDiffOptions,
+  prepareFileChangeDiff,
+  toolMetaToFileChangeDiff,
   resolveFileChangeSequenceAction,
   resolveFileChangePreviewLines,
+  splitFileChangePath,
   unifiedPatchToPreviewLines,
+  visibleFileChanges,
 } from '../codemini-web/client/src/lib/file-change-preview.js';
 
 test('file change sequences collapse to their net action', () => {
@@ -150,6 +157,104 @@ test('unified parser keeps source lines that resemble file headers', () => {
       ['add', '', '5', '+', '++ new divider'],
     ],
   );
+});
+
+test('overview lists five files until show all', () => {
+  const changes = Array.from({ length: 6 }, (_, index) => ({ path: `src/f${index}.js` }));
+  assert.equal(FILE_CHANGE_OVERVIEW_LIMIT, 5);
+  assert.deepEqual(
+    visibleFileChanges(changes, false).map((change) => change.path),
+    changes.slice(0, 5).map((change) => change.path),
+  );
+  assert.equal(visibleFileChanges(changes, true).length, 6);
+  assert.equal(visibleFileChanges(changes.slice(0, 5), false).length, 5);
+});
+
+test('file change paths split into a dim directory and a filename', () => {
+  assert.deepEqual(splitFileChangePath('src\\session\\turn.js'), {
+    directory: 'src/session/',
+    filename: 'turn.js',
+  });
+  assert.deepEqual(splitFileChangePath('README.md'), {
+    directory: '',
+    filename: 'README.md',
+  });
+});
+
+test('create and delete rows use a word, edits keep line counts', () => {
+  assert.deepEqual(fileChangeCountLabel({ action: 'create', linesAdded: 4, linesRemoved: 1 }), {
+    kind: 'created',
+  });
+  assert.deepEqual(fileChangeCountLabel({ action: 'delete', linesAdded: 0, linesRemoved: 3 }), {
+    kind: 'deleted',
+  });
+  assert.deepEqual(fileChangeCountLabel({ action: 'edit', linesAdded: 2, linesRemoved: 1 }), {
+    kind: 'counts',
+    added: 2,
+    removed: 1,
+  });
+});
+
+test('tool line previews become a unified patch Pierre can render', () => {
+  const prepared = prepareFileChangeDiff(
+    ['# edit src/a.js', '-12| old', '+12| new', '# edit src/a.js', '+20| extra'].join('\n'),
+    { path: 'src/a.js' },
+  );
+  assert.equal(prepared.partial, true);
+  assert.match(prepared.patch, /^diff --git a\/src\/a\.js b\/src\/a\.js/);
+  assert.match(prepared.patch, /@@ -12,1 \+12,1 @@\n-old\n\+new/);
+  assert.match(prepared.patch, /@@ -20,0 \+20,1 @@\n\+extra/);
+
+  const unified = ['diff --git a/a.js b/a.js', '@@ -1,2 +1,2 @@', ' keep', '-old', '+new'].join('\n');
+  assert.deepEqual(prepareFileChangeDiff(unified, { path: 'a.js' }), {
+    patch: unified,
+    partial: false,
+  });
+  const midFile = ['diff --git a/a.js b/a.js', '@@ -12,1 +12,1 @@', '-old', '+new'].join('\n');
+  assert.equal(prepareFileChangeDiff(midFile).partial, true);
+});
+
+test('tool cards and the overview share one viewer patch', () => {
+  const fromLines = toolMetaToFileChangeDiff({
+    path: 'src/a.js',
+    diffPreview: '-12| old\n+12| new',
+  });
+  const fromContents = toolMetaToFileChangeDiff({
+    path: 'src/a.js',
+    oldText: 'old',
+    newText: 'new',
+    changedLine: 12,
+  });
+  assert.equal(fromLines.patch, fromContents.patch);
+  assert.match(fromLines.patch, /@@ -12,1 \+12,1 @@\n-old\n\+new/);
+  assert.equal(fromLines.partial, true);
+});
+
+test('overview diff options follow OpenCode unified bars and word highlights', () => {
+  assert.deepEqual(fileChangeDiffOptions('dark', { partial: false, patchLength: 40 }), {
+    theme: { dark: 'pierre-dark', light: 'pierre-light' },
+    themeType: 'dark',
+    disableLineNumbers: false,
+    overflow: 'wrap',
+    diffStyle: 'unified',
+    diffIndicators: 'bars',
+    lineHoverHighlight: 'both',
+    disableBackground: false,
+    expansionLineCount: 20,
+    hunkSeparators: 'line-info-basic',
+    lineDiffType: 'word-line',
+    maxLineDiffLength: 1000,
+    tokenizeMaxLineLength: 1000,
+    disableFileHeader: true,
+  });
+  assert.equal(
+    fileChangeDiffOptions('light', { partial: true, patchLength: 40 }).hunkSeparators,
+    'simple',
+  );
+  const large = fileChangeDiffOptions('dark', { partial: false, patchLength: 500_001 });
+  assert.equal(large.lineDiffType, 'none');
+  assert.equal(large.maxLineDiffLength, 0);
+  assert.equal(large.tokenizeMaxLineLength, 1);
 });
 
 test('hunk-only patches are recognized and use old/new line columns', () => {

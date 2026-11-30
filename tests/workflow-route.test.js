@@ -101,11 +101,14 @@ function assembledCodingPrompt(platform, shell = '') {
 test('assembled coding prompt gets platform-specific write rules from the base only', () => {
   const unixPrompt = assembledCodingPrompt('linux');
   assert.match(unixPrompt, /old_string\/new_string/);
+  assert.match(unixPrompt, /search_code\/read\/grep\/glob\/edit\/write over Bash/);
   assert.doesNotMatch(unixPrompt, /apply_patch|staged writes/);
 
   const windowsPrompt = assembledCodingPrompt('win32');
   assert.match(windowsPrompt, /apply_patch/);
-  assert.match(windowsPrompt, /staged writes/);
+  assert.match(windowsPrompt, /old_string\/new_string/);
+  assert.doesNotMatch(windowsPrompt, /skeleton/);
+  assert.doesNotMatch(windowsPrompt, /staged writes/);
   assert.equal((windowsPrompt.match(/# Tool discipline/g) || []).length, 1);
   assert.doesNotMatch(buildExecutionModePromptBlock('coding', 'win32'), /apply_patch|old_string|# Tool discipline/);
 });

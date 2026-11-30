@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 import { getBuiltinTools } from '../src/core/tools.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
+import { resolveShellContext } from '../src/core/shell-profile.js';
+import { __setSandboxOsTestHooks, wrapShellCommandForSandbox } from '../src/core/sandbox-os.js';
 
-const command = 'node --test tests/staged-write.test.js 2>&1 | Select-Object -Last 15';
+const command = 'node --test tests/write-tool-contract.test.js 2>&1 | Select-Object -Last 15';
 const low = { risk: 'low', recommendation: 'allow', failed: false };
 const makeConfig = () => ({
   memory: { enabled: false },
@@ -38,17 +40,19 @@ test('Git auto review auto-allows the screenshot command unless it requests host
         assert.equal(reviewed.sandbox.enabled, !escalate);
         assert.equal(reviewed.sandbox.mode, escalate ? 'danger-full-access' : 'workspace-write');
         assert.equal(reviewed.sandbox.network, escalate ? 'allow-all' : 'none');
-        assert.equal(reviewed.shell.default, process.platform === 'win32' ? 'powershell' : 'bash');
+        // The shell the command will really run under (pwsh may be installed on Linux).
+        assert.equal(reviewed.shell.default, resolveShellContext(config, { cwd: process.cwd() }).shell);
         if (escalate) assert.match(capability, /Sandbox escalation.*Run tests on the host/);
         return low;
       },
       requestToolApproval: async () => { prompts++; return { approved: false }; },
       toolHandlers: { Bash: async () => { executions++; return { ok: true }; } },
     });
+    // Auto: the ordinary call is not in the allow list, so the LLM reviews it
+    // and a low-risk verdict runs it. Host escalation stays a human decision.
     assert.equal(prompts, escalate ? 1 : 0);
     assert.equal(executions, escalate ? 0 : 1);
-    // A confining OS sandbox can skip model review altogether.
-    assert.ok(escalate ? reviews === 1 : reviews <= 1);
+    assert.equal(reviews, escalate ? 0 : 1);
     assert.equal(config.sandbox.mode, 'workspace-write');
     assert.equal(config.sandbox.network, 'none');
     assert.equal(config.shell.default, escalate ? 'bash' : 'powershell');
@@ -71,17 +75,17 @@ test('read-only to workspace-write escalation keeps network confinement in risk 
         command: 'npm test', sandbox_permissions: 'workspace-write', justification: 'Create test fixtures.',
       }) }],
     } : { text: 'done' },
-    evaluateCommand: async ({ config: actual }) => {
+    evaluateCommand: async () => {
       reviewed = true;
-      assert.equal(actual.sandbox.enabled, true);
-      assert.equal(actual.sandbox.mode, 'workspace-write');
-      assert.equal(actual.sandbox.network, 'none');
       return low;
     },
-    requestToolApproval: async () => ({ approved: false }),
+    requestToolApproval: async (request) => {
+      assert.equal(request.approvalDetails?.permission?.effect, 'ask');
+      return { approved: false };
+    },
     toolHandlers: { Bash: async () => assert.fail('denied escalation executed') },
   });
-  assert.equal(reviewed, true);
+  assert.equal(reviewed, false);
   assert.equal(config.sandbox.mode, 'read-only');
 });
 
@@ -100,5 +104,26 @@ test('shell approval explains host escalation even if the model says low risk', 
       assert.match(details.policyBlock.reason, language === 'zh' ? /关闭沙箱.*需要人工确认/ : /disables the sandbox.*explicit approval/);
       assert.match(details.policyBlock.reason, /Host verification/);
     } finally { await tools.dispose(); }
+  }
+});
+
+test('Windows command host receives the effective sandbox network policy', async () => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  __setSandboxOsTestHooks({ prepareWindowsStorePowerShell: async () => null });
+  try {
+    for (const network of ['none', 'allow-all']) {
+      const config = makeConfig();
+      config.sandbox.network = network;
+      const wrapped = await wrapShellCommandForSandbox({
+        command: 'Write-Output connectivity-fixture', cwd: process.cwd(),
+        platform: 'win32', config, binShell: 'powershell',
+      });
+      const payload = JSON.parse(wrapped.args[1]);
+      assert.equal(payload.networkAllowAll, network === 'allow-all');
+      assert.equal(payload.runtimeConfig.network.strictAllowlist, network === 'none');
+    }
+  } finally {
+    __setSandboxOsTestHooks(null);
+    __setSandboxProbeTestHooks(null);
   }
 });

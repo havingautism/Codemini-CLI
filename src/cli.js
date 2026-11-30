@@ -6,6 +6,7 @@ import { handleSkill } from './commands/skill.js';
 import { handleWeb } from './commands/web.js';
 import { handleHarness } from './commands/harness.js';
 import { handleSchedule } from './commands/schedule.js';
+import { handleFeishu } from './commands/feishu.js';
 import { VERSION } from './core/version.js';
 
 function printHelp() {
@@ -13,7 +14,7 @@ function printHelp() {
 Usage:
   codemini [prompt] [--plain] [--model <name>] [--fast]
   codemini chat [prompt] [--plain] [--model <name>] [--fast]
-  codemini run <task> [--model <name>] [--fast]
+  codemini run <task> [--model <name>] [--fast] [--approval review|auto|full-access]
   codemini run --harness <role> <task> [--model <name>] [--fast]
   codemini run --pipeline <task> [--model <name>] [--fast]
   codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open]
@@ -23,6 +24,7 @@ Usage:
   codemini harness metrics [--limit <n>]
   codemini doctor
   codemini schedule start|status
+  codemini feishu serve|run <key> <task>|sessions|reset <key>
   codemini skill list|install|enable|disable|inspect|reindex
   codemini --version
   codemini --help`);
@@ -30,7 +32,7 @@ Usage:
 
 export async function runCli(args) {
   const [command, ...rest] = args;
-  const knownCommands = new Set(['chat', 'run', 'config', 'doctor', 'skill', 'web', 'harness', 'schedule']);
+  const knownCommands = new Set(['chat', 'run', 'config', 'doctor', 'skill', 'web', 'harness', 'schedule', 'feishu']);
 
   if (!command || command === '--help' || command === '-h') {
     if (!command) {
@@ -59,6 +61,9 @@ export async function runCli(args) {
   switch (command) {
     case 'schedule':
       await handleSchedule(rest);
+      return;
+    case 'feishu':
+      await handleFeishu(rest);
       return;
     case 'chat':
       await handleChat(rest);

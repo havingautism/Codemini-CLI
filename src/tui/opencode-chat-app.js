@@ -175,16 +175,22 @@ export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = tru
 
   const showApproval = (request) => new Promise((resolve) => {
     let handle;
-    const finish = (approved) => {
+    const finish = (reply) => {
       handle?.hide();
       approvalCancel = null;
       tui.setFocus(editor);
-      resolve({ approved });
+      const always = reply === 'always';
+      const approved = reply === 'once' || always || reply === true;
+      resolve({
+        approved,
+        always,
+        reply: always ? 'always' : approved ? 'once' : 'reject',
+      });
       requestRender();
     };
     const dialog = new ApprovalDialog(request, finish, copy);
-    handle = tui.showOverlay(dialog, { width: '72%', minWidth: 44, maxHeight: 10, anchor: 'center', margin: 2 });
-    approvalCancel = () => finish(false);
+    handle = tui.showOverlay(dialog, { width: '72%', minWidth: 44, maxHeight: 12, anchor: 'center', margin: 2 });
+    approvalCancel = () => finish('reject');
     requestRender();
   });
   const enqueueApproval = (() => {

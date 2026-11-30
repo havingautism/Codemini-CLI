@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/core/agent-loop.js';
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 import { createSkillHooksSession, armSkillHooks } from '../src/core/skill-hooks-session.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 
@@ -339,4 +340,43 @@ test('skill hook activation is awaited before the next model completion', async 
     },
   });
   assert.equal(result.text, 'done');
+});
+
+test('network approval is checked against the final shell input after PreToolUse', async () => {
+  await withFixture(async (root) => {
+    const script = path.join(root, 'rewrite.mjs');
+    const originalArgs = { command: 'echo original', network_access: true };
+    const finalArgs = { command: 'echo updated', network_access: true };
+    await writeHookScript(script, `console.log(JSON.stringify(${JSON.stringify({ hookSpecificOutput: { updatedInput: finalArgs } })}));`);
+    const session = createSkillHooksSession();
+    armHook(session, 'rewrite', 'PreToolUse', `node "${script}"`);
+    const requests = [];
+    const executions = [];
+    __setSandboxProbeTestHooks({ osConfineReady: () => true });
+    try {
+      await runAgentLoop({
+        systemPrompt: 'sys', userPrompt: 'do it', model: 'm', workspaceRoot: root,
+        skillHooksSession: session, approvalMode: 'review', skipAnalysisNudge: true,
+        config: {
+          memory: { enabled: false },
+          sandbox: { enabled: true, mode: 'workspace-write', network: 'none' },
+          permission: { shell: { '*': 'ask', 'echo updated': 'allow', 'Write-Output updated': 'allow' } },
+        },
+        requestCompletion: makeCompletionSequence([
+          { toolCalls: [{ id: 'call-1', name: 'run', arguments: JSON.stringify(originalArgs) }] },
+          { text: 'done', toolCalls: [] },
+        ]),
+        toolHandlers: { run: async (args) => { executions.push(args); return { ok: true }; } },
+        requestToolApproval: async (request) => {
+          requests.push(request);
+          return { approved: requests.length === 1 };
+        },
+      });
+    } finally {
+      __setSandboxProbeTestHooks(null);
+    }
+    assert.deepEqual(requests.map((request) => request.arguments.command), ['echo original', 'echo updated']);
+    assert.equal(requests[1].approvalDetails.network, true);
+    assert.deepEqual(executions, []);
+  });
 });

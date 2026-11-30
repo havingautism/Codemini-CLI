@@ -52,10 +52,12 @@ Other large tool results still use `tool-result-store.js`.
 
 ## Write and edit contract
 
-Use `edit` for localized changes and `write` for whole-file content. Windows keeps
-its explicit `overwrite=true` requirement and staged-write tools. Existing sandbox
-approval, backup, file locks and platform-specific observation policies remain in
-place. Windows edit/write now use the same atomic-write helper as Linux/macOS.
+Use `edit` (`old_string`/`new_string`) for localized changes and `write` for
+whole-file content. Every platform uses the same read/edit/write/delete schema.
+Replacing an existing file requires a prior read. Large files are a whole-file
+write followed by edits, or `apply_patch` Add File on Windows. There is no
+staged-write tool. Existing sandbox approval, backup, and file locks remain in
+place. Windows edit/write use the same atomic-write helper as Linux/macOS.
 
 Successful edit/create/write responses contain the operation and path (plus a
 changed line for edits), without echoing the generated code or diff. Structured
@@ -72,8 +74,8 @@ and [DeepSeek atomic publication](https://github.com/deepseek-ai/deepseek-harnes
 The adopted principles are simple common operations, explicit unique edits,
 preflight before mutation, compact model feedback and truthful partial results.
 
-- `write` and staged commits no longer duplicate their diffs or content hashes in
-  model feedback. `apply_patch` reports a count and at most 20 short paths; full
+- `write` no longer duplicates its diff or content hash in model feedback.
+  `apply_patch` reports a count and at most 20 short paths; full
   paths, diffs and hashes remain in structured results. Optional commit hashes are
   intended for precomputed values from tooling, not for the model to guess.
 - Exact replacements require an explicit replacement string (empty is deletion)
@@ -95,8 +97,8 @@ preflight before mutation, compact model feedback and truthful partial results.
   Pending files are not recorded as successfully observed. Inspect affected files
   before retrying a partially applied patch.
 
-Availability retains the existing platform contract: Windows exposes staged
-writes and `apply_patch`; Linux/macOS expose the minimal write/edit surface.
+Availability: Windows still exposes `apply_patch`. Linux/macOS expose the
+minimal write/edit surface. `grep` and `glob` are direct tools on every platform.
 The shared handler policy is tested for all three platforms. This change does
 not add DeepSeek's native Windows DACL-copy/ReplaceFile mechanism or a cross-file
 rollback guarantee. POSIX mode preservation needs a native POSIX test run.
@@ -140,3 +142,11 @@ constitute native Linux/macOS sandbox acceptance.
 Run `npm test` for runtime verification. Where local HTTP fixtures are blocked by
 the execution environment, rerun on a host with loopback access; do not classify
 those failures as product regressions without checking their cause.
+
+### Delete directories
+
+`delete` takes the directory path in `file_path` and removes the directory
+and its contents recursively. The existing delete approval and workspace
+boundaries apply. Non-Git checkpoints, when enabled, save the entire directory.
+Git change history records deleted regular files, which can be restored through
+the change log.

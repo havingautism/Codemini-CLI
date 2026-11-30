@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Archive,
   ArrowSquareOut,
@@ -45,6 +45,11 @@ import {
 import { t } from "../../i18n/index.js";
 import { cn } from "@/lib/utils";
 import { PatchDiff } from "@pierre/diffs/react";
+import {
+  fileChangeDiffOptions,
+  toolMetaToFileChangeDiff,
+} from "@/lib/file-change-preview.js";
+import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 
 function ReadToolOutput({ output, path }) {
   return (
@@ -92,80 +97,15 @@ function splitPathForDisplay(pathText) {
   };
 }
 
-function isUnifiedPatch(text) {
-  const value = String(text || "");
-  return (
-    value.startsWith("diff --git ") ||
-    value.includes("\ndiff --git ") ||
-    value.includes("\n@@ ")
-  );
-}
-
-function usePatchThemeType() {
-  const getIsDark = () =>
-    document.documentElement.classList.contains("dark") ||
-    document.documentElement.dataset.theme === "dark";
-  const [isDark, setIsDark] = useState(() =>
-    typeof document === "undefined" ? true : getIsDark(),
-  );
-  useEffect(() => {
-    if (typeof document === "undefined") return undefined;
-    const observer = new MutationObserver(() => setIsDark(getIsDark()));
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "data-theme"],
-    });
-    return () => observer.disconnect();
-  }, []);
-  return isDark ? "dark" : "light";
-}
-
-function buildPreviewLines(meta) {
-  if (!meta) return [];
-  const preview =
-    meta.diffPreview || meta.summary.split("\n").slice(1).join("\n");
-  if (preview) {
-    return String(preview)
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => {
-        const signedMatch = line.match(/^([+-])(\d+)?\|\s?(.*)$/);
-        if (signedMatch) {
-          return {
-            type: signedMatch[1] === "-" ? "remove" : "add",
-            number: signedMatch[2] || "",
-            text: signedMatch[3] || "",
-          };
-        }
-        const match = line.match(/^(\d+)\|\s?(.*)$/);
-        return {
-          type: "add",
-          number: match ? match[1] : "",
-          text: match ? match[2] : line,
-        };
-      });
-  }
-  if (meta.oldText || meta.newText) {
-    const oldLines = meta.oldText ? meta.oldText.split(/\r?\n/) : [];
-    const newLines = meta.newText ? meta.newText.split(/\r?\n/) : [];
-    return [
-      ...oldLines.map((text, idx) => ({
-        type: "remove",
-        number: meta.changedLine ? meta.changedLine + idx : "",
-        text,
-      })),
-      ...newLines.map((text, idx) => ({
-        type: "add",
-        number: meta.changedLine ? meta.changedLine + idx : "",
-        text,
-      })),
-    ];
-  }
-  return [];
-}
-
 export function FilePreview({ meta }) {
   const themeType = usePatchThemeType();
+  const prepared = toolMetaToFileChangeDiff({
+    ...meta,
+    diffPreview:
+      meta?.diffPreview ||
+      String(meta?.summary || "").split("\n").slice(1).join("\n"),
+  });
+  if (!prepared.patch) return null;
   const label = basename(meta?.path) || "diff";
   const stats = (
     <span className="inline-flex shrink-0 gap-2 tabular-nums">
@@ -173,46 +113,17 @@ export function FilePreview({ meta }) {
       {meta?.removed > 0 && <span className="text-(--accent-red)">-{meta.removed}</span>}
     </span>
   );
-  if (isUnifiedPatch(meta?.diffPreview)) {
-    return (
-      <CodePreviewFrame label={label} actions={stats} className="mt-1.5">
-        <div className="max-h-[420px] overflow-auto text-xs">
-          <PatchDiff
-            patch={meta.diffPreview}
-            options={{
-              theme: { dark: "pierre-dark", light: "pierre-light" },
-              themeType,
-              diffStyle: "unified",
-              disableFileHeader: true,
-            }}
-          />
-        </div>
-      </CodePreviewFrame>
-    );
-  }
-  const lines = buildPreviewLines(meta);
-  if (!lines.length) return null;
   return (
     <CodePreviewFrame label={label} actions={stats} className="mt-1.5">
-      <div className="max-h-64 overflow-auto font-mono text-xs leading-6">
-        {lines.map((line, idx) => (
-          <div
-            key={idx}
-            className={cn(
-              "grid grid-cols-[42px_1fr] border-l-3 px-0",
-              line.type === "remove"
-                ? "border-(--accent-red) bg-(--accent-red-bg)"
-                : "border-(--accent-green) bg-(--accent-green-bg)",
-            )}
-          >
-            <span className="select-none pr-3 text-right text-(--text-muted)">
-              {line.number}
-            </span>
-            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-(--text-primary)">
-              {line.text || " "}
-            </span>
-          </div>
-        ))}
+      <div className="max-h-[420px] overflow-auto text-xs">
+        <PatchDiff
+          className="block min-w-full"
+          patch={prepared.patch}
+          options={fileChangeDiffOptions(themeType, {
+            partial: prepared.partial,
+            patchLength: prepared.patch.length,
+          })}
+        />
       </div>
     </CodePreviewFrame>
   );

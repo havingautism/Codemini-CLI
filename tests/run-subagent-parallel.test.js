@@ -136,7 +136,8 @@ test('unix subagent baselines drop staged write and promote glob/grep', () => {
     false,
   );
   const winCoder = resolveSubAgentToolAllowList({ role: 'coder', platform: 'win32' });
-  assert.ok(winCoder.includes('begin_write'));
+  assert.equal(winCoder.includes('begin_write'), false);
+  assert.equal(winCoder.includes('write_chunk'), false);
   assert.ok(winCoder.includes('apply_patch'));
   for (const name of ['list', 'glob', 'grep', 'tool_search']) {
     assert.ok(winCoder.includes(name), name);

@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDefaultSystemPrompt } from '../src/core/default-system-prompt.js';
 import { buildExecutionModePromptBlock } from '../src/core/chat-runtime.js';
-import { composeSystemPrompt } from '../src/core/system-prompt-composer.js';
+import { composeSystemPrompt, insertBeforeVolatileTail } from '../src/core/system-prompt-composer.js';
 import { resolveShellContext } from '../src/core/shell-profile.js';
 import { buildCrewModePromptBlock } from '../src/core/crew-store.js';
 
 // Check the assembled layers: individual prompt budgets miss repeated rules
-// and mode leakage introduced by composition.
+// and mode leakage introduced by composition. Fixed fake root so budgets do
+// not depend on where the suite runs.
+const FAKE_ROOT = '/home/dev/project';
 const environments = [
   ...['win32', 'linux', 'darwin'].map((platform) => ({ platform, backend: 'direct', sandbox: { enabled: false } })),
   { platform: 'win32', backend: 'os', sandbox: { enabled: true, backend: 'os', mode: 'workspace-write' } },
@@ -25,23 +27,33 @@ for (const { platform, backend, sandbox } of environments) {
       const project = '<project_instructions>Keep the local contract.</project_instructions>';
       const skills = '<skills>Use the selected workflow.</skills>';
       const memory = '<relevant_memory>Stable fixture memory.</relevant_memory>';
-      const command = resolveShellContext(config, { platform, cwd: process.cwd() });
-      const prompt = await composeSystemPrompt({
-        shellRulesPrompt: buildDefaultSystemPrompt(config, { platform }),
+      const command = resolveShellContext(config, { platform, cwd: FAKE_ROOT });
+      const composed = await composeSystemPrompt({
+        shellRulesPrompt: buildDefaultSystemPrompt(config, { platform, workspaceRoot: FAKE_ROOT }),
         config,
+        workspaceRoot: FAKE_ROOT,
         soulContext: mode === 'coding' ? 'coding' : 'daily',
         projectInstructionsSnippet: project,
         skillsPrompt: skills,
-        extraPrompts: [buildExecutionModePromptBlock(mode, command.commandPlatform, command.shell)],
         memorySnapshot: memory,
       });
-      for (const marker of ['# Tool discipline', '# Natural writing', '[Soul preset:', '[Soul guard]', '[Reply language]', 'Execution Mode:', project, skills, memory]) {
+      // Mirrors askModel: the mode block goes right before the memory tail.
+      const prompt = insertBeforeVolatileTail(
+        composed,
+        buildExecutionModePromptBlock(mode, command.commandPlatform, command.shell, config),
+      );
+      const markers = ['# Tool discipline', '# Natural writing', '<environment>', '[Reply language]', project, skills, 'Execution Mode:', memory];
+      for (const marker of markers) {
         assert.equal(prompt.split(marker).length - 1, 1, marker);
       }
-      assert.ok(prompt.indexOf(project) < prompt.indexOf(skills));
-      assert.ok(prompt.indexOf(skills) < prompt.indexOf('Execution Mode:'));
-      assert.ok(prompt.indexOf('Execution Mode:') < prompt.indexOf('[Reply language]'));
+      // Stable layers first, volatile last: core -> platform -> sandbox ->
+      // env -> reply language -> soul -> AGENTS.md -> skills -> mode -> memory.
+      for (let i = 1; i < markers.length; i += 1) {
+        assert.ok(prompt.indexOf(markers[i - 1]) < prompt.indexOf(markers[i]), `${markers[i - 1]} before ${markers[i]}`);
+      }
       assert.ok(prompt.endsWith(memory));
+      // Everything above the mode block is identical across modes.
+      assert.ok(prompt.startsWith(composed.slice(0, composed.indexOf(memory)).trimEnd()));
       assert.match(prompt, /Respond in Simplified Chinese/);
       if (command.commandPlatform === 'win32') {
         assert.match(prompt, /PowerShell coding guidelines/);
@@ -54,10 +66,15 @@ for (const { platform, backend, sandbox } of environments) {
       assert.ok(prompt.length < (mode === 'coding' ? 7800 : 7000), `assembled prompt grew to ${prompt.length}`);
       if (mode === 'coding') {
         assert.match(prompt, /Implementation quality:/);
-        assert.match(prompt, /coding approach/);
+        // The bundled Default soul restates the base tone, so it is omitted.
+        assert.doesNotMatch(prompt, /\[Soul preset:|\[Soul guard\]|Markdown images/);
       } else {
         assert.doesNotMatch(prompt, /Implementation quality:|Delegation:/);
+        assert.equal(prompt.split('[Soul preset:').length - 1, 1);
         assert.match(prompt, /tone and personality only/);
+        assert.ok(prompt.indexOf('[Reply language]') < prompt.indexOf('[Soul preset:'));
+        assert.ok(prompt.indexOf('[Soul guard]') < prompt.indexOf(project));
+        assert.match(prompt, /This UI renders Markdown images/);
       }
     });
   }
@@ -65,7 +82,7 @@ for (const { platform, backend, sandbox } of environments) {
 
 test('Crew composition keeps coordinator restrictions without ordinary coding or daily mode rules', async () => {
   const prompt = await composeSystemPrompt({
-    shellRulesPrompt: buildDefaultSystemPrompt({ sandbox: { enabled: false } }),
+    shellRulesPrompt: buildDefaultSystemPrompt({ sandbox: { enabled: false } }, { workspaceRoot: FAKE_ROOT }),
     config: { soul: { coding: 'Default' } },
     soulContext: 'coding',
     includeMemory: false,

@@ -15,6 +15,7 @@ import {
   hasReadyOutput,
   isDangerousCommand,
   isLikelyLongRunningCommand,
+  isSimpleShellCommand,
   resolveShell,
   resolveSandboxShell,
   runShellCommand,
@@ -140,10 +141,9 @@ import {
   normalizeWebSearchArgs,
   normalizeWriteArgs,
 } from "./tool-schemas.js";
-import {
-  atomicWriteUtf8,
-  createStagedWriteStore,
-} from "./staged-write.js";
+import { atomicWriteUtf8 } from "./atomic-write.js";
+import { evaluate, fromConfig, mergeRules } from "./permission/index.js";
+import { collectNestedInstructions } from "./project-instructions.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
 const BACKGROUND_TASK_POLL_MS = 150;
 const SKILL_ALIASES = new Map();
@@ -1971,27 +1971,11 @@ async function prepareDeleteTarget(root, args, config = {}) {
     );
   }
 
-  let rawStat;
-  let stat;
-  try {
-    rawStat = await fs.lstat(originalTarget);
-  } catch (error) {
-    if (error?.code === "ENOENT") {
-      throw new Error(`delete target not found: ${rawPath}`);
-    }
+  const stat = await fs.lstat(originalTarget).catch((error) => {
+    if (error?.code === "ENOENT") throw new Error(`delete target not found: ${rawPath}`);
     throw error;
-  }
-  try {
-    stat = await fs.stat(resolvedTarget);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-
-  const type = stat?.isDirectory?.()
-    ? "directory"
-    : rawStat.isDirectory()
-      ? "directory"
-      : "file";
+  });
+  const type = stat.isDirectory() ? "directory" : "file";
   const pathInWorkspace = toWorkspaceRelative(root, originalTarget);
   return {
     originalTarget,
@@ -2002,9 +1986,12 @@ async function prepareDeleteTarget(root, args, config = {}) {
   };
 }
 
-async function deletePath(root, args, config = {}) {
-  const target = await prepareDeleteTarget(root, args, config);
-  await fs.rm(target.originalTarget, { recursive: true, force: false });
+async function deletePath(root, target, config = {}) {
+  const current = await prepareDeleteTarget(root, { path: target.originalTarget }, config);
+  if (current.resolvedTarget !== target.resolvedTarget || current.type !== target.type) {
+    throw new Error(`delete target changed before removal: ${target.path}`);
+  }
+  await fs.rm(target.originalTarget, { recursive: target.type === "directory", force: false });
 
   return {
     ok: true,
@@ -2165,9 +2152,12 @@ function normalizeSuccessMatchers(items = []) {
   return items.map((item) => String(item || "").trim()).filter(Boolean);
 }
 
-function shellCommandForBackgroundTask(command, shellSpec) {
-  return process.platform !== "win32" &&
-    /(?:^|\/)bash(?:\.exe)?$/i.test(shellSpec.command)
+export function shellCommandForBackgroundTask(command, shellSpec, platform = process.platform) {
+  // `exec` only for one simple command: `exec cd x && y` or `exec a | b` fails
+  // ("exec: cd: not found") or execs only the first stage.
+  return platform !== "win32" &&
+    /(?:^|\/)bash(?:\.exe)?$/i.test(shellSpec.command) &&
+    isSimpleShellCommand(command)
     ? `exec ${command}`
     : command;
 }
@@ -3755,6 +3745,23 @@ async function editTarget(root, args, config = {}) {
   throw new Error(`edit does not support kind: ${kind}`);
 }
 
+// Nested AGENTS.md files already attached to a read result, per session, so a
+// later turn does not resend them (the earlier result stays in the history).
+const nestedInstructionsSeenBySession = new Map();
+function nestedInstructionsSeenFor(sessionId) {
+  const key = String(sessionId || "").trim();
+  if (!key) return new Set();
+  let seen = nestedInstructionsSeenBySession.get(key);
+  if (!seen) {
+    if (nestedInstructionsSeenBySession.size >= 200) {
+      nestedInstructionsSeenBySession.delete(nestedInstructionsSeenBySession.keys().next().value);
+    }
+    seen = new Set();
+    nestedInstructionsSeenBySession.set(key, seen);
+  }
+  return seen;
+}
+
 export function getBuiltinTools({
   workspaceRoot = process.cwd(),
   config,
@@ -3781,6 +3788,7 @@ export function getBuiltinTools({
   onCrewWorkerWake,
 }) {
   workspaceRoot = path.resolve(workspaceRoot);
+  const nestedInstructionsSeen = nestedInstructionsSeenFor(sessionId);
   const crewWorkerWake = typeof onCrewWorkerWake === "function"
     ? onCrewWorkerWake
     : (typeof config?.runtime?.onCrewWorkerWake === "function"
@@ -3822,13 +3830,12 @@ export function getBuiltinTools({
             "Why this operation needs that wider mode.",
         },
       } : {};
-  const fileToolPathHint = "";
   const unixReadParameters = {
     type: "object",
     properties: {
       file_path: {
         type: "string",
-        description: `Path to the UTF-8 text file to read.${fileToolPathHint}`,
+        description: "Path to the UTF-8 text file to read.",
       },
       offset: {
         type: "integer",
@@ -3847,7 +3854,7 @@ export function getBuiltinTools({
   const unixEditParameters = {
     type: "object",
     properties: {
-      file_path: { type: "string", description: `Path to the UTF-8 text file to edit.${fileToolPathHint}` },
+      file_path: { type: "string", description: "Path to the UTF-8 text file to edit." },
       old_string: { type: "string", description: "Exact non-empty text to replace." },
       new_string: { type: "string", description: "Replacement text. Empty deletes the match." },
       replace_all: { type: "boolean", description: "Replace every match. Default false." },
@@ -3858,7 +3865,7 @@ export function getBuiltinTools({
   const unixWriteParameters = {
     type: "object",
     properties: {
-      file_path: { type: "string", description: `Path to create or fully replace.${fileToolPathHint}` },
+      file_path: { type: "string", description: "Path to create or fully replace." },
       ...sandboxEscalationProperties,
       content: { type: "string", description: "Full UTF-8 text content to write." },
     },
@@ -3867,7 +3874,7 @@ export function getBuiltinTools({
   const unixDeleteParameters = {
     type: "object",
     properties: {
-      file_path: { type: "string", description: `File or directory path to delete.${fileToolPathHint}` },
+      file_path: { type: "string", description: "File or directory path to delete. Directories are deleted recursively." },
       ...sandboxEscalationProperties,
     },
     required: ["file_path"],
@@ -3922,15 +3929,15 @@ export function getBuiltinTools({
     : config?.runtime?.fileObservations instanceof Map
       ? config.runtime.fileObservations
       : new Map();
-  const stagedWrites = createStagedWriteStore({
-    maxChunkChars: Number(config?.tools?.write_chunk_max_chars) || undefined,
-    maxTotalChars: Number(config?.tools?.staged_write_max_chars) || undefined,
-  });
   const hashFileOrNull = async (target) => {
     try {
       return createHash("sha256").update(await fs.readFile(target)).digest("hex");
     } catch (error) {
       if (error?.code === "ENOENT") return null;
+      if (error?.code === "EISDIR") {
+        const stat = await fs.stat(target);
+        return `directory:${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      }
       throw error;
     }
   };
@@ -4021,7 +4028,7 @@ export function getBuiltinTools({
     }
     const result = await mutate(prepared);
     for (const item of targets) await observeFile(item.target);
-    if (["edit", "write", "create", "commit_write"].includes(operation)) {
+    if (["edit", "write", "create"].includes(operation)) {
       return addMutationSyntaxNotes(result, targets);
     }
     return result;
@@ -4157,35 +4164,8 @@ export function getBuiltinTools({
       type: "function",
       function: {
         name: "read",
-        description: `Read UTF-8 text or list a directory. Prefer one sufficient read; use search_code to locate unknown code. Up to 2000 lines or 50 KiB, then continue with offset. Line-number prefixes are not file content.${fileToolPathHint}`,
-        parameters: isWin ? {
-          type: "object",
-          properties: {
-            path: {
-              type: "string",
-              description: "File path. Inline ranges such as src/app.ts:10-40 are accepted.",
-            },
-            file_path: { type: "string", description: "Alias for path" },
-            file: { type: "string", description: "Alias for path" },
-            offset: { type: "integer", minimum: 1, description: "1-based start. Default 1." },
-            limit: { type: "integer", minimum: 1, maximum: 2000, description: "Line count. Default 2000." },
-            start_line: { type: "integer", minimum: 1, description: "Alias for offset" },
-            end_line: { type: "integer", minimum: 1, description: "Inclusive end line." },
-            max_chars: { type: "integer", minimum: 128, description: "Smaller output budget." },
-            ast_target: {
-              type: "object",
-              description: "AST node from search_code or ast_query. Same output limits.",
-            },
-            query: { type: "string", description: "Tree-sitter query. Reads the first match." },
-            capture_name: { type: "string", description: "Capture name for query." },
-            include_ast_context: {
-              type: "boolean",
-              description: "Parent/child summaries for AST reads. Default true.",
-            },
-            language: { type: "string", description: "AST language override." },
-          },
-          required: [],
-        } : unixReadParameters,
+        description: "Read UTF-8 text or list a directory. Prefer one sufficient read; use search_code to locate unknown code. Up to 2000 lines or 50 KiB, then continue with offset. Line-number prefixes are not file content.",
+        parameters: unixReadParameters,
       },
     },
     {
@@ -4231,62 +4211,16 @@ export function getBuiltinTools({
       type: "function",
       function: {
         name: "edit",
-        description: `Replace one unique old_string with new_string. replace_all changes every match. Read the file first.${isWin ? " new_content rewrites a file; anchor_text/content/position inserts; kind=replace_block uses ast_target. Use apply_patch for multi-file changes." : ""}${fileToolPathHint}`,
-        parameters: isWin ? {
-          type: "object",
-          properties: {
-            path: {
-              type: "string",
-              description: "File to edit. Inline ranges such as src/app.js:10-30 are accepted.",
-            },
-            file_path: { type: "string", description: "Alias for path" },
-            old_string: { type: "string", description: "Exact non-empty text to replace." },
-            new_string: { type: "string", description: "Replacement text. Empty deletes the match." },
-            old_text: { type: "string", description: "Alias for old_string" },
-            new_text: { type: "string", description: "Alias for new_string" },
-            replace_all: { type: "boolean", description: "Replace every match. Default false." },
-            start_line: { type: "number", description: "Optional range start." },
-            end_line: { type: "number", description: "Optional range end." },
-            anchor_text: { type: "string", description: "Anchor text for an insert." },
-            position: { type: "string", description: "before or after." },
-            kind: {
-              type: "string",
-              description: "replace_block, replace_text, insert_before, insert_after, or rewrite_file.",
-            },
-            target: { type: "object", description: "Symbol or line location." },
-            ast_target: { type: "object", description: "AST target from search_code, ast_grep, or ast_query." },
-            symbol: { type: "string", description: "Symbol name." },
-            line: { type: "number", description: "Target line." },
-            content: { type: "string", description: "Insert text. Keep this near the end." },
-            ...sandboxEscalationProperties,
-            new_content: { type: "string", description: "Full-file or structural replacement. Keep this field last. Encode newlines as \\n. Use staged writes for long files." },
-          },
-          required: ["path"],
-        } : unixEditParameters,
+        description: "Replace one unique old_string with new_string. replace_all changes every match. Read the file first.",
+        parameters: unixEditParameters,
       },
     },
     {
       type: "function",
       function: {
         name: "write",
-        description: `Create or fully replace a UTF-8 file; content last. Read existing files before replacement${isWin ? "; overwrite=true is required" : ""}. Prefer edit for partial changes.${isWin ? " Use staged writes near the output limit." : ""}${fileToolPathHint}`,
-        parameters: isWin ? {
-          type: "object",
-          properties: {
-            path: { type: "string", description: "File to create or replace." },
-            file_path: { type: "string", description: "Alias for path" },
-            overwrite: {
-              type: "boolean",
-              description: "Required to replace an existing file. Default false.",
-            },
-            ...sandboxEscalationProperties,
-            content: {
-              type: "string",
-              description: "Full file text. Keep this field last. Encode newlines as \\n.",
-            },
-          },
-          required: ["path", "content"],
-        } : unixWriteParameters,
+        description: "Create or fully replace a UTF-8 file; content last. Read existing files before replacement. Prefer edit for partial changes.",
+        parameters: unixWriteParameters,
       },
     },
     {
@@ -4308,80 +4242,6 @@ export function getBuiltinTools({
             },
           },
           required: ["path"],
-        },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "begin_write",
-        description:
-          "Start a staged whole-file write. Validates and snapshots the target without modifying it. Then send write_chunk in order and one commit_write, or abort_write.",
-        parameters: {
-          type: "object",
-          properties: {
-            path: { type: "string", description: "Workspace file to stage." },
-            overwrite: {
-              type: "boolean",
-              description: "Required to replace an existing file. Default false.",
-            },
-          },
-          required: ["path"],
-        },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "write_chunk",
-        description:
-          "Stage one chunk without modifying the file. sequence starts at 0 and must be contiguous. Repeating a sequence with the same content is ok. Put content last. If arguments are truncated, resend a smaller chunk at that sequence.",
-        parameters: {
-          type: "object",
-          properties: {
-            write_id: { type: "string", description: "Id from begin_write." },
-            sequence: { type: "integer", minimum: 0, description: "Zero-based contiguous index." },
-            content: {
-              type: "string",
-              description: "Chunk text, last. Stay under max_chunk_chars from begin_write.",
-            },
-          },
-          required: ["write_id", "sequence", "content"],
-        },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "commit_write",
-        description:
-          "Commit a staged whole-file write only when every chunk is present, the optional sha256 matches, and the target is unchanged since begin_write.",
-        parameters: {
-          type: "object",
-          properties: {
-            write_id: { type: "string", description: "Id from begin_write." },
-            path: { type: "string", description: "Same path passed to begin_write." },
-            total_chunks: { type: "integer", minimum: 0, description: "Exact chunk count." },
-            expected_sha256: { type: "string", description: "Optional SHA-256 of the assembled file. Omit unless known." },
-          },
-          required: ["write_id", "path", "total_chunks"],
-        },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "abort_write",
-        description: "Discard a staged write. Does not modify the file.",
-        parameters: {
-          type: "object",
-          properties: {
-            write_id: {
-              type: "string",
-              description: "Transaction id returned by begin_write.",
-            },
-          },
-          required: ["write_id"],
         },
       },
     },
@@ -4410,17 +4270,8 @@ export function getBuiltinTools({
       function: {
         name: "delete",
         description:
-          `Delete a file or directory inside the workspace. Missing targets fail.${osSandbox && sandboxPolicy.mode === "workspace-write" ? " The sandbox skips non-Git backups for workspace deletes." : ""}${fileToolPathHint}`,
-        parameters: isWin ? {
-          type: "object",
-          properties: {
-            path: { type: "string", description: "File or directory to delete." },
-            file_path: { type: "string", description: "Alias for path" },
-            file: { type: "string", description: "Alias for path" },
-            target: { type: "string", description: "Alias for path" },
-          },
-          required: ["path"],
-        } : unixDeleteParameters,
+          `Delete a file or recursively delete a directory and its contents inside the workspace. Missing targets fail.${osSandbox && sandboxPolicy.mode === "workspace-write" ? " The sandbox skips non-Git backups for workspace deletes." : ""}`,
+        parameters: unixDeleteParameters,
       },
     },
     {
@@ -4518,7 +4369,7 @@ export function getBuiltinTools({
         description: `${crewActive ? "Crew parent is inspect-only: git status, log, diff, and other read-only commands. Do not merge, checkout, worktree, or copy into the main checkout; use land_workers. " : ""}${osSandbox
             ? `Run one ${commandShellLabel} command under OS confinement (${osKind}, ${sandboxPolicy.mode}). Use workspace-relative or absolute host paths. ${sandboxNetworkNote}Use run_in_background for long tasks. Put command last.`
             : sandboxPolicy.enabled
-              ? "The configured shell sandbox is unavailable. Execution requires an available sandbox or host permissions."
+              ? "The shell sandbox is unavailable, so commands run only on the host: set sandbox_permissions to danger-full-access with a justification, and the user must approve. Put command last."
               : `Run one compact ${commandShellLabel} command directly on the ${platform === "win32" ? "Windows" : "host"} system without OS sandbox confinement. run_in_background=true for long-running commands. Put command last.`}${sandboxCapabilityNote}`,
         parameters: {
           type: "object",
@@ -5008,7 +4859,7 @@ export function getBuiltinTools({
       function: {
         name: "list",
         description:
-          `List one directory. Prefer search_code to find code.${fileToolPathHint}`,
+          "List one directory. Prefer search_code to find code.",
         parameters: {
           type: "object",
           properties: {
@@ -5089,7 +4940,7 @@ export function getBuiltinTools({
       function: {
         name: "ast_query",
         description:
-          "Run a Tree-sitter query and return ast_target objects for multi-match or cached follow-ups. For one function, class, or method, use read with query or ast_target.",
+          "Run a Tree-sitter query and return ast_target objects for multi-match or cached follow-ups. Read one match with read_ast_node.",
         parameters: {
           type: "object",
           properties: {
@@ -5302,9 +5153,9 @@ export function getBuiltinTools({
     ...userInputToolDefinitions,
   ];
 
-  // File search follows the command platform. File mutation contracts still
-  // follow the host platform to preserve Windows path and encoding behavior.
-  if (shellContext.commandPlatform !== "win32") {
+  // grep and glob are direct tools on every platform. PowerShell search is a
+  // poor substitute, and Linux/mac already expose them beside search_code.
+  {
     const promote = ["grep", "glob"];
     for (const name of promote) {
       const def = deferredToolCatalog[name];
@@ -5325,14 +5176,8 @@ export function getBuiltinTools({
     }
   }
 
-  // Native Linux/mac uses the DSH-aligned CRUD surface. Windows keeps the
-  // encoding-safe staged write toolkit even when shell commands run in a VM.
   if (!isWin) {
     const drop = new Set([
-      "begin_write",
-      "write_chunk",
-      "commit_write",
-      "abort_write",
       "apply_patch",
     ]);
     definitions = definitions.filter((d) => !drop.has(d?.function?.name));
@@ -5936,6 +5781,16 @@ export function getBuiltinTools({
               }
             : null;
       }
+      if (readPath && result && typeof result === "object" && !result.error
+        && result.phase !== "directory_listing" && result.phase !== "metadata") {
+        const nested = await collectNestedInstructions({
+          workspaceRoot,
+          filePath: readPath,
+          seen: nestedInstructionsSeen,
+          config,
+        }).catch(() => "");
+        if (nested) return { ...result, nested_instructions: nested };
+      }
       return result;
     },
     search_code: searchCode,
@@ -6031,7 +5886,7 @@ export function getBuiltinTools({
       const result = await commitManagedMutation({
         targets: [{ target: editTargetPath, path: observedPath }],
         operation: "edit",
-        observationPolicy: isWin ? "auto" : "required",
+        observationPolicy: "required",
         prepare: () => backupNonGitPathOnce(observedPath),
         mutate: async (backup) => attachBackup(
           await editTarget(
@@ -6083,7 +5938,7 @@ export function getBuiltinTools({
         if (blocked) throw new Error(blocked);
       }
       await ensureProjectIndex();
-      if (!isWin && !String(args?.file_path || args?.path || "").trim()) {
+      if (!String(args?.file_path || args?.path || "").trim()) {
         throw new Error("file_path must be a non-empty string");
       }
       const baseMutationConfig = configWithApprovedMutationPaths(config, args);
@@ -6100,12 +5955,12 @@ export function getBuiltinTools({
       const result = await commitManagedMutation({
         targets: [{ target: writeTarget, path: writePath }],
         operation: "write",
-        observationPolicy: isWin ? "auto" : "create-if-unobserved",
+        observationPolicy: "create-if-unobserved",
         prepare: () => backupNonGitPathOnce(writePath),
         mutate: async (backup) => attachBackup(
           await writeAnyFile(
             workspaceRoot,
-            { ...args, path: writePath, ...(isWin ? {} : { overwrite: true }) },
+            { ...args, path: writePath, overwrite: true },
             mutationConfig,
           ),
           backup,
@@ -6114,111 +5969,6 @@ export function getBuiltinTools({
       if (result?.path) await refreshProjectFile(result.path);
       return result;
     },
-    begin_write: async (args) => {
-      const rawPath = normalizeFilePathValue(args?.path || "", {
-        stripInlineRange: true,
-      }).trim();
-      if (!rawPath || rawPath === "." || rawPath === "./") {
-        throw new Error("begin_write requires a file path, not the workspace root");
-      }
-      const overwrite = semanticBoolean(args?.overwrite, false);
-      let target;
-      try {
-        target = await resolveInWorkspace(workspaceRoot, rawPath, config);
-      } catch (error) {
-        if (!/^Path escapes workspace:/i.test(String(error?.message || ""))) throw error;
-        // Staging does not mutate the target. The exact resolved path is
-        // reviewed and one-shot authorized by commit_write before atomic I/O.
-        target = path.resolve(workspaceRoot, rawPath);
-      }
-      assertFsSandbox(target);
-      let existed = false;
-      try {
-        const stat = await fs.stat(target);
-        if (stat.isDirectory()) {
-          throw new Error(`begin_write target is a directory: ${rawPath}`);
-        }
-        existed = true;
-      } catch (error) {
-        if (error?.code && error.code !== "ENOENT") throw error;
-      }
-      if (existed && !overwrite) {
-        throw new Error(
-          `begin_write target already exists: ${rawPath}. Set overwrite=true for an intentional full-file replacement, or use edit for a small change.`,
-        );
-      }
-      if (fileObservations.has(target)) {
-        await assertObservedVersion(target, rawPath);
-      } else {
-        await observeFile(target);
-      }
-      return stagedWrites.begin({
-        path: rawPath,
-        target,
-        overwrite,
-        existed,
-      });
-    },
-    write_chunk: async (args) => stagedWrites.append({
-      writeId: args?.write_id,
-      sequence: args?.sequence,
-      content: args?.content,
-    }),
-    commit_write: async (args) => {
-      await ensureProjectIndex();
-      const prepared = stagedWrites.prepareCommit({
-        writeId: args?.write_id,
-        totalChunks: args?.total_chunks,
-        expectedSha256: args?.expected_sha256,
-      });
-      const { transaction, content, sha256: contentHash } = prepared;
-      const commitPath = normalizeFilePathValue(args?.path || "", {
-        stripInlineRange: true,
-      }).trim();
-      if (commitPath !== transaction.path) {
-        throw new Error(
-          `commit_write path mismatch: transaction targets ${transaction.path}, received ${commitPath || "(missing path)"}`,
-        );
-      }
-      assertFsSandbox(transaction.target);
-      const result = await commitManagedMutation({
-        targets: [{ target: transaction.target, path: transaction.path }],
-        operation: transaction.existed ? "write" : "create",
-        prepare: () => backupNonGitPathOnce(transaction.path),
-        mutate: async (backup) => {
-          let beforeContent = "";
-          if (transaction.existed) {
-            beforeContent = await fs.readFile(transaction.target, "utf8");
-          }
-          await atomicWriteUtf8(
-            transaction.target,
-            content,
-            transaction.writeId,
-            { createOnly: !transaction.existed },
-          );
-          const beforeLines = splitLines(beforeContent);
-          const afterLines = splitLines(content);
-          return attachBackup({
-            ok: true,
-            path: transaction.path,
-            action: transaction.existed ? "rewrite_file" : "create",
-            changed_line: 1,
-            diff_preview: buildDiffPreview(beforeContent, content),
-            lines_added: afterLines.length,
-            lines_removed: transaction.existed ? beforeLines.length : 0,
-            overwritten: transaction.existed,
-            chunks_committed: transaction.chunks.length,
-            content_chars: content.length,
-            sha256: contentHash,
-            atomic: true,
-          }, backup);
-        },
-      });
-      stagedWrites.finish(transaction.writeId);
-      if (result?.path) await refreshProjectFile(result.path);
-      return result;
-    },
-    abort_write: async (args) => stagedWrites.abort(args?.write_id),
     apply_patch: async (args) => {
       if (crewActive && String(args?.patch || args?.patch_text || args?.input || '').includes('.codemini/crew')) {
         throw new Error(crewLedgerWriteRefusal('.codemini/crew/state.json', workspaceRoot));
@@ -6286,20 +6036,40 @@ export function getBuiltinTools({
           args?.path || args?.file || args?.file_path || args?.target || "",
           { stripInlineRange: true },
         ).trim();
-        const deleteTarget = await resolveInWorkspace(workspaceRoot, deletePathValue, mutationConfig);
-        assertFsSandbox(deleteTarget, args, !isWin);
+        const target = await prepareDeleteTarget(workspaceRoot, { ...args, path: deletePathValue }, mutationConfig);
+        assertFsSandbox(target.resolvedTarget, args, !isWin);
         const skipBackup = osSandbox && sandboxPolicy.mode === "workspace-write"
-          && isWithinResolvedRoot(path.resolve(workspaceRoot), deleteTarget);
+          && isWithinResolvedRoot(path.resolve(workspaceRoot), target.resolvedTarget);
+        const deletedFiles = [];
+        if (target.type === "directory") {
+          const rules = mergeRules(fromConfig(config?.permission), fromConfig(config?.permissions));
+          const entries = await fs.readdir(target.originalTarget, { recursive: true, withFileTypes: true });
+          for (const entry of entries) {
+            const absolute = path.join(entry.parentPath, entry.name);
+            const relative = toWorkspaceRelative(workspaceRoot, absolute);
+            const resource = path.isAbsolute(deletePathValue) ? absolute : relative;
+            if (evaluate(rules, "delete", resource, { platform }).effect === "deny"
+              || evaluate(rules, "delete", relative, { platform }).effect === "deny") {
+              throw new Error(`delete permission denied for ${relative}`);
+            }
+            if (entry.isFile()) deletedFiles.push({ absolute, relative });
+          }
+        }
         const result = await commitManagedMutation({
-          targets: [{ target: deleteTarget, path: deletePathValue }],
+          targets: [{ target: target.resolvedTarget, path: deletePathValue }],
           operation: "delete",
           prepare: skipBackup ? undefined : () => backupNonGitPathOnce(deletePathValue),
           mutate: async (backup) => attachBackup(
-            await deletePath(workspaceRoot, args, mutationConfig),
+            await deletePath(workspaceRoot, target, mutationConfig),
             backup,
           ),
         });
-        if (result?.path) await refreshProjectFile(result.path);
+        if (target.type === "directory") {
+          for (const { absolute } of deletedFiles) fileObservations.delete(absolute);
+          await refreshProjectFiles(deletedFiles.map(({ relative }) => relative));
+        } else if (result?.path) {
+          await refreshProjectFile(result.path);
+        }
         return result;
       },
       {
@@ -7032,6 +6802,10 @@ export function getBuiltinTools({
     read(result) {
       if (typeof result === "string") return result;
       if (!result || typeof result !== "object") return String(result);
+      if (result.nested_instructions) {
+        const { nested_instructions: nested, ...rest } = result;
+        return `${rawFormatters.read(rest)}\n\n${nested}`;
+      }
       if (Array.isArray(result.lines) && ["content", "dsh_content"].includes(result.phase)) {
         return formatReadWindow(result);
       }
@@ -7381,32 +7155,12 @@ export function getBuiltinTools({
       return result.error || result.ok === false ? `Error: ${result.error || "Write failed"}` : `${result.action || "Wrote"} ${result.path || ""}`;
     },
 
-    begin_write(result) {
-      if (!result || typeof result !== "object") return String(result);
-      return `Staged write ${result.write_id || "?"} opened for ${result.path || "?"}; next sequence ${result.next_sequence ?? 0}, max ${result.max_chunk_chars || "?"} chars/chunk.`;
-    },
-
-    write_chunk(result) {
-      if (!result || typeof result !== "object") return String(result);
-      return `Staged ${result.write_id || "?"} chunk ${result.sequence ?? "?"}${result.duplicate ? " (idempotent duplicate)" : ""}; ${result.total_chars || 0} chars total; next sequence ${result.next_sequence ?? "?"}.`;
-    },
-
-    commit_write(result) {
-      if (!result || typeof result !== "object") return String(result);
-      return `Committed ${result.path || "?"} (${result.chunks_committed ?? 0} chunks).`;
-    },
-
     apply_patch(result) {
       if (!result || typeof result !== "object") return String(result);
       const files = Array.isArray(result.files) ? result.files : [];
       const paths = files.slice(0, 20).map((file) => String(file).length > 200 ? `${String(file).slice(0, 197)}...` : String(file));
       return [result.error || `Patched ${files.length} file(s).`, ...paths,
         files.length > 20 ? `... ${files.length - 20} more file(s).` : ""].filter(Boolean).join("\n");
-    },
-
-    abort_write(result) {
-      if (!result || typeof result !== "object") return String(result);
-      return `Aborted staged write ${result.write_id || "?"} for ${result.path || "?"}; discarded ${result.discarded_chunks || 0} chunk(s).`;
     },
 
     delete(result) {
@@ -7652,7 +7406,6 @@ export function getBuiltinTools({
   Object.assign(formatters, mcpTools.formatters);
 
   async function dispose() {
-    stagedWrites.clear();
     if (browserSession && !sharedBrowserSession) {
       try {
         await browserSession.dispose();
@@ -7683,7 +7436,7 @@ export function getBuiltinTools({
   // read-before-write discipline instead of silently overwriting.
   const writeCoordinator = createWriteCoordinator();
   const fileWriteTools = new Set([
-    "edit", "write", "create", "delete", "apply_patch", "commit_write",
+    "edit", "write", "create", "delete", "apply_patch",
   ]);
   const shellName = shellContext.shell;
 
@@ -7763,6 +7516,11 @@ export function getBuiltinTools({
         : handler;
   }
 
+  // Sandbox required but unavailable and no one to approve host access: the
+  // shell can never run, so do not advertise it (the prompt says the same).
+  if (sandboxPolicy.enabled && !osSandbox && !canAskApproval) {
+    definitions = definitions.filter((def) => (def?.function?.name || def?.name) !== commandToolName);
+  }
   definitions = definitions.map(compactToolDefinition);
   for (const name of Object.keys(deferredToolCatalog)) {
     deferredToolCatalog[name] = compactToolDefinition(deferredToolCatalog[name]);

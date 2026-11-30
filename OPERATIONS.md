@@ -114,6 +114,17 @@ codemini config set ui.language zh
 
 Soul config uses `soul.coding` (coding mode) and `soul.daily` (daily mode). The old `soul.preset` key is migrated automatically if still present.
 
+### Limit model output
+
+Set the per-request output limit for chat, `codemini run`, and research generation. Use a positive integer within the configured model's supported range.
+
+```text
+codemini config set model.max_output_tokens 8192
+codemini config set model.max_output_tokens null
+```
+
+You can set or clear **Max Output Tokens** under **Model** in Web Settings. When the setting is cleared, OpenAI-compatible gateways choose their own limit. The Anthropic adapter uses its existing 16,384-token default. Internal calls with a dedicated budget, such as title generation and command review, retain that budget.
+
 ### Execution modes
 
 Two modes are available (`execution.mode`): `normal` and `plan`.
@@ -163,7 +174,7 @@ codemini config set sandbox.network none           # default; 'allow-all' permit
 
 If an enabled sandbox cannot start, Codemini refuses to run that command unconfined. On Windows, automatic `workspace-write` in Review or Auto approval can select host PowerShell when the startup probe finds the sandbox unavailable. Explicit `sandbox.enabled true` and read-only mode require confinement. Run `codemini doctor` to check the OS sandbox. PowerShell's `Invoke-WebRequest` and `System32\curl.exe` cannot complete HTTPS inside the Windows restricted token; Node, Python, and Git for Windows can.
 
-The OS sandbox enforces the filesystem boundary. Approval mode controls command review. Windows keeps its staged write and `apply_patch` tools, and sandboxed commands use PowerShell. The approval selector also applies to a read-only sandbox.
+The OS sandbox enforces the filesystem boundary. Approval mode controls command review. Windows keeps `apply_patch`, and sandboxed commands use PowerShell. The approval selector also applies to a read-only sandbox.
 
 With a sandbox, Review asks for confirmation before each shell command. Auto runs recognized safe commands directly and uses model review for other commands. A confident allow verdict can run within policy. Hard gates and sandbox escalations require confirmation. Full Access skips reviews and runs within the current sandbox limits.
 

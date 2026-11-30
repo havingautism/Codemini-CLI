@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { buildDefaultSystemPrompt } from '../src/core/default-system-prompt.js';
+import { buildDefaultSystemPrompt, getDailyModePromptAdditions } from '../src/core/default-system-prompt.js';
+import { buildExecutionModePromptBlock } from '../src/core/chat-runtime.js';
+
+// Fixed fake root: assertions must not depend on where the suite runs.
+const FAKE_ROOT = '/home/dev/project';
 import { buildSubAgentShellRulesPrompt } from '../src/core/shell-profile.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 
@@ -18,21 +22,24 @@ test('buildDefaultSystemPrompt uses workspaceRoot instead of process.cwd()', () 
   );
 });
 
-test('buildDefaultSystemPrompt tells the model to embed Markdown images', () => {
-  const prompt = buildDefaultSystemPrompt({});
-  assert.match(prompt, /This UI renders Markdown images/);
-  assert.match(prompt, /!\[description\]\(url\)/);
-  assert.match(prompt, /Never claim you cannot display images/);
+test('Markdown image guidance lives in the daily mode block, not the shared base', () => {
+  const base = buildDefaultSystemPrompt({}, { workspaceRoot: FAKE_ROOT });
+  assert.doesNotMatch(base, /This UI renders Markdown images/);
+  const daily = buildExecutionModePromptBlock('normal', 'linux', 'bash', {});
+  assert.match(daily, /This UI renders Markdown images/);
+  assert.match(daily, /!\[description\]\(url\)/);
+  assert.match(daily, /Never claim you cannot display images/);
+  assert.doesNotMatch(buildExecutionModePromptBlock('code', 'linux', 'bash', {}), /Markdown images/);
 });
 
 test('OS confinement prompt keeps the host cwd and Seatbelt', () => {
   const prompt = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
-  }, { workspaceRoot: process.cwd(), platform: 'darwin' });
+  }, { workspaceRoot: FAKE_ROOT, platform: 'darwin' });
   assert.match(prompt, /OS confinement \(Seatbelt, workspace-write\)/);
   assert.match(prompt, /Sandbox: workspace-write \(Seatbelt\)/);
-  assert.match(prompt, new RegExp(`Working directory: ${process.cwd().replace(/[\\.^$*+?()[\]{}|]/g, '\\$&')}`));
+  assert.match(prompt, new RegExp(`Working directory: ${path.resolve(FAKE_ROOT).replace(/[\\.^$*+?()[\]{}|]/g, '\\$&')}`));
   assert.doesNotMatch(prompt, /Microsandbox guest/);
   assert.doesNotMatch(prompt, /Use project-relative paths/i);
 });
@@ -41,10 +48,11 @@ test('sandboxed prompt keeps the host command environment', () => {
   const prompt = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
-  }, { workspaceRoot: process.cwd(), platform: 'linux' });
-  assert.match(prompt, /Command platform: linux/);
+  }, { workspaceRoot: FAKE_ROOT, platform: 'linux' });
+  assert.match(prompt, /Platform: linux/);
+  assert.doesNotMatch(prompt, /OS Version|Host platform|Command platform/);
   assert.match(prompt, /Sandbox: workspace-write \(bubblewrap\/Landlock\)/);
-  assert.match(prompt, /Network: denied by default/);
+  assert.match(prompt, /Network: shell commands denied by default; web tools unaffected/);
   assert.doesNotMatch(prompt, /Microsandbox|microVM|\/workspace/);
 });
 
@@ -54,15 +62,17 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   const confined = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
-  }, { workspaceRoot: process.cwd(), platform: 'win32' });
+  }, { workspaceRoot: FAKE_ROOT, platform: 'win32' });
   assert.match(confined, /PowerShell coding guidelines/);
-  assert.match(confined, /Host platform: win32/);
-  assert.match(confined, /Command platform: win32/);
+  assert.match(confined, /Platform: win32/);
   assert.match(confined, /Shell: powershell/);
   assert.match(confined, /Sandbox: workspace-write \(Windows Sandbox \(srt-win\)\)/);
   assert.match(confined, /OS confinement \(Windows Sandbox \(srt-win\), workspace-write\)/);
-  assert.match(confined, /"path":/);
+  assert.match(confined, /prefer Node\.js fetch with certificate verification over Invoke-WebRequest/);
+  assert.match(confined, /Follow the active network policy/);
+  assert.match(confined, /"file_path":/);
   assert.match(confined, /apply_patch/);
+  assert.doesNotMatch(confined, /staged writes|tool_search\(\{"query":"glob"\}\)/);
   assert.doesNotMatch(confined, /Microsandbox|microVM|Bash coding guidelines/);
   } finally {
     __setSandboxProbeTestHooks(null);
@@ -71,41 +81,42 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   const unrestricted = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: true, mode: 'danger-full-access' },
-  }, { workspaceRoot: process.cwd(), platform: 'win32' });
+  }, { workspaceRoot: FAKE_ROOT, platform: 'win32' });
   assert.match(unrestricted, /PowerShell coding guidelines/);
-  assert.match(unrestricted, /Command platform: win32/);
+  assert.match(unrestricted, /Platform: win32/);
   assert.match(unrestricted, /Shell: powershell/);
   assert.match(unrestricted, /Sandbox: danger-full-access/);
-  assert.doesNotMatch(unrestricted, /Windows Sandbox|Microsandbox/);
+  assert.doesNotMatch(unrestricted, /Windows Sandbox|Microsandbox|prefer Node\.js fetch/);
 
   const disabled = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: false, mode: 'workspace-write' },
-  }, { workspaceRoot: process.cwd(), platform: 'win32' });
+  }, { workspaceRoot: FAKE_ROOT, platform: 'win32' });
   assert.match(disabled, /PowerShell coding guidelines/);
-  assert.match(disabled, /Host platform: win32/);
-  assert.match(disabled, /Command platform: win32/);
+  assert.match(disabled, /Platform: win32/);
   assert.match(disabled, /Shell: powershell/);
   assert.match(disabled, /Sandbox: danger-full-access/);
   assert.doesNotMatch(disabled, /Windows Sandbox|Working directory: \/workspace|Bash coding guidelines/);
-  assert.match(disabled, /"path":/);
+  assert.match(disabled, /"file_path":/);
   assert.match(disabled, /apply_patch/);
+  assert.doesNotMatch(disabled, /staged writes/);
 });
 
 test('tool guidance follows command platform and sandbox backend across host types', () => {
   const linuxDirect = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: false },
-  }, { workspaceRoot: process.cwd(), platform: 'linux' });
+  }, { workspaceRoot: FAKE_ROOT, platform: 'linux' });
   assert.match(linuxDirect, /Bash coding guidelines/);
+  assert.doesNotMatch(linuxDirect, /prefer Node\.js fetch/);
   assert.match(linuxDirect, /"file_path":/);
   assert.match(linuxDirect, /No filesystem sandbox is active/);
-  assert.doesNotMatch(linuxDirect, /apply_patch|staged writes only/);
+  assert.doesNotMatch(linuxDirect, /apply_patch|staged writes/);
 
   const linuxConfined = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: true, mode: 'read-only', backend: 'os' },
-  }, { workspaceRoot: process.cwd(), platform: 'linux' });
+  }, { workspaceRoot: FAKE_ROOT, platform: 'linux' });
   assert.match(linuxConfined, /OS confinement \(bubblewrap\/Landlock, read-only\)/);
   assert.match(linuxConfined, /sandbox is read-only/i);
   assert.match(linuxConfined, /absolute host paths/i);
@@ -113,25 +124,27 @@ test('tool guidance follows command platform and sandbox backend across host typ
   const windowsDirect = buildDefaultSystemPrompt({
     shell: { default: 'bash' },
     sandbox: { enabled: false },
-  }, { workspaceRoot: process.cwd(), platform: 'win32' });
+  }, { workspaceRoot: FAKE_ROOT, platform: 'win32' });
   assert.match(windowsDirect, /PowerShell coding guidelines/);
-  assert.match(windowsDirect, /"path":/);
+  assert.match(windowsDirect, /"file_path":/);
   assert.match(windowsDirect, /apply_patch/);
-  assert.doesNotMatch(windowsDirect, /"file_path":/);
+  assert.match(windowsDirect, /Resolve-Path -LiteralPath/);
+  assert.doesNotMatch(windowsDirect, /staged writes/);
 });
 
 test('buildDefaultSystemPrompt includes compact natural-writing defaults', () => {
-  const prompt = buildDefaultSystemPrompt({});
+  const prompt = buildDefaultSystemPrompt({}, { workspaceRoot: FAKE_ROOT });
 
-  assert.match(prompt, /# Natural writing/);
-  assert.match(prompt, /Never invent details/);
-  assert.match(prompt, /Technical, legal, research, and reference writing should remain precise and neutral/);
-  assert.match(prompt, /Explicit user instructions about tone, formatting, terminology, emoji, or voice override these defaults/);
+  assert.match(prompt, /# Natural writing\nLead with the result/);
+  assert.match(prompt, /never invent details/);
+  assert.match(prompt, /Follow the user's requested format and terminology/);
   assert.doesNotMatch(prompt, /quality score|\/50|rewrite every problematic passage/i);
+  // Mode-specific tone lines moved to the daily mode block.
+  assert.match(getDailyModePromptAdditions({}), /precise and neutral/);
 });
 
 test('buildDefaultSystemPrompt stays compact enough for layered turn context', () => {
-  const prompt = buildDefaultSystemPrompt({}, { workspaceRoot: process.cwd() });
+  const prompt = buildDefaultSystemPrompt({}, { workspaceRoot: FAKE_ROOT });
   assert.ok(prompt.length < 5000, `default prompt grew to ${prompt.length} characters`);
 });
 
@@ -145,11 +158,13 @@ test('coding retains web discovery and concise writing guidance', () => {
 
 test('web tool discovery and research preference reach CLI and Web UI default prompts', () => {
   for (const platform of ['win32', 'darwin', 'linux']) {
-    const prompt = buildDefaultSystemPrompt({}, { platform });
+    const prompt = buildDefaultSystemPrompt({}, { platform, workspaceRoot: FAKE_ROOT });
     assert.match(prompt, /prefer dedicated web tools over shell commands for online research/);
     assert.match(prompt, /tool_search\(\{"query":"web_search"\}\)/);
     assert.match(prompt, /tool_search\(\{"query":"web_fetch"\}\)/);
-    assert.match(prompt, /Tool: web_search\(/);
+    // The search few-shot is daily-mode only, so the shared base stays mode-independent.
+    assert.doesNotMatch(prompt, /Tool: web_search\(/);
+    assert.match(buildExecutionModePromptBlock('normal', platform, '', {}), /Tool: web_search\(/);
     assert.match(prompt, /API debugging, downloads, explicit user requests/);
   }
 });

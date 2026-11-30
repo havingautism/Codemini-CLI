@@ -379,3 +379,15 @@ test('settings and i18n expose browser controls in English and Chinese', async (
   assert.match(settings, /path: "browser\.channel"/);
   assert.match(options, /value: "msedge"/);
 });
+
+test('navigation transport errors identify the host network and shell policy scope', async () => {
+  const session = createBrowserSession({ config: { sandbox: { network: 'allow-all' } }, workspaceRoot: repoRoot });
+  session.browser = {};
+  session.cdp = {};
+  session.page = { goto: async () => { throw new Error('page.goto: net::ERR_CONNECTION_RESET'); } };
+  const result = await buildBrowserHandlers(session).browser_act({ action: 'navigate', url: 'https://example.com' });
+  assert.equal(result.code, 'NAVIGATION_FAILED');
+  assert.match(result.error, /ERR_CONNECTION_RESET/);
+  assert.match(result.error, /host network and proxy settings/);
+  assert.match(result.error, /sandbox.network setting applies to shell commands/);
+});

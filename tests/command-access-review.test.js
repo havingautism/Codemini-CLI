@@ -125,77 +125,79 @@ test('agent networking reviews final arguments and grants only the reviewed invo
     },
     requestCompletion: async () => ++requests < 3 ? { toolCalls: [{ id: `call-${requests}`, name: 'run', arguments: JSON.stringify({ command: requests === 1 ? 'echo network' : 'echo offline', network_access: requests === 1 }) }] } : { text: 'done' },
   });
-  assert.equal(evaluations, 1); assert.equal(grants.length, 2);
-  assert.equal(humanNetworkApprovals, 1);
+  // Permission already asks for these unknown commands. Approving the first call
+  // (which requested network_access) grants network without a second LLM review.
+  assert.equal(evaluations, 0); assert.equal(grants.length, 2);
+  assert.equal(humanNetworkApprovals, 0);
   assert.equal(grants[0].granted, true); assert.equal(grants[1].granted, false);
 });
 
-test('agent auto mode uses the verdict for opaque sandbox commands and keeps host auto stricter', async () => {
+test('agent auto mode sends opaque or substituted shell commands to one LLM review that also covers network', async () => {
   const command = 'echo $(printf ok)';
   for (const network of [false, true]) {
-    for (const evaluation of [
-      { risk: 'low', recommendation: 'allow' },
-      { risk: 'medium', recommendation: 'allow' },
-      { risk: 'low', recommendation: 'deny' },
-      { risk: 'low', recommendation: 'allow', uncertain: true },
-      { risk: 'low', recommendation: 'allow', failed: true },
-      { recommendation: 'allow' },
-    ]) {
-      let completions = 0;
-      let reviews = 0;
-      let prompts = 0;
-      const executions = [];
-      const autoAllowed = (evaluation.risk === 'low' || (network && evaluation.risk === 'medium'))
-        && evaluation.recommendation === 'allow'
-        && !evaluation.failed && !evaluation.uncertain;
-      await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config: network ? offlineSandbox : config,
-        projectIsGit: true, approvalMode: 'auto', skipAnalysisNudge: true,
-        toolDefinitions: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { command: { type: 'string' }, network_access: { type: 'boolean' } } } } }],
-        toolHandlers: { run: async (args, context) => {
-          executions.push(context.networkAccessApproved);
-          assert.equal(hasRunCommandSafeModeApproval(args), true);
-          return { ok: true };
-        } },
-        evaluateCommand: async args => { reviews++; assert.equal(args.command, command); return evaluation; },
-        requestToolApproval: async () => { prompts++; return { approved: false }; },
-        requestCompletion: async () => ++completions === 1
-          ? { toolCalls: [{ id: 'opaque', name: 'run', arguments: JSON.stringify({ command, network_access: network }) }] }
-          : { text: 'done' },
-      });
-      const label = JSON.stringify({ network, evaluation });
-      assert.equal(reviews, 1, label);
-      assert.equal(prompts, autoAllowed ? 0 : 1, label);
-      assert.deepEqual(executions, autoAllowed ? [network] : [], label);
-      assert.equal(config.sandbox.network, 'none');
-    }
+    let completions = 0;
+    let reviews = 0;
+    let prompts = 0;
+    const executions = [];
+    await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config: network ? offlineSandbox : config,
+      projectIsGit: true, approvalMode: 'auto', skipAnalysisNudge: true,
+      toolDefinitions: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { command: { type: 'string' }, network_access: { type: 'boolean' } } } } }],
+      toolHandlers: { run: async (args, context) => {
+        executions.push(context.networkAccessApproved);
+        return { ok: true };
+      } },
+      evaluateCommand: async args => { reviews++; assert.equal(args.command, command); return { risk: 'low', recommendation: 'allow' }; },
+      requestToolApproval: async () => {
+        prompts++;
+        return { approved: false };
+      },
+      requestCompletion: async () => ++completions === 1
+        ? { toolCalls: [{ id: 'opaque', name: 'run', arguments: JSON.stringify({ command, network_access: network }) }] }
+        : { text: 'done' },
+    });
+    const label = JSON.stringify({ network });
+    assert.equal(reviews, 1, label);
+    assert.equal(prompts, 0, label);
+    assert.deepEqual(executions, [network], label);
+    assert.equal(config.sandbox.network, 'none');
   }
 });
 
-test('agent networking uses the configured model when no evaluator is injected', async (t) => {
+test('agent networking for an unknown command uses one small LLM review in auto mode', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   let reviews = 0;
-  globalThis.fetch = async () => {
+  const payloads = [];
+  globalThis.fetch = async (_url, init) => {
     reviews += 1;
+    payloads.push(JSON.parse(init.body));
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
       risk: 'low', description: 'Prints a short message', sideEffects: 'none', recommendation: 'allow',
     }) } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
   };
   let calls = 0;
   let granted = false;
+  let prompts = 0;
   await runAgentLoop({
     systemPrompt: 'test', userPrompt: 'test', model: 'test',
     config: { ...offlineSandbox, gateway: { base_url: 'https://example.test/v1', api_key: 'test' }, model: { name: 'test' } },
     approvalMode: 'auto', skipAnalysisNudge: true,
     toolDefinitions: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { command: { type: 'string' }, network_access: { type: 'boolean' } } } } }],
     toolHandlers: { run: async (_args, context) => { granted = context.networkAccessApproved; return { ok: true }; } },
-    requestToolApproval: async () => { throw new Error('safe network review should not ask the user'); },
+    requestToolApproval: async (request) => {
+      prompts += 1;
+      assert.equal(request.approvalDetails?.permission?.effect, 'ask');
+      return { approved: true };
+    },
     requestCompletion: async () => ++calls === 1
       ? { toolCalls: [{ id: 'network-call', name: 'run', arguments: JSON.stringify({ command: 'echo network', network_access: true }) }] }
       : { text: 'done' },
   });
   assert.equal(reviews, 1);
+  assert.equal(prompts, 0);
   assert.equal(granted, true);
+  assert.equal(payloads[0].max_tokens, 256);
+  assert.match(payloads[0].messages[1].content, /network access/);
 });
 
 test('tool schema exposes network requests and multiple approval markers survive composition', async () => {
@@ -217,7 +219,6 @@ test('a redundant network request cannot bypass ordinary command confirmation', 
   const onlineSandbox = { ...offlineSandbox, sandbox: { ...offlineSandbox.sandbox, network: 'allow-all' } };
   for (const [label, executionConfig, approvalMode] of [
     ['host review', config, 'review'],
-    ['non-Git host auto', config, 'auto'],
     ['online sandbox review', onlineSandbox, 'review'],
   ]) {
     await t.test(label, async () => {

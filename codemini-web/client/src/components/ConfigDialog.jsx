@@ -80,6 +80,10 @@ function buildFieldsByPath(fields) {
   return new Map(fields.map((field) => [field.path, field]));
 }
 
+function numberFieldValue(field, value) {
+  return field.nullable && (value == null || value === "") ? null : Number(value);
+}
+
 function normalizeDraftValue(path, value, fieldsByPath) {
   if (path === "model.reasoning_enabled") {
     return normalizeReasoningEnabled(value);
@@ -97,8 +101,8 @@ function normalizeDraftValue(path, value, fieldsByPath) {
       : value === true || value === "true";
   }
   if (field?.control === "number" || field?.control === "percent") {
-    const num = Number(value);
-    return Number.isFinite(num) ? num : value;
+    const num = numberFieldValue(field, value);
+    return num === null || Number.isFinite(num) ? num : value;
   }
   return value;
 }
@@ -116,12 +120,15 @@ function getBaselineValue(path, config, fieldsByPath) {
   }
   const field = fieldsByPath.get(path);
   const raw = getNestedValue(config, path);
+  if ((path === "feishu.allow_users" || path === "feishu.allow_chats") && Array.isArray(raw)) {
+    return raw.join(", ");
+  }
   if (field && isSwitchField(field)) {
     if (field.onValue != null) return raw === field.onValue ? field.onValue : field.offValue;
     return raw === true || raw === "true";
   }
   if (field?.control === "number" || field?.control === "percent") {
-    return Number(raw);
+    return numberFieldValue(field, raw);
   }
   if (Array.isArray(raw) || (raw && typeof raw === "object")) {
     return JSON.stringify(raw);
@@ -248,6 +255,9 @@ export function ConfigDialog({
   const getValue = (path) => {
     if (path in changes) return changes[path];
     const value = config ? getNestedValue(config, path) : "";
+    if ((path === "feishu.allow_users" || path === "feishu.allow_chats") && Array.isArray(value)) {
+      return value.join(", ");
+    }
     if (Array.isArray(value) || (value && typeof value === "object")) {
       return JSON.stringify(value);
     }
@@ -393,7 +403,7 @@ export function ConfigDialog({
               ? (value === true || value === field.onValue ? field.onValue : field.offValue)
               : value === true || value === "true")
             : field?.control === "number" || field?.control === "percent"
-              ? Number(value)
+              ? numberFieldValue(field, value)
               : value;
           if (path === "policy.allowed_paths") {
             const parsed = typeof normalizedValue === "string" ? JSON.parse(normalizedValue || "[]") : normalizedValue;
@@ -709,7 +719,12 @@ export function ConfigDialog({
                 value={tab.id}
                 className="settings-nav-trigger h-9 justify-start px-2.5 text-[13px] data-[state=active]:font-medium"
               >
-                <span className="truncate">{t(tab.labelKey)}</span>
+                <span className="min-w-0 truncate">{t(tab.labelKey)}</span>
+                {tab.badge ? (
+                  <span className="ml-1 shrink-0 rounded-full bg-(--bg-hover) px-1 py-0.5 text-[10px] font-medium uppercase leading-none tracking-[0.04em] text-(--text-muted)">
+                    {tab.badge}
+                  </span>
+                ) : null}
                 {tabHasChanges(tab.id) && (
                   <span
                     className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--input-shell-accent)]"

@@ -85,6 +85,21 @@ function createGlobalSchema(db, currentVersion = 0) {
     ) STRICT;
     INSERT OR IGNORE INTO scheduled_changes VALUES (1, 0, 0);
   `);
+  // Feishu bridge state. Additive tables only, so the schema version stays put
+  // and older Codemini builds can still open this database.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS feishu_bindings (
+      key TEXT PRIMARY KEY, session_id TEXT NOT NULL, project_dir TEXT NOT NULL,
+      chat_id TEXT NOT NULL DEFAULT '', last_active_at TEXT NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS feishu_seen (message_id TEXT PRIMARY KEY, seen_at TEXT NOT NULL) STRICT;
+    CREATE INDEX IF NOT EXISTS feishu_seen_at_idx ON feishu_seen(seen_at);
+    CREATE TABLE IF NOT EXISTS feishu_worker (
+      id INTEGER PRIMARY KEY CHECK(id = 1), owner_id TEXT NOT NULL, pid INTEGER NOT NULL,
+      lease_until TEXT NOT NULL, heartbeat_at TEXT NOT NULL
+    ) STRICT;
+  `);
   for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
     db.exec(`CREATE TRIGGER IF NOT EXISTS scheduled_tasks_changed_${operation}
       AFTER ${operation} ON scheduled_tasks BEGIN

@@ -6,6 +6,12 @@ One Chrome, Edge, or Chromium stays open for the session and is closed on shutdo
 
 `playwright-core` does not download a browser. `browser.channel` is `auto`, `chrome`, `msedge`, or `chromium`. `auto` picks the first installed Chrome, then Edge, then Chromium. Set `browser.executable_path` to force a binary. An explicit missing path fails with `BROWSER_LAUNCH_FAILED` and does not fall back.
 
+Browser tool navigation uses the host network and proxy settings. The
+`sandbox.network` setting governs shell commands. If browser navigation reports
+a connection reset, DNS error, or proxy error, compare the URL in a regular host
+browser. A Windows PowerShell HTTPS failure under the shell sandbox can also
+come from Schannel's restricted-token limitation.
+
 ## Approval
 
 Coding mode auto-allows the whole plan tool list, which already includes `edit` and `run`. `browser_inspect`, `browser_act`, and `browser_diagnose` are on that list, so they are auto-approved in coding mode. Browser tools are not concurrency-safe.

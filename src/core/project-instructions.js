@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getBaseConfigDir } from './paths.js';
 
 const DEFAULT_MAX_CHARS = 12000;
 const CANDIDATE_FILES = [
@@ -45,6 +46,23 @@ async function readFirstExistingFile(cwd, candidates = CANDIDATE_FILES) {
   return null;
 }
 
+export function getGlobalInstructionsPath() {
+  return path.join(getBaseConfigDir(), 'AGENTS.md');
+}
+
+async function readGlobalInstructions(maxChars) {
+  const filePath = getGlobalInstructionsPath();
+  let content = '';
+  try {
+    content = await fs.readFile(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+  const body = trimProjectInstructions(content, maxChars);
+  if (!body) return '';
+  return ['<user_instructions>', `Source: ${filePath}`, body, '</user_instructions>'].join('\n');
+}
+
 export async function loadProjectInstructions({
   cwd = process.cwd(),
   config = {},
@@ -53,18 +71,76 @@ export async function loadProjectInstructions({
   const enabled = config?.context?.project_instructions_enabled !== false;
   if (!enabled) return '';
 
+  // User-level instructions apply to every project (opencode: ~/.config/opencode/AGENTS.md).
   const found = await readFirstExistingFile(cwd);
-  if (!found) return '';
+  // Skip the user file when it is the project file (workspace == global dir).
+  const globalBlock = found && path.resolve(found.path) === path.resolve(getGlobalInstructionsPath())
+    ? ''
+    : await readGlobalInstructions(maxChars);
+  const body = found ? trimProjectInstructions(found.content, maxChars) : '';
+  const projectBlock = body
+    ? [
+        '<project_instructions>',
+        `Source: ${found.relativePath}`,
+        body,
+        '</project_instructions>'
+      ].join('\n')
+    : '';
+  return [globalBlock, projectBlock].filter(Boolean).join('\n\n');
+}
 
-  const body = trimProjectInstructions(found.content, maxChars);
-  if (!body) return '';
+function isInside(parent, child) {
+  const relative = path.relative(parent, child);
+  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
 
-  return [
-    '<project_instructions>',
-    `Source: ${found.relativePath}`,
-    body,
-    '</project_instructions>'
-  ].join('\n');
+async function firstInstructionFileInDir(dir) {
+  for (const candidate of CANDIDATE_FILES) {
+    const absolutePath = path.join(dir, candidate);
+    try {
+      const stat = await fs.stat(absolutePath);
+      if (stat.isFile()) return absolutePath;
+    } catch {}
+  }
+  return '';
+}
+
+/**
+ * Instruction files in subdirectories between a read file and the workspace
+ * root (exclusive). They ride along with the read result, not the system
+ * prompt, so the cached prefix never changes (opencode instruction.resolve).
+ * `seen` holds absolute paths already attached in this session.
+ */
+export async function collectNestedInstructions({
+  workspaceRoot,
+  filePath,
+  seen = new Set(),
+  config = {},
+  maxChars = config?.context?.project_instructions_max_chars
+} = {}) {
+  if (config?.context?.project_instructions_enabled === false) return '';
+  const root = path.resolve(String(workspaceRoot || ''));
+  const target = path.resolve(root, String(filePath || ''));
+  if (!isInside(root, target)) return '';
+  const blocks = [];
+  let current = path.dirname(target);
+  while (isInside(root, current)) {
+    const found = await firstInstructionFileInDir(current);
+    if (found && found !== target && !seen.has(found)) {
+      seen.add(found);
+      let content = '';
+      try {
+        content = await fs.readFile(found, 'utf8');
+      } catch {}
+      const body = trimProjectInstructions(content, maxChars);
+      if (body) {
+        const relativePath = path.relative(root, found).split(path.sep).join('/');
+        blocks.push(['<nested_instructions>', `Source: ${relativePath}`, body, '</nested_instructions>'].join('\n'));
+      }
+    }
+    current = path.dirname(current);
+  }
+  return blocks.join('\n\n');
 }
 
 export function buildDefaultAgentsMd() {

@@ -995,7 +995,7 @@ export function Sidebar({
   };
 
   return (
-    <aside className="codemini-sidebar h-full w-full shrink-0 flex flex-col md:w-[272px]" aria-label={t("brand")}>
+    <aside className="codemini-sidebar h-full w-full shrink-0 flex flex-col md:w-[248px]" aria-label={t("brand")}>
       <div className="shrink-0 px-2.5 pt-2.5">
         {!hideHeader ? <div className="mb-1.5 flex h-9 items-center gap-2 px-2">
           <img
@@ -1019,7 +1019,7 @@ export function Sidebar({
             </button>
           ) : null}
         </div> : null}
-        <div className="codemini-sidebar-actions grid grid-cols-3 auto-rows-fr gap-1">
+        <div className="codemini-sidebar-actions grid grid-cols-3 auto-rows-fr gap-0.5">
           {[
             { label: "newChat", Icon: Plus, onClick: openGeneralNewSession },
             { label: "scrapbook", Icon: Notebook, onClick: onOpenScrapbook, view: "scrapbook" },
@@ -1038,7 +1038,7 @@ export function Sidebar({
               className="codemini-sidebar-action"
               onClick={onClick}
             >
-              <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+              <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
               <span>{t(label)}</span>
             </button>
           ))}

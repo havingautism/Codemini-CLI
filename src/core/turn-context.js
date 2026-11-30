@@ -1,19 +1,18 @@
+import { normalizeExecutionMode } from './execution-mode.js';
 import { formatLocalDate } from './command-loader.js';
 import { getSearchTurnContextLine } from './provider/search-tool-registry.js';
 import { getReplyLanguage } from './reply-language.js';
 
 const EXECUTION_MODE_LABELS = {
-  zh: { normal: '日常', plan: '编码', crew: '协作组' },
-  en: { normal: 'Daily', plan: 'Coding', crew: 'Crew' },
+  zh: { normal: '日常', code: '编码', crew: '协作组' },
+  en: { normal: 'Daily', code: 'Coding', crew: 'Crew' },
 };
 
 function normalizeSwitchMode(mode) {
   const normalized = String(mode || '').trim().toLowerCase();
   if (!normalized) return '';
-  if (normalized === 'crew') return 'crew';
-  if (['spec', 'plan', 'code', 'coding'].includes(normalized)) return 'plan';
-  if (['normal', 'daily'].includes(normalized)) return 'normal';
-  return '';
+  const canonical = normalizeExecutionMode(normalized);
+  return ['normal', 'code', 'crew'].includes(canonical) ? canonical : '';
 }
 
 /** One line when the session's last user-turn mode differs from this turn. */

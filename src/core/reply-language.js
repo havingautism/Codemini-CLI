@@ -19,8 +19,8 @@ export function getReplyLanguageName(config = {}) {
 export function buildGeneratedProseLanguageRule(config = {}) {
   const language = getReplyLanguageName(config);
   return (
-    `Write generated durable prose (memory content/summary, documentation, user-facing labels, ` +
-    `skill draft text, and code comments) in ${language} unless the user explicitly asks for a different language. ` +
+    `Write generated durable prose (memory content/summary, user-facing labels, and skill draft text) in ${language} unless the user explicitly asks for a different language. ` +
+    'Code comments and repository documentation follow the language and conventions already used in that repository. ' +
     'Keep identifiers, file paths, commands, API routes, enum keys, and JSON field names unchanged.'
   );
 }
@@ -49,18 +49,20 @@ export function appendStructuredOutputLanguageRule(basePrompt, config = {}, opti
   return `${base}\n\n${rule}`;
 }
 
-export function buildSystemPromptWithReplyLanguage(baseSystemPrompt, config = {}) {
+export function buildReplyLanguageDirective(config = {}) {
   const language = getReplyLanguageName(config);
-  const directive = [
+  return [
     '[Reply language]',
     `Respond in ${language}.`,
     buildGeneratedProseLanguageRule(config)
   ].join('\n');
+}
 
-  // Idempotent: strip any trailing directive first so re-applying never
-  // duplicates the block (the directive is always the last section).
+export function buildSystemPromptWithReplyLanguage(baseSystemPrompt, config = {}) {
+  // Idempotent: strip any existing directive first so re-applying never
+  // duplicates the block.
   const base = stripReplyLanguageDirective(baseSystemPrompt);
-  return `${base}\n\n${directive}`.trim();
+  return `${base}\n\n${buildReplyLanguageDirective(config)}`.trim();
 }
 
 export function stripReplyLanguageDirective(systemPrompt) {

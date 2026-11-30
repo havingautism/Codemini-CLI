@@ -125,6 +125,9 @@ function ApprovalBody({ variant, args, details, toolName }) {
       <>
         <DetailRow label={t('approvalFieldFile')} value={parsed.path || parsed.name || '-'} />
         <DetailRow label={t('approvalFieldType')} value={parsed.type || 'file'} />
+        {parsed.type === 'directory' && (
+          <p className="mt-2 text-[12px] text-(--text-secondary)">{t('approvalRecursiveDeleteNotice')}</p>
+        )}
       </>
     );
   }
@@ -136,6 +139,11 @@ function ApprovalBody({ variant, args, details, toolName }) {
             {t(String(parsed.sandbox_permissions).replaceAll('_', '-') === 'danger-full-access'
               ? 'approvalOutsideSandboxNotice' : 'approvalWiderSandboxNotice')}
           </div>
+        )}
+        {parsed.network_access === true && (
+          <p className="mb-3 text-[12px] font-medium text-(--text-primary)">
+            {t('approvalNetworkNotice')}
+          </p>
         )}
         <ReviewSection label={t('approvalFieldCommand')}>
           <ReviewCommandBlock
@@ -364,6 +372,13 @@ export function ApprovalDialog({ request, open, onDecision }) {
                 </Button>
                 <Button variant="ghost" disabled={submitting} onClick={() => setFeedbackOpen(true)}>
                   {t('approvalFeedback')}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_ALWAYS)}
+                >
+                  {t('approveAlways')}
                 </Button>
                 <Button
                   disabled={submitting}
