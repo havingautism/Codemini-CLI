@@ -92,7 +92,8 @@ import {
   COMPACT_DONE_SUMMARY_EN,
 } from './context-compact.js';
 import { getReplyLanguage, stripReplyLanguageDirective, buildSystemPromptWithReplyLanguage, appendStructuredOutputLanguageRule } from './reply-language.js';
-import { composeSystemPrompt } from './system-prompt-composer.js';
+import { composeSystemPrompt, insertBeforeVolatileTail } from './system-prompt-composer.js';
+import { getDailyModePromptAdditions } from './default-system-prompt.js';
 import { buildExecutionModeSwitchNotice, buildTurnContextPrefix, buildTurnUserPrompt } from './turn-context.js';
 import { buildSubAgentShellRulesPrompt, buildSubAgentRuntimeNote, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getProjectIndexDir, getProjectPlansDir, getProjectSpecsDir, getProjectWorkspaceDir, getSessionsDir, getSkillsDir } from './paths.js';
@@ -138,6 +139,8 @@ import {
 } from './memory-policy.js';
 import {
   buildCodingTurnPolicyBlock,
+  codingModeToolPolicy,
+  codingTurnForbiddenTools,
   createCodingTurnPolicy,
   isCodingTurnToolAllowed,
 } from './coding-turn-policy.js';
@@ -546,7 +549,7 @@ export function applyCrewParentToolPolicy(allowedTools, { crewActive = false } =
   return names;
 }
 
-export function buildExecutionModePromptBlock(executionMode, platform = process.platform, shell = '') {
+export function buildExecutionModePromptBlock(executionMode, platform = process.platform, shell = '', config = {}) {
   const commandToolName = shellToolName({ platform, shell });
   if (normalizeExecutionMode(executionMode) === 'code') {
     return [
@@ -586,7 +589,9 @@ export function buildExecutionModePromptBlock(executionMode, platform = process.
       '',
     'Web research workflow:',
     '- Search for current, changeable, unfamiliar, high-stakes, recommendation, or explicitly verified information. Use targeted queries, cite material claims, and distinguish inference from sourced facts.',
-    `- Use ${commandToolName} or workspace tools only when they directly support the request.`
+    `- Use ${commandToolName} or workspace tools only when they directly support the request.`,
+    '',
+    getDailyModePromptAdditions(config),
   ].join('\n');
 }
 
@@ -4886,6 +4891,7 @@ async function askModelInSession({
       normalizedExecutionMode,
       executionShellContext.commandPlatform,
       executionShellContext.shell,
+      config,
     );
   const crewWorkers = crewState
     ? listCrewWorkersFromState(await readCrewStateFile(workspaceRoot))
@@ -4893,30 +4899,16 @@ async function askModelInSession({
   const crewModePrompt = crewSessionMode ? buildCrewModePromptBlock(crewState, crewWorkers) : '';
   const modePromptBlocks = [executionModePrompt, crewModePrompt].filter(Boolean).join('\n\n');
   const projectContextSnippet = await projectContextPromise;
-  // Compose effectiveSystemPrompt without redundant composeSystemPrompt wrapping:
-  // systemPrompt already went through composeSystemPrompt in buildActiveSystemPrompt.
-  // Insert the execution-mode block immediately BEFORE the reply-language
-  // directive. The directive sits above the volatile tail (<relevant_memory>),
-  // so the stable prefix stays cacheable and memory remains the last block.
+  // systemPrompt already went through composeSystemPrompt in
+  // buildActiveSystemPrompt. The execution-mode block goes right before the
+  // volatile memory tail, so everything above it stays a byte-identical,
+  // cacheable prefix across turns.
   const systemPromptText = String(systemPrompt || '');
   // Fork branches pass the parent's already-composed effectiveSystemPrompt and
-  // must keep it byte-identical for prefix-cache reuse, so skip re-inserting
-  // the execution-mode block (the parent's prompt already contains it).
+  // subagents carry their own role prompt; both skip the mode block.
   const effectiveSystemPrompt = skipExecutionModeInsert
     ? systemPromptText
-    : (() => {
-        const directiveIndex = systemPromptText.lastIndexOf('[Reply language]');
-        return directiveIndex >= 0
-          ? [
-              systemPromptText.slice(0, directiveIndex).trimEnd(),
-              modePromptBlocks,
-              systemPromptText.slice(directiveIndex),
-            ].filter(Boolean).join('\n\n')
-          : buildSystemPromptWithReplyLanguage(
-              [systemPromptText.trim(), modePromptBlocks].filter(Boolean).join('\n\n'),
-              config,
-            );
-      })();
+    : insertBeforeVolatileTail(systemPromptText, modePromptBlocks);
   const projectContextPrompt = buildTurnUserPrompt({
     turnContextPrefix: buildTurnContextPrefix(config),
     projectContextSnippet,
@@ -6830,6 +6822,9 @@ export async function runSubAgentTask({
     requestToolApproval,
     persistSession: false,
     executionMode: 'normal',
+    // The daily-mode block ("answer without changing state") contradicts a
+    // worker's role; the subagent prompt already states its contract.
+    skipExecutionModeInsert: true,
     allowedTools: approvalOptions.allowedTools,
     alwaysAllowTools: approvalOptions.alwaysAllowTools,
     skipAnalysisNudge: true,
@@ -8831,7 +8826,7 @@ export async function createChatRuntime({
       workspaceRoot: root,
       skillsPrompt,
       memorySnapshot,
-      extraPrompts: includeMemoryGuide ? [memoryGuide] : [],
+      extraPrompts: includeMemoryGuide && config?.memory?.enabled !== false ? [memoryGuide] : [],
       soulContext: usesEngineeringRuntime(executionMode) ? 'coding' : 'daily',
     });
   };
@@ -9291,14 +9286,18 @@ export async function createChatRuntime({
       codingPolicyBlock,
       ...hookContexts,
     ].filter(Boolean).join('\n\n');
+    // The tool list depends on the mode only, never on this turn's text, so
+    // the tools prefix stays cacheable. A user opt-out ("no subagents") is
+    // enforced at execution time instead (see codingTurnForbiddenTools).
     const codingRouteAllowedTools = isCodingMode || isCrewMode
       ? applyCrewParentToolPolicy(
           EXECUTION_MODE_TOOL_POLICY.code.filter((toolName) => (
-            isCodingTurnToolAllowed(codingPolicy, toolName)
+            isCodingTurnToolAllowed(codingModeToolPolicy({ crewActive }), toolName)
           )),
           { crewActive },
         )
       : undefined;
+    const turnForbiddenTools = isCodingMode || isCrewMode ? codingTurnForbiddenTools(codingPolicy) : [];
     await persistLastSystemPrompt(activeReplySystemPrompt);
     const result = await askModel({
       text: expandedText,
@@ -9314,6 +9313,7 @@ export async function createChatRuntime({
       requestUserInput: activeRequestUserInput,
       executionMode,
       allowedTools: codingRouteAllowedTools,
+      ...(turnForbiddenTools.length ? { forbiddenTools: turnForbiddenTools } : {}),
       signal,
       compactedForModel,
       onCompactedUpdate: setCompactedView,

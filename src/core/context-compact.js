@@ -414,7 +414,7 @@ Include:
 - Important constraints or conventions discovered
 
 If the transcript includes a previous checkpoint, carry forward requirements that still apply and update it with newer progress.
-Write in the same language as the conversation. Be concise but do not omit important details.`;
+Be concise but do not omit important details.`;
 
 /**
  * Group tool results by their parent assistant message (step boundary).

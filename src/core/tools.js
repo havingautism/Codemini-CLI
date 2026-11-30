@@ -142,6 +142,7 @@ import {
   normalizeWriteArgs,
 } from "./tool-schemas.js";
 import { atomicWriteUtf8 } from "./atomic-write.js";
+import { collectNestedInstructions } from "./project-instructions.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
 const BACKGROUND_TASK_POLL_MS = 150;
 const SKILL_ALIASES = new Map();
@@ -3756,6 +3757,23 @@ async function editTarget(root, args, config = {}) {
   throw new Error(`edit does not support kind: ${kind}`);
 }
 
+// Nested AGENTS.md files already attached to a read result, per session, so a
+// later turn does not resend them (the earlier result stays in the history).
+const nestedInstructionsSeenBySession = new Map();
+function nestedInstructionsSeenFor(sessionId) {
+  const key = String(sessionId || "").trim();
+  if (!key) return new Set();
+  let seen = nestedInstructionsSeenBySession.get(key);
+  if (!seen) {
+    if (nestedInstructionsSeenBySession.size >= 200) {
+      nestedInstructionsSeenBySession.delete(nestedInstructionsSeenBySession.keys().next().value);
+    }
+    seen = new Set();
+    nestedInstructionsSeenBySession.set(key, seen);
+  }
+  return seen;
+}
+
 export function getBuiltinTools({
   workspaceRoot = process.cwd(),
   config,
@@ -3782,6 +3800,7 @@ export function getBuiltinTools({
   onCrewWorkerWake,
 }) {
   workspaceRoot = path.resolve(workspaceRoot);
+  const nestedInstructionsSeen = nestedInstructionsSeenFor(sessionId);
   const crewWorkerWake = typeof onCrewWorkerWake === "function"
     ? onCrewWorkerWake
     : (typeof config?.runtime?.onCrewWorkerWake === "function"
@@ -4358,7 +4377,7 @@ export function getBuiltinTools({
         description: `${crewActive ? "Crew parent is inspect-only: git status, log, diff, and other read-only commands. Do not merge, checkout, worktree, or copy into the main checkout; use land_workers. " : ""}${osSandbox
             ? `Run one ${commandShellLabel} command under OS confinement (${osKind}, ${sandboxPolicy.mode}). Use workspace-relative or absolute host paths. ${sandboxNetworkNote}Use run_in_background for long tasks. Put command last.`
             : sandboxPolicy.enabled
-              ? "The configured shell sandbox is unavailable. Execution requires an available sandbox or host permissions."
+              ? "The shell sandbox is unavailable, so commands run only on the host: set sandbox_permissions to danger-full-access with a justification, and the user must approve. Put command last."
               : `Run one compact ${commandShellLabel} command directly on the ${platform === "win32" ? "Windows" : "host"} system without OS sandbox confinement. run_in_background=true for long-running commands. Put command last.`}${sandboxCapabilityNote}`,
         parameters: {
           type: "object",
@@ -5770,6 +5789,16 @@ export function getBuiltinTools({
               }
             : null;
       }
+      if (readPath && result && typeof result === "object" && !result.error
+        && result.phase !== "directory_listing" && result.phase !== "metadata") {
+        const nested = await collectNestedInstructions({
+          workspaceRoot,
+          filePath: readPath,
+          seen: nestedInstructionsSeen,
+          config,
+        }).catch(() => "");
+        if (nested) return { ...result, nested_instructions: nested };
+      }
       return result;
     },
     search_code: searchCode,
@@ -6761,6 +6790,10 @@ export function getBuiltinTools({
     read(result) {
       if (typeof result === "string") return result;
       if (!result || typeof result !== "object") return String(result);
+      if (result.nested_instructions) {
+        const { nested_instructions: nested, ...rest } = result;
+        return `${rawFormatters.read(rest)}\n\n${nested}`;
+      }
       if (Array.isArray(result.lines) && ["content", "dsh_content"].includes(result.phase)) {
         return formatReadWindow(result);
       }
@@ -7471,6 +7504,11 @@ export function getBuiltinTools({
         : handler;
   }
 
+  // Sandbox required but unavailable and no one to approve host access: the
+  // shell can never run, so do not advertise it (the prompt says the same).
+  if (sandboxPolicy.enabled && !osSandbox && !canAskApproval) {
+    definitions = definitions.filter((def) => (def?.function?.name || def?.name) !== commandToolName);
+  }
   definitions = definitions.map(compactToolDefinition);
   for (const name of Object.keys(deferredToolCatalog)) {
     deferredToolCatalog[name] = compactToolDefinition(deferredToolCatalog[name]);

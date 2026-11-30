@@ -770,11 +770,19 @@ export async function runAgentLoop({
     ...(Array.isArray(alwaysAllowTools) ? alwaysAllowTools : []).map((t) => String(t))
   ]);
   const sessionAllowRules = Array.isArray(sessionAllows) ? sessionAllows : [];
-  const forbiddenToolSet = new Set(
-    (Array.isArray(forbiddenTools) ? forbiddenTools : [])
-      .map((name) => String(name || '').trim())
-      .filter(Boolean),
-  );
+  // Entries are tool names (fork-branch restriction) or
+  // { name, reason, code } objects for other execution-time refusals.
+  const forbiddenToolMap = new Map();
+  for (const entry of Array.isArray(forbiddenTools) ? forbiddenTools : []) {
+    const name = String((entry && typeof entry === 'object' ? entry.name : entry) || '').trim();
+    if (!name) continue;
+    forbiddenToolMap.set(name, {
+      reason: entry && typeof entry === 'object' && entry.reason
+        ? String(entry.reason)
+        : `Tool "${name}" is not available inside a fork branch.`,
+      code: entry && typeof entry === 'object' && entry.code ? String(entry.code) : 'FORK_TOOL_FORBIDDEN',
+    });
+  }
   let lastAutoDreamCheckStep = 0;
 
   let stopHookBlockCount = 0;
@@ -1500,14 +1508,14 @@ export async function runAgentLoop({
         };
       }
 
-      if (forbiddenToolSet.has(toolName)) {
-        const reason = `Tool "${toolName}" is not available inside a fork branch.`;
+      if (forbiddenToolMap.has(toolName)) {
+        const { reason, code: forbiddenCode } = forbiddenToolMap.get(toolName);
         if (onEvent) {
           onEvent({ type: 'tool:blocked', name: toolName, displayName, id: call.id, arguments: effectiveArgs });
         }
         return {
           callId: call.id,
-          content: JSON.stringify({ error: reason, code: 'FORK_TOOL_FORBIDDEN' }),
+          content: JSON.stringify({ error: reason, code: forbiddenCode }),
           blocked: true,
           durationMs: 0,
           summary: reason,

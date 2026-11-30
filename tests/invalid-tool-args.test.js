@@ -70,8 +70,8 @@ test('buildInvalidToolArgumentsResult marks truncated write with retry guidance'
   assert.equal(result.error, 'Truncated tool arguments for write');
   assert.equal(result.truncated, true);
   assert.match(result.reason, /max output tokens|incomplete/i);
-  assert.match(result.suggestion, /skeleton/i);
-  assert.match(result.suggestion, /edit/i);
+  assert.match(result.suggestion, /smaller tool calls/i);
+  assert.doesNotMatch(result.suggestion, /skeleton/i);
   assert.doesNotMatch(result.suggestion, /begin_write|write_chunk/);
 });
 

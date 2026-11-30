@@ -107,9 +107,11 @@ test('Web daily/coding requests preserve uploaded content, category and history'
   const daily = requests.find(body => JSON.stringify(body.messages).includes('QA_DAILY_IMAGE_DOCUMENT'));
   assert.ok(daily);
   const prompt = daily.messages.find(message => message.role === 'system').content;
-  for (const marker of ['[Soul preset: Default · daily]', '[Soul guard]', '[Reply language]', 'Execution Mode:', 'UNIQUE_QA_PROJECT_CONTRACT']) {
+  for (const marker of ['[Reply language]', 'Execution Mode:', 'UNIQUE_QA_PROJECT_CONTRACT']) {
     assert.equal(prompt.split(marker).length - 1, 1, marker);
   }
+  // The bundled Default soul only restates the base tone, so it is omitted.
+  assert.doesNotMatch(prompt, /\[Soul preset:|\[Soul guard\]/);
   assert.doesNotMatch(prompt, /Implementation quality:|coding approach/);
   const user = daily.messages.findLast(message => message.role === 'user');
   const userText = user.content.find(block => block.type === 'text').text;
@@ -123,7 +125,7 @@ test('Web daily/coding requests preserve uploaded content, category and history'
   assert.equal(switched.status, 200);
   await submit('QA_CODING_FOLLOWUP', [attachments[0].id, attachments[0].id]);
   const coding = requests.find(body => JSON.stringify(body.messages).includes('QA_CODING_FOLLOWUP'));
-  assert.match(coding.messages[0].content, /Soul preset: Default · coding/);
+  assert.doesNotMatch(coding.messages[0].content, /Soul preset: Default/);
   assert.match(coding.messages[0].content, /Implementation quality:/);
   assert.deepEqual(coding.messages.find(message => message.role === 'user').content, user.content);
   assert.equal(coding.messages.findLast(message => message.role === 'user').content.filter(block => block.type === 'image_url').length, 1);

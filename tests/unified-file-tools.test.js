@@ -144,15 +144,14 @@ test('Windows write replaces an observed file without overwrite=true', async (t)
   assert.equal(await fs.readFile(path.join(root, 'note.txt'), 'utf8'), 'replaced\n');
 });
 
-test('truncated or invalid write tells the model to skeleton then edit', () => {
+test('truncated or invalid write tells the model to break the payload into smaller calls', () => {
   const truncated = buildInvalidToolArgumentsResult('write', {
     _parseError: 'Unterminated string in JSON at position 12048',
     _raw: '{"file_path":"report.html","content":"<html',
     _truncated: true,
   });
   assert.equal(truncated.error, 'Truncated tool arguments for write');
-  assert.match(truncated.suggestion, /skeleton/i);
-  assert.match(truncated.suggestion, /edit/i);
+  assert.match(truncated.suggestion, /smaller tool calls/i);
   assert.doesNotMatch(`${truncated.suggestion}\n${truncated.reason}`, /begin_write|write_chunk|staged/i);
 
   const invalid = buildInvalidToolArgumentsResult('write', {
@@ -160,7 +159,6 @@ test('truncated or invalid write tells the model to skeleton then edit', () => {
     _raw: '{"file_path":',
   });
   assert.match(invalid.error, /Invalid JSON arguments for write/);
-  assert.match(invalid.suggestion, /skeleton/i);
-  assert.match(invalid.suggestion, /edit/i);
+  assert.match(invalid.suggestion, /smaller tool calls/i);
   assert.doesNotMatch(`${invalid.suggestion}\n${invalid.reason}`, /begin_write|write_chunk|staged/i);
 });

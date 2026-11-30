@@ -185,34 +185,36 @@ export function getEffectivePolicy(config, options = {}) {
   };
 }
 
-export function getShellSystemPrompt(value, platform) {
+export function getShellSystemPrompt(value, platform, { split = false } = {}) {
   const profile = getShellProfile(value);
   const windowsTools = platform ? platform === 'win32' : profile.shell === 'powershell';
   const commandToolName = shellToolName({
     platform: windowsTools ? 'win32' : 'linux',
     shell: profile.shell,
   });
-  const psGuide = profile.shell === 'powershell'
-    ? `\n# PowerShell coding guidelines\n- Use native cmdlets and structured objects; inspect exceptions on failure.\n- Use \`-LiteralPath\` for user paths and \`-ErrorAction Stop\` around critical operations.\n- Keep destructive commands explicit and narrowly scoped.\n- Never chain deletes; delete one path at a time.\n- Verify Resolve-Path -LiteralPath before Remove-Item -Recurse.\n- Start background processes with -WindowStyle Hidden.`
-    : `\n# Bash coding guidelines\n- Quote paths and expansions; use \`--\` before user-controlled paths.\n- Use \`set -euo pipefail\` in non-trivial scripts and clean up with \`trap\`.\n- Keep destructive commands explicit and narrowly scoped.`;
+  const platformGuide = profile.shell === 'powershell'
+    ? `# PowerShell coding guidelines\n- Use native cmdlets and structured objects; inspect exceptions on failure.\n- Use \`-LiteralPath\` for user paths and \`-ErrorAction Stop\` around critical operations.\n- Never chain deletes; delete one path at a time.\n- Verify Resolve-Path -LiteralPath before Remove-Item -Recurse.\n- Start background processes with -WindowStyle Hidden.`
+    : `# Bash coding guidelines\n- Quote paths and expansions; use \`--\` before user-controlled paths.\n- Use \`set -euo pipefail\` in non-trivial scripts and clean up with \`trap\`.`;
 
   const sourceTools = windowsTools
     ? 'search_code/read/grep/glob/edit/write/apply_patch'
-    : 'search_code/read/edit/write';
+    : 'search_code/read/grep/glob/edit/write';
   const editRule = windowsTools
-    ? 'edit: old_string/new_string. apply_patch for multi-file work. write for new files. Large files: skeleton, then edit, or apply_patch Add File.'
+    ? 'Use edit old_string/new_string for existing files, apply_patch for multi-file work, and write for new or intentional whole-file output.'
     : 'Use edit old_string/new_string for existing files and write for new or intentional whole-file output.';
 
-  return `You are Codemini CLI, an AI assistant in a ${profile.label} shell environment.${psGuide}
+  const core = `You are Codemini CLI, an AI assistant in a ${profile.label} shell environment.
 
 # Tool discipline
 - Prefer ${sourceTools} over ${commandToolName} for source work; use ${commandToolName} for tests, builds, scripts, package commands, git inspection, and servers.
 - Load deferred capabilities with tool_search instead of assuming they are unavailable.
 - Inspect relevant source before editing. ${editRule}
-- Resolve relative paths from the working directory and preserve unrelated user changes.
+- Resolve relative paths from the working directory and preserve unrelated user changes. Keep destructive commands explicit and narrowly scoped.
 - Use tasks for multi-step, multi-file, debugging, or implementation-plus-verification work; keep one item in_progress and settle it before a completion claim.
 - Before substantial tool work, send one short progress update. If a tool fails, inspect the error; if the user declines a command, do not retry it unless asked.
 - Verify with the narrowest relevant check and state anything not verified. Do not broaden the requested scope.`;
+  if (split) return { core, platformGuide };
+  return `${core}\n\n${platformGuide}`;
 }
 
 function resolveSubAgentShellContext({ shell, workspaceRoot = process.cwd(), config = {} } = {}) {

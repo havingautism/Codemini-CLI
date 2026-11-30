@@ -77,7 +77,7 @@ export function buildTruncatedWriteRetryResult(toolName, { path, truncatedChars,
     error: `Repeated truncated ${normalizeToolName(toolName) || 'write'} to ${path} was not executed`,
     code: 'TRUNCATED_WRITE_RETRY',
     reason: `Your previous ${normalizeToolName(toolName) || 'write'} to this path was cut off by the output token limit after ${truncatedChars} characters of arguments. This call is about as large (${retryChars} characters) and would be cut off again.`,
-    suggestion: 'write a short skeleton of the file first (well under half that size), then add the remaining parts with several edit calls, or split the content into several smaller files',
+    suggestion: 'break large payloads into smaller tool calls: split the content into several smaller files or several edit calls',
   };
 }
 
@@ -108,12 +108,12 @@ function suggestionForInvalidToolArgs(toolName, { truncated = false } = {}) {
   if (truncated) {
     if (isShellToolName(name)) return 'write a script file in small chunks, then run a short command such as powershell -File path.ps1';
     if (name === 'apply_patch' || name === 'edit') return 'apply smaller hunks across multiple tool calls';
-    if (name === 'create' || name === 'write') return 'write a short skeleton first, then fill it with multiple edit calls';
+    if (name === 'create' || name === 'write') return 'break large payloads into smaller tool calls';
     if (LARGE_PAYLOAD_TOOLS.has(name)) return 'split the payload across multiple smaller tool calls';
     return 'retry with compact JSON arguments';
   }
   if (isShellToolName(name)) return 'create/edit a script file, then run a short command';
-  if (name === 'create' || name === 'write') return 'write a short skeleton first, then fill it with multiple edit calls';
+  if (name === 'create' || name === 'write') return 'break large payloads into smaller tool calls';
   if (LARGE_PAYLOAD_TOOLS.has(name)) return 'keep arguments compact; move large text into files via smaller writes/edits';
   return 'fix JSON escaping and keep arguments compact';
 }
@@ -139,7 +139,7 @@ export function buildInvalidToolArgumentsResult(toolName, args = {}) {
   const suggestion = suggestionForInvalidToolArgs(name, { truncated });
   if (truncated) {
     const writeHint = name === 'write' || name === 'create'
-      ? ' The model output was cut off before the tool JSON finished. Do not retry the same payload: a resend of about the same size to this path will be refused. Write a short skeleton first, then fill it with multiple edits.'
+      ? ' The model output was cut off before the tool JSON finished. Do not retry the same payload: a resend of about the same size to this path will be refused. Break large payloads into smaller tool calls.'
       : LARGE_PAYLOAD_TOOLS.has(name)
       ? ' The model output was cut off before the tool JSON finished. Do not retry the same giant payload. Use smaller calls.'
       : ' The model output was cut off before the tool JSON finished. Retry with smaller arguments.';
