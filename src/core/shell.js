@@ -102,12 +102,26 @@ function normalizeCommand(command) {
   return String(command || '').trim();
 }
 
+// Redirection targets such as /dev/null, $null or NUL are not command words:
+// `find src 2>/dev/null` must not look like a `dev` server. Covers POSIX
+// (`2>/dev/null`, `>/dev/null`, `&>`, `>>`, `2>&1`, `< file`) and PowerShell /
+// cmd (`2>$null`, `*>$null`, `> NUL`) forms. Quoted targets are removed whole.
+const REDIRECTION_RE = /(?:\d+|[&*])?>>?\s*(?:&\d+|"[^"]*"|'[^']*'|[^\s;&|()]+)|(?:\d+)?<(?![<(])\s*(?:"[^"]*"|'[^']*'|[^\s;&|()]+)/g;
+
+export function stripShellRedirections(command) {
+  return normalizeCommand(command).replace(REDIRECTION_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeForIntent(command) {
+  return stripShellRedirections(command);
+}
+
 function matchesAny(value, patterns) {
   return patterns.some((pattern) => pattern.test(value));
 }
 
 export function classifyCommandIntent(command) {
-  const value = normalizeCommand(command);
+  const value = normalizeForIntent(command);
 
   if (!value) {
     return { kind: 'generic', longRunning: false };
@@ -154,7 +168,42 @@ export function classifyCommandIntent(command) {
 
 export function isLikelyLongRunningCommand(command) {
   const { longRunning } = classifyCommandIntent(command);
-  return longRunning || LONG_RUNNING_COMMAND_RE.test(normalizeCommand(command)) || GENERIC_LONG_RUNNING_HINT_RE.test(normalizeCommand(command));
+  const value = normalizeForIntent(command);
+  return longRunning || LONG_RUNNING_COMMAND_RE.test(value) || GENERIC_LONG_RUNNING_HINT_RE.test(value);
+}
+
+const SHELL_CONTROL_OPS = new Set(['&&', '||', ';', ';;', '|', '|&', '&', '(', ')', '<(', '>(']);
+// Builtins and keywords cannot follow `exec` (exec looks up a program).
+const NON_EXEC_FIRST_WORDS = new Set([
+  'cd', 'pushd', 'popd', 'export', 'unset', 'set', 'source', '.', 'alias', 'eval', 'exec', 'exit',
+  'if', 'for', 'while', 'until', 'case', 'select', 'function', '{', '!', 'time', 'builtin', 'command',
+  'declare', 'local', 'readonly', 'trap', 'ulimit', 'umask', 'shopt', 'wait',
+]);
+
+/**
+ * True when `command` is a single simple command that is safe to prefix with
+ * `exec` (so a background task's PID is the program itself). Lists, pipes,
+ * subshells, multi-line scripts, `cd`/other builtins, and leading `VAR=value`
+ * assignments are not.
+ */
+export function isSimpleShellCommand(command) {
+  const value = normalizeCommand(command);
+  if (!value || /[\r\n]/.test(value)) return false;
+  let tokens;
+  try {
+    tokens = parseShell(value, (name) => '$' + name);
+  } catch {
+    return false;
+  }
+  if (tokens.length === 0) return false;
+  for (const token of tokens) {
+    if (token && typeof token === 'object' && SHELL_CONTROL_OPS.has(token.op)) return false;
+  }
+  const first = tokens[0];
+  if (typeof first !== 'string') return false;
+  if (NON_EXEC_FIRST_WORDS.has(first)) return false;
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) return false;
+  return true;
 }
 
 export function hasReadyOutput(text) {

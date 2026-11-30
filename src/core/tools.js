@@ -15,6 +15,7 @@ import {
   hasReadyOutput,
   isDangerousCommand,
   isLikelyLongRunningCommand,
+  isSimpleShellCommand,
   resolveShell,
   resolveSandboxShell,
   runShellCommand,
@@ -2162,9 +2163,12 @@ function normalizeSuccessMatchers(items = []) {
   return items.map((item) => String(item || "").trim()).filter(Boolean);
 }
 
-function shellCommandForBackgroundTask(command, shellSpec) {
-  return process.platform !== "win32" &&
-    /(?:^|\/)bash(?:\.exe)?$/i.test(shellSpec.command)
+export function shellCommandForBackgroundTask(command, shellSpec, platform = process.platform) {
+  // `exec` only for one simple command: `exec cd x && y` or `exec a | b` fails
+  // ("exec: cd: not found") or execs only the first stage.
+  return platform !== "win32" &&
+    /(?:^|\/)bash(?:\.exe)?$/i.test(shellSpec.command) &&
+    isSimpleShellCommand(command)
     ? `exec ${command}`
     : command;
 }
