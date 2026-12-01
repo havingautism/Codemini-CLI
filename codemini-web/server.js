@@ -10,7 +10,7 @@ import { decodeSessionCursor, getSessionGroupPage, getSessionSidebarSnapshot, se
 import { modelConnectionChanged, validateModelConnection, validatePresetConnection, validateWebConfigValue } from './shared/web-config-policy.js';
 import gatewayCatalog from './shared/gateway-provider-catalog.json' with { type: 'json' };
 import { DOCUMENT_EXTENSIONS, SCRAPBOOK_TEXT_EXTENSIONS } from './shared/document-formats.js';
-import { createWebSecurity, publicConfig, isSecretConfigKey, assertConfigPath, assertWebConfigWritable } from './lib/web-security.js';
+import { createWebSecurity, publicConfig, isSecretConfigKey, assertConfigPath, assertWebConfigWritable, formatWebStartupBanner } from './lib/web-security.js';
 import { createWindowsSandboxSetup } from './lib/windows-sandbox-setup.js';
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -647,9 +647,20 @@ function getConfigStatus(config) {
   };
 }
 
+function withDefaultHostValue(argv) {
+  const args = argv.slice();
+  for (let i = 2; i < args.length; i++) {
+    // Bare `--host` means bind every interface.
+    if (args[i] === "--host" && (args[i + 1] === undefined || args[i + 1].startsWith("-"))) {
+      args.splice(i + 1, 0, "0.0.0.0");
+    }
+  }
+  return args;
+}
+
 export function parseArgs(argv) {
   const { values } = parseNodeArgs({
-    args: argv.slice(2),
+    args: withDefaultHostValue(argv).slice(2),
     allowNegative: true,
     options: {
       port: { type: "string", short: "p" },
@@ -666,7 +677,7 @@ export function parseArgs(argv) {
     model: values.model,
     project: values.project,
     open: values.open,
-    // Local-only by default; pass --host 0.0.0.0 to expose on the LAN.
+    // Local-only by default; pass --host or --host 0.0.0.0 to expose on the LAN.
     host: String(values.host || "127.0.0.1").trim() || "127.0.0.1",
   };
 }
@@ -5700,15 +5711,21 @@ async function main() {
   const server = serve(
     { fetch: app.fetch, port: args.port, hostname: args.host, overrideGlobalObjects: false },
     () => {
-    const displayHost = args.host === "0.0.0.0" ? "localhost" : args.host;
-    console.log(
-      `\n  Codemini Web UI\n  http://${displayHost}:${args.port}\n  Project: ${currentProjectDir}\n  Login token file: ${webSecurity.tokenPath}\n`,
-    );
+    const startup = formatWebStartupBanner({
+      host: args.host,
+      port: args.port,
+      projectDir: currentProjectDir,
+      tokenPath: webSecurity.tokenPath,
+      token: "",
+      skipLoginInstructions: true,
+    });
+    console.log(startup.text);
     if (!process.env.CODEMINI_DEV_ORIGIN) {
-      console.log(webSecurity.loginInstructions(`http://${displayHost}:${args.port}`) + "\n");
+      console.log(webSecurity.loginInstructions(startup.origins) + "\n");
     }
     process.send?.({ type: "web:ready", tokenPath: webSecurity.tokenPath });
-    if (!args.open) return;
+    // Skip auto-open on non-loopback binds; xdg-open would fail or be useless on a headless server.
+    if (!args.open || !startup.shouldAutoOpen) return;
     const openCmd =
       process.platform === "darwin"
         ? "open"
@@ -5716,7 +5733,7 @@ async function main() {
           ? "start"
           : "xdg-open";
     import("node:child_process").then(({ exec }) => {
-      exec(`${openCmd} http://localhost:${args.port}`, (err) => {
+      exec(`${openCmd} ${startup.openUrl}`, (err) => {
         if (err) console.log("  Could not auto-open browser.");
       });
     });

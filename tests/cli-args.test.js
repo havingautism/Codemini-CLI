@@ -23,4 +23,11 @@ test('CLI parsers preserve aliases, repeated skills, and positionals', () => {
   assert.deepEqual(parseWebArgs(['node', 'server.js', '--host', '0.0.0.0']), {
     port: 3210, session: undefined, model: undefined, project: undefined, open: true, host: '0.0.0.0',
   });
+  assert.deepEqual(parseWebArgs(['node', 'server.js', '--host', '--no-open']), {
+    port: 3210, session: undefined, model: undefined, project: undefined, open: false, host: '0.0.0.0',
+  });
+  assert.deepEqual(parseWebArgs(['node', 'server.js', '--host']), {
+    port: 3210, session: undefined, model: undefined, project: undefined, open: true, host: '0.0.0.0',
+  });
+  assert.equal(parseWebArgs(['node', 'server.js']).host, '127.0.0.1');
 });
