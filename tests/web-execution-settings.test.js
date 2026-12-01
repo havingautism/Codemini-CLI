@@ -34,6 +34,9 @@ test('execution limits are editable only at exact keys with bounded integer valu
   for (const key of ['execution', 'execution.approval_mode', 'execution.mode', 'sandbox.mode', 'execution.max_steps.value', 'execution.__proto__.max_steps']) {
     assert.throws(() => assertWebConfigWritable(key), undefined, key);
   }
+  for (const key of ['feishu', 'feishu.app_secret', 'feishu.allow_full_access']) {
+    assert.throws(() => assertWebConfigWritable(key), undefined, key);
+  }
 });
 
 test('settings show new limits and security status with matching defaults and ranges in both languages', async t => {
@@ -52,9 +55,11 @@ test('settings show new limits and security status with matching defaults and ra
   assert.ok(tabIds.includes('decision'));
   assert.ok(tabIds.indexOf('decision') < tabIds.indexOf('execution'));
   assert.equal(tabIds.includes('harness'), false);
+  assert.equal(tabIds.includes('feishu'), false);
   for (const locale of ['zh', 'en']) {
     setLocale(locale);
     const fields = buildSettingsFields();
+    assert.ok(fields.every(({ path }) => !path.startsWith('feishu.')));
     const steps = fields.find(f => f.path === 'execution.max_steps');
     assert.equal(steps.tab, 'execution'); assert.equal(steps.min, 1); assert.equal(steps.max, 1000); assert.equal(steps.placeholder, '500');
     const retries = fields.find(f => f.path === 'execution.incomplete_retries');
@@ -62,7 +67,8 @@ test('settings show new limits and security status with matching defaults and ra
     for (const key of ['execution.mode', 'execution.approval_mode', 'sandbox.mode']) {
       assert.equal(fields.some(f => f.path === key), false, key);
     }
-    for (const key of ['sandbox.network', 'webui.terminal_enabled', 'policy.safe_mode', 'policy.allow_dangerous_commands']) {
+    assert.equal(fields.some(f => f.path === 'policy.allow_dangerous_commands'), false);
+    for (const key of ['sandbox.network', 'webui.terminal_enabled', 'policy.safe_mode']) {
       const field = fields.find(f => f.path === key);
       assert.equal(field.control, 'switch');
       assert.equal(isWebConfigReadOnly(key), false);

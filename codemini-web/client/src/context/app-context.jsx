@@ -53,7 +53,6 @@ import {
   mergeSessionPageMetadata,
   patchSidebarSession,
   projectSessionRuntime,
-  rekeyPendingQueue,
   upsertSidebarSession,
 } from "../lib/session-ui-state.js";
 import { normalizeProjectDirKey } from "../../../shared/project-key.js";
@@ -2037,7 +2036,6 @@ export function AppProvider({ children }) {
           return reduced;
         });
         const isCrossSessionUiEvent =
-          event.type === "session:forked" ||
           event.type === "session:title" ||
           event.type === "session:title_status";
         if (
@@ -2053,37 +2051,41 @@ export function AppProvider({ children }) {
         case "connected":
           break;
 
-        case "session:forked": {
-          const previousId = String(
-            event.previousSessionId || event.sessionId || "",
-          ).trim();
-          const nextId = String(event.nextSessionId || "").trim();
-          const currentId = stateRef.current.currentSessionId;
-          if (!nextId || nextId === previousId) break;
-          const nextQueues = rekeyPendingQueue(
-            pendingQueueRef.current,
-            previousId,
-            nextId,
+        case "submit:rejected": {
+          // A prompt answered 202 while waiting for a pool slot, then found the
+          // session busy when it started. Put it back at the front of the
+          // composer queue so it is sent once the session is free. Prompts
+          // rejected synchronously get a 409 and are re-queued by submit().
+          const rejectedSessionId = String(event.sessionId || "").trim();
+          const rejectedId = String(event.messageId || "").trim();
+          if (!rejectedId || rejectedSessionId !== stateRef.current.currentSessionId) break;
+          const bubble = (stateRef.current.messages || []).find(
+            (message) => message.id === rejectedId && message.role === "you",
           );
-          pendingQueueRef.current = nextQueues;
-          const queued = nextQueues.get(nextId) || [];
-          setState((prev) => {
-            const pendingQueues = { ...prev.pendingQueues };
-            delete pendingQueues[previousId];
-            if (queued.length) {
-              pendingQueues[nextId] = queued.map((item) =>
-                String(item.message?.text || ""),
-              );
-            } else {
-              delete pendingQueues[nextId];
-            }
-            return { ...prev, pendingQueues };
-          });
-          if (previousId && previousId !== currentId) break;
-          void (async () => {
-            await switchSessionRef.current?.(nextId, { fromAbortFork: true });
-            drainQueueRef.current?.(nextId);
-          })();
+          if (!bubble) break;
+          const queue = pendingQueueRef.current.get(rejectedSessionId) || [];
+          const nextQueue = [
+            {
+              message: {
+                text: String(bubble.text || event.text || ""),
+                skillNames: [],
+                attachmentIds: [],
+                dismissedAlwaysSkills: [],
+                fileReferences: Array.isArray(bubble.fileReferences) ? bubble.fileReferences : [],
+              },
+              options: { __queued: true, priority: false },
+            },
+            ...queue,
+          ];
+          pendingQueueRef.current.set(rejectedSessionId, nextQueue);
+          setState((prev) => ({
+            ...prev,
+            messages: prev.messages.filter((message) => message.id !== rejectedId),
+            pendingQueues: {
+              ...prev.pendingQueues,
+              [rejectedSessionId]: nextQueue.map((item) => String(item.message.text || "")),
+            },
+          }));
           break;
         }
 
@@ -2783,9 +2785,15 @@ export function AppProvider({ children }) {
             updateRoute("chat", rs.sessionId, { replace: true });
           }
           // HTTP 202 returns before the turn finishes, so queued prompts wait
-          // here. Skip aborted turns: stop/fork drains after session:forked,
-          // and jump drains itself after continue-in-place abort.
-          if (isAbortRelatedResult(result)) {
+          // here. Jump drains itself after its continue-in-place abort; a
+          // plain stop stays in the same session and drains below (the server
+          // holds the next prompt until the stopped turn has unwound).
+          if (
+            isAbortRelatedResult(result) &&
+            (result.crewWake ||
+              abortContinueInPlaceRef.current === true ||
+              jumpQueuedPromptInFlightRef.current === true)
+          ) {
             if (result.crewWake) {
               void api.drainCrewPendingWakes?.(
                 event.sessionId || s.currentSessionId,
@@ -2809,7 +2817,7 @@ export function AppProvider({ children }) {
           const queued = pendingQueueRef.current.get(doneSessionId) || [];
           if (queued.length) {
             drainQueueRef.current?.(doneSessionId);
-          } else {
+          } else if (!isAbortRelatedResult(result)) {
             void api.drainCrewPendingWakes?.(doneSessionId);
           }
           break;
@@ -3677,6 +3685,11 @@ export function AppProvider({ children }) {
         const continueInPlace =
           options.continueInPlace === true ||
           abortContinueInPlaceRef.current === true;
+        const stoppedSessionId = stateRef.current.currentSessionId;
+        const stoppedTurn =
+          !continueInPlace &&
+          (stateRef.current.busy === true ||
+            isSessionBusyInState(stateRef.current, stoppedSessionId));
         try {
           await api.abortRequest(stateRef.current.currentSessionId, {
             continueInPlace,
@@ -3708,6 +3721,14 @@ export function AppProvider({ children }) {
         };
         stateRef.current = { ...stateRef.current, ...abortUi };
         update(abortUi);
+        if (stoppedTurn && stateRef.current.currentSessionId === stoppedSessionId) {
+          addMessage({
+            role: "divider",
+            dividerType: "stopped",
+            text: t("stoppedDivider"),
+            timestamp: new Date().toISOString(),
+          });
+        }
         setState((prev) => {
           const abortedSteps = getAbortedPlanStepIndexes(prev.messages);
           return {
@@ -4091,14 +4112,6 @@ export function AppProvider({ children }) {
               });
             }
             await msgPromise;
-            if (options.fromAbortFork) {
-              addMessage({
-                role: "divider",
-                dividerType: "continuation",
-                text: t("continuedInNewSession"),
-                timestamp: new Date().toISOString(),
-              });
-            }
           } else {
             update({ messagesLoading: false });
           }

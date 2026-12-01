@@ -91,7 +91,8 @@ export function buildSlashCommands(runtime, copy = createTuiCopy('en')) {
 export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = true, version = '', language = 'en', terminal: suppliedTerminal, workspaceDir = '', currentDirectory = process.cwd() }) {
   const terminal = suppliedTerminal || new ProcessTerminal();
   const copy = createTuiCopy(language);
-  let activeSessionId = sessionId;
+  const activeSessionId = sessionId;
+  let stopRequested = false;
   const defaultWorkspaceDir = workspaceDir || runtime.getRuntimeState?.().workspaceRoot || currentDirectory;
   const tui = new SurfaceTui(terminal, false, undefined, { mouse: true, wheelScrollLines: 6 });
   const transcript = new Container();
@@ -436,35 +437,6 @@ export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = tru
     requestRender();
   };
 
-  const resetTranscriptForContinuation = () => {
-    for (const child of [...(transcript.children || [])]) transcript.removeChild(child);
-    processFolds.length = 0;
-    reasoningBlocks.length = 0;
-    toolGroups.length = 0;
-    toolRows.clear();
-    planByToolCallId.clear();
-    activeAssistant = null;
-    activeAssistantSpacer = null;
-    activeReasoning = null;
-    activeToolGroup = null;
-    activeTodo = null;
-    activePlan = null;
-    activeProcessFold = null;
-    activeText = '';
-    const history = runtime.getSessionMessages?.() || [];
-    const restored = appendHistory(transcript, history, copy, {
-      bodyOnly: bodyOnlyView,
-      expanded: toolsExpanded
-    });
-    processFolds.push(...restored.processFolds);
-    reasoningBlocks.push(...restored.reasoningBlocks);
-    toolGroups.push(...restored.toolGroups);
-    transcript.addChild(new SurfaceSpacer(1));
-    transcript.addChild(createSystemMessage(copy.continuedInNewSession, color.warning));
-    if (!history.length) transcript.addChild(createSystemMessage(copy.emptyHint));
-    requestRender();
-  };
-
   const submit = async (text, alreadyShown = false, priority = false) => {
     const value = String(text || '').trim();
     if (!value) return;
@@ -544,20 +516,17 @@ export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = tru
       activeReasoning = null;
       activeText = '';
       editor.borderColor = color.dim;
-      const nextSessionId = runtime.getCurrentSessionId?.() || activeSessionId;
-      const continuedInNewSession = nextSessionId !== activeSessionId;
-      if (continuedInNewSession) {
-        activeSessionId = nextSessionId;
-        footer.sessionId = nextSessionId;
-        resetTranscriptForContinuation();
+      // Manual stop stays in the same session: the stopped turn remains on
+      // screen (hidden from the model) and the next prompt appends below it.
+      if (stopRequested) {
+        stopRequested = false;
+        transcript.addChild(createSystemMessage(copy.stopped, color.warning));
       }
       setActivity('idle', queue.length ? copy.queued(queue.length) : copy.ready);
       if (queue.length) {
         const next = queue.shift();
         queuePanel.setItems(queue);
-        // After a fork the queued prompt was painted on the old transcript, so
-        // show it again on the continuation session.
-        submit(next, !continuedInNewSession);
+        submit(next, true);
       } else {
         void runtime.drainCrewPendingWakes?.().catch(() => {});
       }
@@ -838,7 +807,7 @@ export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = tru
       return { consume: true };
     }
     if (matchesKey(data, 'escape') && busy) {
-      runtime.abort?.();
+      stopRequested = runtime.abort?.() === true || stopRequested;
       setActivity('stopping', copy.stopping);
       return { consume: true };
     }
@@ -853,7 +822,7 @@ export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = tru
     }
     if (matchesKey(data, 'ctrl+c')) {
       if (busy) {
-        runtime.abort?.();
+        stopRequested = runtime.abort?.() === true || stopRequested;
         setActivity('stopping', copy.stopping);
         return { consume: true };
       }

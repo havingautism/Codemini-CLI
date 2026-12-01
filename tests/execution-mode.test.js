@@ -89,7 +89,7 @@ test('coding mode (code, legacy plan) follows approval_mode like daily mode', ()
     });
     assert.equal(write.effect, 'ask', mode);
     const ls = resolveToolPermission({ toolName: 'run', args: { command: 'ls' }, config, executionMode: mode });
-    assert.equal(ls.effect, 'ask', mode);
+    assert.equal(ls.effect, 'allow', mode);
     const push = resolveToolPermission({
       toolName: 'run', args: { command: 'git push' }, config, executionMode: mode,
     });

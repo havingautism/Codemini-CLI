@@ -56,6 +56,7 @@ export async function reviewAskWithLlm({
   config,
   workspaceRoot,
   capability,
+  deleteTarget,
   signal,
 } = {}) {
   const operation = describeReviewedOperation(toolName, args, action);
@@ -66,6 +67,7 @@ export async function reviewAskWithLlm({
       config,
       workspaceRoot,
       capability: capability || operation.capability,
+      ...(action === 'delete' && deleteTarget ? { deleteTarget } : {}),
       signal,
     });
   } catch (error) {

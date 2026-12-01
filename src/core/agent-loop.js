@@ -1222,7 +1222,7 @@ export async function runAgentLoop({
         });
         const policy = doomDecision.effect;
         if (policy !== 'allow') {
-          const canAsk = policy === 'ask' && typeof requestToolApproval === 'function';
+          const canAsk = !skipReview && policy === 'ask' && typeof requestToolApproval === 'function';
           let allowed = false;
           if (canAsk) {
             onEvent?.({ type: 'tool:doom_loop', name: toolName, id: call.id, repeats: repeatCount, action: 'ask' });
@@ -1374,7 +1374,20 @@ export async function runAgentLoop({
         });
         continue;
       }
-      const needsApproval = permissionDecision.effect === 'ask';
+      const needsApproval = !skipReview && permissionDecision.effect === 'ask';
+      let deleteTarget;
+      if (needsApproval && toolName === 'delete') {
+        try {
+          deleteTarget = await toolRuntime.prepareApproval(toolName, approvalArgs);
+          if (deleteTarget !== undefined) {
+            const approval = buildDeleteApprovalDetails({ approval: deleteTarget }, approvalArgs?.path);
+            if (approval) approvalArgs = { ...approvalArgs, approval };
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          preflightErrorContent = clipToolResult({ error: message }, toolResultMaxChars);
+        }
+      }
       // approval_mode=auto: ask the command evaluator before a person.
       // Rule allows (session "always allow", user config) never get here.
       let llmApproved = false;
@@ -1387,7 +1400,7 @@ export async function runAgentLoop({
         approvalMode: normalizedApprovalMode,
         decision: permissionDecision,
         isSandboxEscalation,
-        outsideWorkspace: Boolean(outsideWorkspaceApproval),
+        outsideWorkspace: Boolean(outsideWorkspaceApproval) || deleteTarget?.workspaceLocal === false,
       }) && !preflightErrorContent) {
         const evaluateFn = typeof evaluateCommand === 'function'
           ? evaluateCommand
@@ -1400,6 +1413,7 @@ export async function runAgentLoop({
           config: shellReviewConfig,
           workspaceRoot,
           ...(llmReviewCoversNetwork ? { capability: NETWORK_REVIEW_CAPABILITY } : {}),
+          deleteTarget,
           signal,
         });
         onEvent?.({
@@ -1418,22 +1432,10 @@ export async function runAgentLoop({
       }
       if (needsApproval && !llmApproved) {
         approved = false;
-        if (toolName === 'delete') {
+        if (isShellToolName(toolName)) {
           try {
             const approval = await toolRuntime.prepareApproval(toolName, approvalArgs);
             if (approval !== undefined) {
-              const normalizedApproval = buildDeleteApprovalDetails({ approval }, approvalArgs?.path);
-              if (normalizedApproval) approvalArgs = { ...approvalArgs, approval: normalizedApproval };
-            }
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            preflightErrorContent = clipToolResult({ error: message }, toolResultMaxChars);
-          }
-        }
-        if (isShellToolName(toolName) || toolName === 'delete') {
-          try {
-            const approval = await toolRuntime.prepareApproval(toolName, approvalArgs);
-            if (approval !== undefined && toolName !== 'delete') {
               approvalArgs = { ...approvalArgs, approval };
             }
           } catch (_) { /* skip preview failures */ }
@@ -1698,7 +1700,7 @@ export async function runAgentLoop({
               status: 'blocked'
             };
           }
-          hookRequiresApproval = hookRequiresApproval || hookPermission.effect === 'ask';
+          hookRequiresApproval = hookRequiresApproval || (!skipReview && hookPermission.effect === 'ask');
         }
         if (hookRequiresApproval) {
           if (typeof requestToolApproval !== 'function') {

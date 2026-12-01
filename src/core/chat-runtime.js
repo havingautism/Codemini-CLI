@@ -60,7 +60,6 @@ import { canonicalShellToolName, shellToolName, toolNameAllowed } from './shell-
 import { createToolRuntime } from './tool-runtime.js';
 import { buildPromptRequestAudit } from './prompt-request-audit.js';
 import {
-  createContinuationSession,
   deriveSessionTitle,
   loadSession,
   listSessions,
@@ -4633,7 +4632,6 @@ async function askModelInSession({
   titleCoordinator = null,
   projectIsGit = Boolean(config?.runtime?.project_is_git),
   onExecutionModeSync = null,
-  onContinuationSession = null,
   workspaceRoot = process.cwd(),
   selectedSkillNames = [],
   memoryInject = null,
@@ -6266,9 +6264,11 @@ async function askModelInSession({
     if (onAgentEvent) onAgentEvent(event);
   };
 
-  // Freeze the aborted turn on the current session, then fork a continuation
-  // session that only keeps completed history. Send-now / continue-in-place
-  // skips the fork so the next prompt appends below the stopped turn.
+  // Manual stop keeps the same session: the stopped prompt stays as a
+  // display-only (local_only, model-hidden) user row and the partial reply is
+  // dropped from core history, so the next request reuses the exact
+  // model-visible prefix (prompt cache stays warm). Send-now /
+  // continue-in-place keeps the stopped turn model-visible instead.
   const discardAbortedTurnMessages = async () => {
     const addedCount = session.messages.length - turnStartMessageCount;
     if (addedCount <= 0) return false;
@@ -6308,26 +6308,6 @@ async function askModelInSession({
     return true;
   };
 
-  const forkContinuationAfterAbort = async () => {
-    const discarded = await discardAbortedTurnMessages();
-    if (!persistSession || !discarded) return null;
-    const continuation = await createContinuationSession(session, {
-      messages: (session.messages || []).slice(0, turnStartMessageCount),
-      compactView: compacted ? compacted.slice(0, turnStartCompactedCount) : null
-    });
-    if (typeof onContinuationSession === 'function') {
-      await onContinuationSession(continuation);
-    }
-    if (onAgentEvent) {
-      onAgentEvent({
-        type: 'session:forked',
-        sessionId: continuation.id,
-        previousSessionId: session.id
-      });
-    }
-    return continuation;
-  };
-
   const settleAbortedTurnInPlace = async () => {
     const turnMessages = session.messages.slice(turnStartMessageCount);
     const resultIds = new Set(
@@ -6359,7 +6339,7 @@ async function askModelInSession({
 
   const handleAbortAftermath = async () => {
     if (abortContinuesInPlace(signal)) await settleAbortedTurnInPlace();
-    else await forkContinuationAfterAbort();
+    else await discardAbortedTurnMessages();
   };
 
   const sessionLenBeforeLoop = session.messages.length;
@@ -8638,17 +8618,6 @@ export async function createChatRuntime({
       ? { ...(currentSession.compact || {}), view, timestamp: new Date().toISOString(), ...meta }
       : null;
   };
-  const adoptContinuationSession = (next) => {
-    if (!next?.id || next.id === currentSession?.id) return;
-    currentSession = next;
-    compactedForModel = Array.isArray(next.compact?.view) ? next.compact.view : null;
-    if (crewState) {
-      currentSession.crew = crewState;
-      void persistCrewState(crewState);
-    } else {
-      crewState = normalizeCrewState(currentSession.crew);
-    }
-  };
   const appendSessionMessage = (message) => {
     currentSession.messages.push(message);
     if (compactedForModel) {
@@ -8853,6 +8822,20 @@ export async function createChatRuntime({
 
   // 当前的 AbortController 引用，用于中止正在进行的回答
   let activeAbortController = null;
+  // Submissions that entered the runtime but may not have created their
+  // AbortController yet (skill reload, prompt build). A stop in that window
+  // is remembered and applied as soon as the turn's controller exists.
+  let submissionsInFlight = 0;
+  let pendingAbortReason = null;
+  const trackSubmission = (task) => async (...args) => {
+    submissionsInFlight += 1;
+    try {
+      return await task(...args);
+    } finally {
+      submissionsInFlight -= 1;
+      if (submissionsInFlight === 0) pendingAbortReason = null;
+    }
+  };
   let activeSubSession = null;
   const restoreConfiguredExecutionMode = () => {
     executionMode = normalizeExecutionMode(config.execution?.mode || 'normal');
@@ -8871,13 +8854,22 @@ export async function createChatRuntime({
     withTokenUsageSession(currentSession.id, () => executeSubmissionTurnInSession(line, onAgentEvent, options));
 
   const executeSubmissionTurnInSession = async (line, onAgentEvent, options = {}) => {
+    if (options.abortSignal?.aborted) return { type: 'assistant', text: '', aborted: true };
     if (getScheduledSessionInfo(currentSession.id)?.status === 'needs_attention') markScheduledSessionContinued(currentSession.id);
     const endMemoryActivity = beginSessionMemoryActivity(currentSession.id);
     activeTurnCount += 1;
+    let turnAbortController = null;
     try {
     // 每次提交创建新的 AbortController，替代旧的
     activeAbortController = new AbortController();
+    turnAbortController = activeAbortController;
     const { signal } = activeAbortController;
+    if (pendingAbortReason) {
+      const reason = pendingAbortReason;
+      pendingAbortReason = null;
+      if (reason.continueInPlace) activeAbortController.abort({ continueInPlace: true });
+      else activeAbortController.abort();
+    }
     const inputText = String(line || '');
     const activeReplySystemPrompt = await buildActiveSystemPrompt({
       includeSkillIndex: true,
@@ -8961,7 +8953,6 @@ export async function createChatRuntime({
           backupManager,
           titleCoordinator,
           onExecutionModeSync: syncExecutionModeWithSession,
-          onContinuationSession: adoptContinuationSession,
           workspaceRoot: root,
           skillHooksSession
         });
@@ -9341,7 +9332,6 @@ export async function createChatRuntime({
       backupManager,
       titleCoordinator,
       onExecutionModeSync: syncExecutionModeWithSession,
-      onContinuationSession: adoptContinuationSession,
       workspaceRoot: root,
       selectedSkillNames: [
         ...(Array.isArray(options?.selectedSkillNames) ? options.selectedSkillNames : []),
@@ -9366,6 +9356,8 @@ export async function createChatRuntime({
     return { type: 'assistant', text: result.text, aborted: !!result.aborted };
     } finally {
       activeTurnCount -= 1;
+      // A finished turn's controller must not swallow a later stop.
+      if (activeAbortController === turnAbortController) activeAbortController = null;
       endMemoryActivity();
       if (config?.memory?.background_review?.after_turn !== false) {
         scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
@@ -9490,6 +9482,7 @@ export async function createChatRuntime({
     const result = await executeSubmission(displayText || composed.text, onAgentEvent, {
       modelText: appendAttachmentContext(composed.modelText, submission?.modelText),
       modelImages: Array.isArray(submission?.modelImages) ? submission.modelImages : [],
+      abortSignal: submission?.abortSignal,
       attachmentIds: normalized.attachmentIds,
       dismissedAlwaysSkills: normalized.dismissedAlwaysSkills,
       selectedSkillNames: composed.skillNames
@@ -9580,9 +9573,9 @@ export async function createChatRuntime({
   };
 
   return {
-    submit: withScopedPermissions(submit),
-    submitMessage: withScopedPermissions(submitMessage),
-    retryMessage: withScopedPermissions(async ({ userTurnIndex }, onAgentEvent) => {
+    submit: trackSubmission(withScopedPermissions(submit)),
+    submitMessage: trackSubmission(withScopedPermissions(submitMessage)),
+    retryMessage: trackSubmission(withScopedPermissions(async ({ userTurnIndex }, onAgentEvent) => {
       if (activeTurnCount > 0) throw new Error('A request is already in progress');
       const retry = prepareRetryTurn(currentSession.messages, userTurnIndex);
       currentSession.messages = retry.messages;
@@ -9595,8 +9588,8 @@ export async function createChatRuntime({
         modelImages: retry.user.model_images || [],
         selectedSkillNames: retry.user.selected_skill_names || [],
       });
-    }),
-    isTurnActive: () => activeTurnCount > 0,
+    })),
+    isTurnActive: () => activeTurnCount > 0 || submissionsInFlight > 0,
     drainCrewPendingWakes: () => crewCoordinator.drainPendingWakes(),
     refreshCrewProgress: () => refreshCrewProgress(),
     cancelCrewWorker: (args) => cancelCrewWorker(args),
@@ -9623,6 +9616,12 @@ export async function createChatRuntime({
         } else {
           activeAbortController.abort();
         }
+        return true;
+      }
+      if (submissionsInFlight > 0) {
+        // The submission has not created its controller yet; apply the stop
+        // as soon as it does instead of letting the turn run unseen.
+        pendingAbortReason = { continueInPlace: options?.continueInPlace === true };
         return true;
       }
       return false;

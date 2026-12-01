@@ -8,6 +8,7 @@ import { buildExecutionModePromptBlock } from '../src/core/chat-runtime.js';
 const FAKE_ROOT = '/home/dev/project';
 import { buildSubAgentShellRulesPrompt } from '../src/core/shell-profile.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
+import { __setSandboxOsTestHooks } from '../src/core/sandbox-os.js';
 
 test('buildDefaultSystemPrompt uses workspaceRoot instead of process.cwd()', () => {
   const projectRoot = 'E:\\Git Projects\\demo-app';
@@ -85,6 +86,7 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   assert.match(unrestricted, /PowerShell coding guidelines/);
   assert.match(unrestricted, /Platform: win32/);
   assert.match(unrestricted, /Shell: powershell/);
+  assert.match(unrestricted, /PowerShell version: (?:\d+\.\d+|unknown)/);
   assert.match(unrestricted, /Sandbox: danger-full-access/);
   assert.doesNotMatch(unrestricted, /Windows Sandbox|Microsandbox|prefer Node\.js fetch/);
 
@@ -100,6 +102,20 @@ test('Windows prompt uses host PowerShell under the Windows sandbox', () => {
   assert.match(disabled, /"file_path":/);
   assert.match(disabled, /apply_patch/);
   assert.doesNotMatch(disabled, /staged writes/);
+});
+
+test('Windows sandbox prompt follows its PowerShell selection and describes uncertain fallbacks', (t) => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  __setSandboxOsTestHooks({ findWindowsPwsh: () => '' });
+  t.after(() => {
+    __setSandboxOsTestHooks(null);
+    __setSandboxProbeTestHooks(null);
+  });
+  const prompt = (powershell_version) => buildDefaultSystemPrompt({
+    sandbox: { enabled: true, mode: 'workspace-write', backend: 'os', powershell_version },
+  }, { workspaceRoot: FAKE_ROOT, platform: 'win32' });
+  assert.match(prompt('5.1'), /PowerShell version: Windows PowerShell 5\.1/);
+  assert.match(prompt('auto'), /PowerShell version: 7 or 5\.1 \(verify \$PSVersionTable\.PSVersion\)/);
 });
 
 test('tool guidance follows command platform and sandbox backend across host types', () => {

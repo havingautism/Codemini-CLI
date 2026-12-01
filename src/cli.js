@@ -17,14 +17,14 @@ Usage:
   codemini run <task> [--model <name>] [--fast] [--approval review|auto|full-access]
   codemini run --harness <role> <task> [--model <name>] [--fast]
   codemini run --pipeline <task> [--model <name>] [--fast]
-  codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open]
-  codemini --web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open]
+  codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host [addr]] [--allowed-host <name>]
+  codemini --web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host [addr]] [--allowed-host <name>]
   codemini config set|get|list <key> [value]
   codemini harness replay <episode-id>
   codemini harness metrics [--limit <n>]
   codemini doctor
   codemini schedule start|status
-  codemini feishu serve|run <key> <task>|sessions|reset <key>
+  codemini feishu run <key> <task>|sessions [--all]|reset <key>
   codemini skill list|install|enable|disable|inspect|reindex
   codemini --version
   codemini --help`);

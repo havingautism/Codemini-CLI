@@ -28,8 +28,66 @@ function normalizeSoulName(value) {
   return name || 'Default';
 }
 
+function soulNameKey(value) {
+  return String(value || '').trim().normalize('NFC').toLowerCase();
+}
+
 export function soulNameEquals(left, right) {
-  return String(left || '').trim().toLowerCase() === String(right || '').trim().toLowerCase();
+  return soulNameKey(left) === soulNameKey(right);
+}
+
+export const SOUL_NAME_MAX_LENGTH = 64;
+const SOUL_NAME_MAX_BYTES = 200;
+// Characters Windows, macOS, or Linux reject in file names, plus every path separator.
+const SOUL_NAME_FORBIDDEN = /[<>:"/\\|?*\u0000-\u001f\u007f-\u009f]/u;
+const WINDOWS_RESERVED_NAMES = new Set([
+  'con', 'prn', 'aux', 'nul',
+  ...Array.from({ length: 9 }, (_, i) => `com${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => `lpt${i + 1}`),
+  'com¹', 'com²', 'com³', 'lpt¹', 'lpt²', 'lpt³',
+]);
+
+export class SoulError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'SoulError';
+    this.code = code;
+  }
+}
+
+/** Returns the reason a soul name cannot be a file name, or '' when it can. */
+export function soulNameProblem(value) {
+  const name = String(value ?? '');
+  if (!name.trim()) return 'soul_name_empty';
+  if (name === '.' || name === '..') return 'soul_name_dots';
+  if (SOUL_NAME_FORBIDDEN.test(name)) return 'soul_name_invalid_chars';
+  if (/^[\s.]|[\s.]$/u.test(name)) return 'soul_name_edge';
+  if (WINDOWS_RESERVED_NAMES.has(name.split('.')[0].trim().toLowerCase())) return 'soul_name_reserved';
+  if ([...name].length > SOUL_NAME_MAX_LENGTH || new TextEncoder().encode(name).length > SOUL_NAME_MAX_BYTES) {
+    return 'soul_name_too_long';
+  }
+  return '';
+}
+
+const SOUL_NAME_MESSAGES = {
+  soul_name_empty: 'Soul name is required',
+  soul_name_dots: 'Soul name cannot be "." or ".."',
+  soul_name_invalid_chars: 'Soul name cannot contain < > : " / \\ | ? * or control characters',
+  soul_name_edge: 'Soul name cannot start or end with a space or a dot',
+  soul_name_reserved: 'Soul name is reserved by Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9)',
+  soul_name_too_long: `Soul name must be at most ${SOUL_NAME_MAX_LENGTH} characters`,
+};
+
+export function assertValidSoulName(value) {
+  const problem = soulNameProblem(value);
+  if (problem) throw new SoulError(problem, SOUL_NAME_MESSAGES[problem]);
+  return String(value).normalize('NFC');
+}
+
+function isSafeSoulLookupName(value) {
+  // Lookups only refuse path syntax, so souls created under older, looser rules still resolve.
+  const name = String(value || '').trim();
+  return Boolean(name) && name !== '.' && name !== '..' && !SOUL_NAME_FORBIDDEN.test(name);
 }
 
 function resolveCustomSoulPath(customPath = '') {
@@ -40,19 +98,19 @@ function resolveCustomSoulPath(customPath = '') {
 }
 
 async function resolveSoulFilePath(dir, name, category = '') {
-  const requested = String(name || '').trim();
-  if (!requested) return '';
+  const requested = String(name || '').trim().normalize('NFC');
+  if (!isSafeSoulLookupName(requested)) return '';
 
   const tryDir = async (targetDir) => {
-    const directPath = path.join(targetDir, `${requested}.md`);
-    try {
-      await fs.access(directPath);
-      return directPath;
-    } catch {}
     try {
       const entries = await fs.readdir(targetDir);
-      const expected = `${requested}.md`.toLowerCase();
-      const match = entries.find((file) => file.toLowerCase() === expected);
+      const requestedFile = `${requested}.md`;
+      // On a case-insensitive volume, accessing the requested spelling can
+      // succeed even when the stored name has different casing.
+      const expected = soulNameKey(requestedFile);
+      const match = entries.includes(requestedFile)
+        ? requestedFile
+        : entries.find((file) => soulNameKey(file) === expected);
       return match ? path.join(targetDir, match) : '';
     } catch {
       return '';
@@ -173,7 +231,7 @@ export async function readSoulContent(name, { preferCategory = '' } = {}) {
     return { name: path.basename(customPath, '.md'), content, scope: 'custom', category };
   }
   const bundledPath = await resolveSoulFilePath(BUNDLED_SOULS_DIR, requested, preferCategory);
-  if (!bundledPath) throw new Error(`Soul not found: ${requested}`);
+  if (!bundledPath) throw new SoulError('soul_not_found', `Soul not found: ${requested}`);
   const content = await fs.readFile(bundledPath, 'utf8');
   const relative = path.relative(BUNDLED_SOULS_DIR, bundledPath);
   const parts = relative.split(/[/\\]/);
@@ -182,33 +240,36 @@ export async function readSoulContent(name, { preferCategory = '' } = {}) {
 }
 
 export async function createSoul({ name, content, category = 'daily' } = {}) {
-  const safeName = String(name || '').replace(/[^a-zA-Z0-9_-]/g, '');
-  if (!safeName) throw new Error('Invalid name');
-  if (!String(content || '').trim()) throw new Error('Missing content');
+  const safeName = assertValidSoulName(name);
+  if (!String(content || '').trim()) throw new SoulError('soul_content_missing', 'Missing content');
   const resolvedCategory = normalizeSoulCategory(category, 'daily');
   const bundledCheck = await resolveSoulFilePath(BUNDLED_SOULS_DIR, safeName);
-  if (bundledCheck) throw new Error('Name conflicts with builtin soul');
+  if (bundledCheck) throw new SoulError('soul_builtin_conflict', 'Name conflicts with builtin soul');
   const customDir = path.join(getCustomSoulsDir(), resolvedCategory);
   await fs.mkdir(customDir, { recursive: true });
   const existing = await resolveSoulFilePath(getCustomSoulsDir(), safeName);
-  if (existing) throw new Error('Soul already exists');
-  await fs.writeFile(path.join(customDir, `${safeName}.md`), content, 'utf8');
+  if (existing) throw new SoulError('soul_exists', 'Soul already exists');
+  // `wx` keeps a concurrent create with the same name from overwriting the first file.
+  await fs.writeFile(path.join(customDir, `${safeName}.md`), content, { encoding: 'utf8', flag: 'wx' }).catch((error) => {
+    if (error?.code === 'EEXIST') throw new SoulError('soul_exists', 'Soul already exists');
+    throw error;
+  });
   return { ok: true, name: safeName, category: resolvedCategory };
 }
 
 export async function updateSoulContent(name, content) {
-  if (!String(content || '').trim()) throw new Error('Missing content');
+  if (!String(content || '').trim()) throw new SoulError('soul_content_missing', 'Missing content');
   const customPath = await resolveSoulFilePath(getCustomSoulsDir(), name);
-  if (!customPath) throw new Error('Custom soul not found');
+  if (!customPath) throw new SoulError('soul_not_found', 'Custom soul not found');
   await fs.writeFile(customPath, content, 'utf8');
   return { ok: true };
 }
 
 export async function deleteSoul(name) {
   const bundledPath = await resolveSoulFilePath(BUNDLED_SOULS_DIR, name);
-  if (bundledPath) throw new Error('Cannot delete builtin soul');
+  if (bundledPath) throw new SoulError('soul_builtin_readonly', 'Cannot delete builtin soul');
   const customPath = await resolveSoulFilePath(getCustomSoulsDir(), name);
-  if (!customPath) throw new Error('Custom soul not found');
+  if (!customPath) throw new SoulError('soul_not_found', 'Custom soul not found');
   await fs.unlink(customPath);
   return { ok: true };
 }

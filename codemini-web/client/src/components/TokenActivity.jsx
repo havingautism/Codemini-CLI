@@ -76,8 +76,7 @@ function placeTip(event, cell, setSelected) {
   if (!host) return;
   const hostBox = host.getBoundingClientRect();
   const box = event.currentTarget.getBoundingClientRect();
-  const center = box.left + box.width / 2 - hostBox.left;
-  const x = Math.min(hostBox.width - 96, Math.max(96, center));
+  const x = box.left + box.width / 2 - hostBox.left;
   setSelected({ ...cell, x, y: box.top - hostBox.top });
 }
 
@@ -117,7 +116,7 @@ function UsageTip({ cell, number }) {
   return (
     <div
       className="codemini-token-activity__tooltip"
-      style={{ left: cell.x, top: cell.y }}
+      style={{ "--activity-tooltip-x": `${cell.x}px`, top: cell.y }}
       role="tooltip"
     >
       <div className="codemini-token-activity__tooltip-head">

@@ -2,6 +2,8 @@ import path from 'node:path';
 import { getReadOnlyCommandTokens } from './read-only-command-tokens.js';
 import { shellToolName } from './shell-tool-name.js';
 import { resolveSandboxPolicy } from './sandbox-policy.js';
+import { describeWindowsSandboxPowerShell } from './sandbox-os.js';
+import { probeWindowsPowerShellVersion, resolveShell } from './shell.js';
 import { getWebToolGuidance } from './provider/search-tool-registry.js';
 
 const DEFAULT_SHELL = 'bash';
@@ -193,7 +195,7 @@ export function getShellSystemPrompt(value, platform, { split = false } = {}) {
     shell: profile.shell,
   });
   const platformGuide = profile.shell === 'powershell'
-    ? `# PowerShell coding guidelines\n- Use native cmdlets and structured objects; inspect exceptions on failure.\n- Use \`-LiteralPath\` for user paths and \`-ErrorAction Stop\` around critical operations.\n- Never chain deletes; delete one path at a time.\n- Verify Resolve-Path -LiteralPath before Remove-Item -Recurse.\n- Start background processes with -WindowStyle Hidden.`
+    ? `# PowerShell coding guidelines\n- Use native cmdlets and structured objects; inspect exceptions on failure.\n- Use \`-LiteralPath\` for paths and \`-ErrorAction Stop\` for critical operations.\n- Use the delete tool for workspace files. Never chain deletes.\n- Verify Resolve-Path -LiteralPath before Remove-Item -Recurse.\n- Start background processes with -WindowStyle Hidden.`
     : `# Bash coding guidelines\n- Quote paths and expansions; use \`--\` before user-controlled paths.\n- Use \`set -euo pipefail\` in non-trivial scripts and clean up with \`trap\`.`;
 
   const sourceTools = windowsTools
@@ -230,6 +232,18 @@ function resolveSubAgentShellContext({ shell, workspaceRoot = process.cwd(), con
   }, { cwd: workspaceRoot });
 }
 
+export function getPowerShellVersionPrompt(shellContext, config) {
+  if (shellContext.commandPlatform !== 'win32' || shellContext.shell !== 'powershell') return '';
+  if (shellContext.sandbox.enabled && shellContext.sandbox.backend === 'none') return '';
+  if (shellContext.sandbox.backend === 'os') {
+    return `PowerShell version: ${describeWindowsSandboxPowerShell(config)}.`;
+  }
+  const version = probeWindowsPowerShellVersion(resolveShell('powershell').command);
+  return version
+    ? `PowerShell version: ${version}.`
+    : 'PowerShell version: unknown. Check $PSVersionTable.PSVersion before using version-specific syntax.';
+}
+
 /**
  * Stable across roles/allow-lists so sequential subagents share a prompt prefix.
  * Role and tool-scope notes belong in the user task message.
@@ -237,9 +251,11 @@ function resolveSubAgentShellContext({ shell, workspaceRoot = process.cwd(), con
 export function buildSubAgentShellRulesPrompt(_allowedTools = [], { shell, workspaceRoot = process.cwd(), config = {} } = {}) {
   const shellContext = resolveSubAgentShellContext({ shell, workspaceRoot, config });
   const commandToolName = shellContext.commandToolName;
+  const powerShellVersion = getPowerShellVersionPrompt(shellContext, config);
   return [
     `You are Codemini CLI, an AI assistant running as a pipeline sub-agent in a ${getShellProfile(shellContext.shell).label} shell environment.`,
     `Working directory: ${path.resolve(workspaceRoot || process.cwd())}`,
+    ...(powerShellVersion ? [powerShellVersion] : []),
     '',
     '# Tool scope (strict)',
     'You may ONLY call tools present in this request. Other tools fail.',

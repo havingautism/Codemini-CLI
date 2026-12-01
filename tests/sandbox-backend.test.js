@@ -83,6 +83,7 @@ test('prepareSandboxExecution dispatches Windows commands to the PowerShell sand
   __setSandboxProbeTestHooks({ osConfineReady: () => true });
   __setSandboxOsTestHooks({
     findWindowsPwsh: () => '',
+    prepareWindowsStorePowerShell: async () => '',
   });
   try {
     const prepared = await prepareSandboxExecution({
