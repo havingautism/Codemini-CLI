@@ -30,7 +30,6 @@ import {
 import { useApp } from "@/context/app-context.jsx";
 import { openWorkspaceFile } from "@/hooks/use-api.js";
 import { shouldSuppressCrewTaskTodos } from "@/lib/crew-ui-state.js";
-import { interactiveRequestForSession } from "@/lib/session-ui-state.js";
 import {
   extractToolName,
   FILE_PATH_ARG_TOOLS,
@@ -159,23 +158,9 @@ export function BackupNotice({ meta }) {
 }
 
 function UserInputToolCard({ card }) {
-  const { state, actions } = useApp();
-  const pending = interactiveRequestForSession(state, "userInput");
   const result = resultFromToolCard(card);
-  const live = Boolean(pending) && !result;
-  const request = live ? pending : requestFromToolCard(card);
-  return (
-    <UserInputCard
-      request={request}
-      result={live ? null : result}
-      onRespond={
-        live
-          ? (id, response) =>
-              actions.respondToUserInput(id, response, pending?.sessionId)
-          : undefined
-      }
-    />
-  );
+  if (!result) return null;
+  return <UserInputCard request={requestFromToolCard(card)} result={result} />;
 }
 
 const STATUS_STYLES = {

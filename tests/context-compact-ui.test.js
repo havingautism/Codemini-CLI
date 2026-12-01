@@ -24,10 +24,8 @@ function sliceBetween(source, start, end) {
 test('compact in-progress copy is the live auto-compact status', () => {
   assert.match(en, /runtimeActivityCompacting:\s*"Auto-compacting…"/);
   assert.match(zh, /runtimeActivityCompacting:\s*"自动压缩中…"/);
-  assert.match(en, /compactDividerLead:\s*"Context compacted"/);
-  assert.match(zh, /compactDividerLead:\s*"已压缩上下文"/);
-  assert.match(en, /compactModePrune:\s*"prune"/);
-  assert.match(zh, /compactModeSummary:\s*"摘要"/);
+  assert.match(en, /compactDividerUsage:\s*"Context compacted: \{before\}% → \{after\}%"/);
+  assert.match(zh, /compactDividerUsage:\s*"已压缩上下文：\{before\}% → \{after\}%"/);
 
   const startCase = sliceBetween(app, 'case "compact:start"', 'case "compact:auto"');
   assert.match(startCase, /t\("runtimeActivityCompacting"\)/);
@@ -39,7 +37,7 @@ test('compact in-progress copy is the live auto-compact status', () => {
   assert.match(tui, /copy\.compacting/);
 });
 
-test('finished compact divider shows one before/after line with the mode', () => {
+test('finished compact divider shows only the before/after percentages', () => {
   const autoCase = sliceBetween(app, 'case "compact:auto"', 'case "compact:aggressive-prune"');
   assert.match(autoCase, /t\("runtimeActivityCompactDone"\)/);
   assert.match(reducerSource, /beforePct: event\.beforePct/);
@@ -56,9 +54,8 @@ test('finished compact divider shows one before/after line with the mode', () =>
   assert.doesNotMatch(runtime, /以上内容已压缩 \(\$\{inflight\.mode\}/);
   assert.match(loop, /summary: inflight\.summary/);
   assert.doesNotMatch(loop, /本轮中已压缩 \(\$\{inflight\.mode\}/);
-  assert.match(bubble, /t\("compactDividerLead"\)/);
-  assert.match(bubble, /compactModePrune/);
-  assert.match(bubble, /% → /);
+  assert.match(bubble, /t\("compactDividerUsage"\)/);
+  assert.doesNotMatch(bubble, /compactModePrune|compactModeSummary/);
 });
 
 test('in-turn compaction keeps one reply and preflight records one divider', () => {

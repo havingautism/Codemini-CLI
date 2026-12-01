@@ -211,7 +211,7 @@ export function resultFromToolCard(card) {
 }
 
 // The one-question layout follows Beautiful UI's ApprovalCard. See beautiful-ui/LICENSE.
-export function UserInputCard({ request, result = null, onRespond }) {
+export function UserInputCard({ request, result = null, disabled = false, onRespond }) {
   const questions = useMemo(() => normalizeQuestions(request?.questions), [request?.questions]);
   const [answers, setAnswers] = useState(() => initialAnswers(questions));
   const [otherAnswers, setOtherAnswers] = useState({});
@@ -219,18 +219,16 @@ export function UserInputCard({ request, result = null, onRespond }) {
   const [direction, setDirection] = useState(1);
   const [customResponse, setCustomResponse] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [failed, setFailed] = useState(false);
   const submittingRef = useRef(false);
   const readOnly = Boolean(result) || typeof onRespond !== 'function';
+  const locked = disabled || submitting;
 
   useEffect(() => {
-    setAnswers(initialAnswers(questions));
-    setOtherAnswers({});
-    setPage(0);
-    setDirection(1);
-    setCustomResponse('');
+    if (!disabled) return;
     submittingRef.current = false;
     setSubmitting(false);
-  }, [request?.id, questions]);
+  }, [disabled]);
 
   if (!request) return null;
 
@@ -266,18 +264,26 @@ export function UserInputCard({ request, result = null, onRespond }) {
     setPage(index);
   }
 
-  function respond(status, response = {}) {
-    if (readOnly || submittingRef.current) return;
+  async function respond(status, response = {}) {
+    if (readOnly || disabled || submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
-    onRespond(request.id, {
-      status,
-      answers: status === 'skipped' ? {} : normalizedAnswers,
-      ...response,
-    });
+    setFailed(false);
+    try {
+      if (await onRespond(request.id, {
+        status,
+        answers: status === 'skipped' ? {} : normalizedAnswers,
+        ...response,
+      })) return;
+    } catch {
+      // Keep the draft available to retry.
+    }
+    submittingRef.current = false;
+    setSubmitting(false);
+    setFailed(true);
   }
 
-  const navigationLocked = !result && submitting;
+  const navigationLocked = !result && locked;
   const pager = questions.length > 1 && (
     <div className="flex items-center gap-1 text-xs tabular-nums text-(--text-muted)">
       <button type="button" className="codemini-question-icon" aria-label={t('userInputPreviousQuestion')} disabled={pageIndex === 0 || navigationLocked} onClick={() => goTo(pageIndex - 1)}><CaretUp size={14} aria-hidden="true" /></button>
@@ -321,20 +327,20 @@ export function UserInputCard({ request, result = null, onRespond }) {
   return (
     <section className="codemini-question-card relative" aria-label={label}>
       {!readOnly && (
-        <button type="button" className="codemini-question-icon codemini-question-close" aria-label={t('userInputSkipRequest')} title={t('userInputSkipRequest')} disabled={submitting} onClick={() => respond('skipped')}>
+        <button type="button" className="codemini-question-icon codemini-question-close" aria-label={t('userInputSkipRequest')} title={t('userInputSkipRequest')} disabled={locked} onClick={() => respond('skipped')}>
           <X size={15} aria-hidden="true" />
         </button>
       )}
       <span className="sr-only" aria-live="polite">
         {question ? `${pageIndex + 1}/${questions.length} ${question.label}` : t('userInputCustom')}
       </span>
-      <div key={question?.id ?? 'custom'} className="codemini-question-page" data-direction={direction}>
+      <div key={question?.id ?? 'custom'} className="codemini-question-page max-h-[min(28dvh,15rem)] overflow-y-auto overscroll-contain" data-direction={direction}>
         {!question ? (
           <>
             {request.description && <p className="mb-2 text-xs text-(--text-secondary)">{request.description}</p>}
             <Textarea
               aria-label={label}
-              disabled={readOnly || submitting}
+              disabled={readOnly || locked}
               value={customResponse}
               placeholder={t('userInputCustomPlaceholder')}
               onChange={(event) => setCustomResponse(event.target.value)}
@@ -345,7 +351,7 @@ export function UserInputCard({ request, result = null, onRespond }) {
           <>
             <QuestionField
               question={question}
-              disabled={readOnly || submitting}
+              disabled={readOnly || locked}
               value={answers[question.id] ?? (question.type === 'checkbox' ? [] : '')}
               other={otherAnswers[question.id] || ''}
               onChange={(value) => setAnswers((current) => ({ ...current, [question.id]: value }))}
@@ -361,14 +367,14 @@ export function UserInputCard({ request, result = null, onRespond }) {
           <span className="text-xs text-(--text-muted)">{t('userInputUnavailable')}</span>
         ) : (
           <div className="ml-auto flex items-center gap-2">
-            <Button type="button" variant="secondary" size="sm" className="rounded-full" disabled={submitting} onClick={() => last ? respond('skipped') : goTo(pageIndex + 1)}>
+            <Button type="button" variant="secondary" size="sm" className="rounded-full" disabled={locked} onClick={() => last ? respond('skipped') : goTo(pageIndex + 1)}>
               {t('userInputSkip')}
             </Button>
             <Button
               type="button"
               size="sm"
               className="rounded-full"
-              disabled={submitting || !canContinue}
+              disabled={locked || !canContinue}
               onClick={() => {
                 if (!question) respond('submitted', { custom_response: customResponse.trim() });
                 else if (last) respond('submitted');
@@ -380,6 +386,8 @@ export function UserInputCard({ request, result = null, onRespond }) {
           </div>
         )}
       </div>
+      {disabled && <p role="status" className="mt-2 text-xs text-(--text-secondary)">{t('interactionReconnecting')}</p>}
+      {!disabled && failed && <p role="alert" className="mt-2 text-xs text-(--accent-red)">{t('interactionSubmitFailed')}</p>}
       {!readOnly && question && !canContinue && (
         <p className="mt-1.5 text-xs text-(--text-muted)">{t('userInputRequiredHint')}</p>
       )}

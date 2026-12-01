@@ -2370,17 +2370,13 @@ export const MessageBubble = memo(function MessageBubble({
       );
     }
     if (message.dividerType === "compact") {
-      const before = Number(message.beforePct);
-      const after = Number(message.afterPct);
+      const savedUsage = rawMessageText.match(/(\d+)%\s*→\s*(\d+)%/);
+      const before = Number(message.beforePct ?? savedUsage?.[1]);
+      const after = Number(message.afterPct ?? savedUsage?.[2]);
       if (Number.isFinite(before) && Number.isFinite(after)) {
-        const modeLabel = message.compactMode === "prune"
-          ? t("compactModePrune")
-          : message.compactMode === "summary"
-            ? t("compactModeSummary")
-            : "";
-        const lead = t("compactDividerLead");
-        const range = `${Math.round(before)}% → ${Math.round(after)}%`;
-        return renderDivider(modeLabel ? `${lead} · ${range} · ${modeLabel}` : `${lead} · ${range}`);
+        return renderDivider(t("compactDividerUsage")
+          .replace("{before}", String(Math.round(before)))
+          .replace("{after}", String(Math.round(after))));
       }
       return renderDivider(rawMessageText || t("compactDivider"));
     }

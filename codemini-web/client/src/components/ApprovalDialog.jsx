@@ -1,6 +1,5 @@
 import { HorizontalScrollViewport } from "@/components/HorizontalScrollStrip.jsx";
-import { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -50,17 +49,6 @@ function parseArgs(args) {
     const obj = typeof args === 'string' ? JSON.parse(args) : args;
     return { ...obj, _raw: JSON.stringify(obj, null, 2) };
   } catch { return { _raw: String(args) }; }
-}
-
-function isEditableTarget(target) {
-  if (!(target instanceof HTMLElement)) return false;
-  const tagName = target.tagName.toLowerCase();
-  return (
-    tagName === 'input' ||
-    tagName === 'textarea' ||
-    tagName === 'select' ||
-    target.isContentEditable
-  );
 }
 
 function DetailRow({ label, value }) {
@@ -152,20 +140,7 @@ function ApprovalBody({ variant, args, details, toolName }) {
             className="max-h-[min(42vh,24rem)] overflow-auto overscroll-contain"
           />
         </ReviewSection>
-        {details?.risk && <RiskDetailRow label={t('approvalFieldRisk')} risk={details.risk} />}
-        {details?.evaluation?.failed ? (
-          <DetailRow label={t('approvalFieldReview')} value={t('approvalEvaluationFailed')} />
-        ) : details?.evaluation?.recommendation && (
-          <DetailRow
-            label={t('approvalFieldRecommend')}
-            value={localizeRecommendation(details.evaluation.recommendation)}
-          />
-        )}
         {details?.policyBlock?.reason && <DetailRow label={t('approvalFieldPolicy')} value={details.policyBlock.reason} />}
-        {(details?.description || details?.evaluation?.description) && (
-          <DetailRow label={t('approvalFieldInfo')} value={details.description || details.evaluation.description} />
-        )}
-        {details?.evaluation?.sideEffects && <DetailRow label={t('approvalFieldEffects')} value={details.evaluation.sideEffects} />}
       </>
     );
   }
@@ -239,54 +214,39 @@ function ApprovalBody({ variant, args, details, toolName }) {
   return <PreviewRow label={t('approvalFieldArguments')} value={parsed._raw || '-'} />;
 }
 
-export function ApprovalDialog({ request, open, onDecision }) {
+export function ApprovalCard({ request, disabled = false, onDecision }) {
+  const titleId = useId();
+  const feedbackId = useId();
   const [submitting, setSubmitting] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
   const submittingRef = useRef(false);
 
   useEffect(() => {
-    // Only reset when a new request arrives. Keep the lock when request clears
-    // so Dialog close/unmount cannot emit a second reject.
-    if (!request?.id) return;
+    if (!disabled) return;
     submittingRef.current = false;
     setSubmitting(false);
-    setFeedbackOpen(false);
-    setFeedback('');
-  }, [request?.id]);
+  }, [disabled]);
 
   if (!request) return null;
-  const { id, toolName, displayName, arguments: args, details } = request;
+  const { id, toolName, arguments: args, details } = request;
   const variant = detectVariant(toolName, details);
-  const hasApprovalShortcuts = ['delete', 'run', 'edit', 'create', 'write', 'apply_patch'].includes(variant);
+  const locked = disabled || submitting;
 
-  const decide = (actionName, payload = {}) => {
-    if (submittingRef.current) return;
+  const decide = async (actionName, payload = {}) => {
+    if (disabled || submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
-    onDecision(id, actionName, payload);
-  };
-
-  const handleKeyDownCapture = (event) => {
-    if (!hasApprovalShortcuts || submittingRef.current) return;
-    if (event.defaultPrevented || event.repeat) return;
-
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      if (feedbackOpen) {
-        setFeedbackOpen(false);
-        return;
-      }
-      decide(CHAT_ACTION_NAMES.APPROVAL_REJECT);
-      return;
+    setFailed(false);
+    try {
+      if (await onDecision(id, actionName, payload)) return;
+    } catch {
+      // Keep the request available to retry.
     }
-
-    if (event.key === 'Enter' && !event.shiftKey && !isEditableTarget(event.target)) {
-      event.preventDefault();
-      event.stopPropagation();
-      decide(CHAT_ACTION_NAMES.APPROVAL_APPROVE);
-    }
+    submittingRef.current = false;
+    setSubmitting(false);
+    setFailed(true);
   };
 
   const titles = {
@@ -302,98 +262,87 @@ export function ApprovalDialog({ request, open, onDecision }) {
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(v) => {
-        // Ignore programmatic close after Allow/Deny already submitted.
-        if (!v && request?.id && !submittingRef.current) {
-          decide(CHAT_ACTION_NAMES.APPROVAL_REJECT);
-        }
-      }}
-    >
-      <DialogContent
-        onKeyDownCapture={handleKeyDownCapture}
-        className={cn(
-          'codemini-approval-card max-h-[82vh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden',
-          variant === 'run' ? 'sm:max-w-2xl' : 'sm:max-w-xl',
+    <section aria-labelledby={titleId} className="codemini-question-card flex max-h-[min(44dvh,24rem)] min-w-0 flex-col">
+      <h3 id={titleId} className="mb-2 shrink-0 text-sm font-semibold text-(--text-primary)">
+        {details?.outsideWorkspaceMutation
+          ? t('outsideWorkspaceApprovalTitle')
+          : (titles[variant] || t('approveTitle'))}
+      </h3>
+      <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain">
+        <OutsideWorkspaceNotice details={details} />
+        <ApprovalBody variant={variant} args={args} details={details} toolName={toolName} />
+        {details?.risk && <RiskDetailRow label={t('approvalFieldRisk')} risk={details.risk} />}
+        {details?.evaluation?.failed ? (
+          <DetailRow label={t('approvalFieldReview')} value={t('approvalEvaluationFailed')} />
+        ) : details?.evaluation?.recommendation && (
+          <DetailRow label={t('approvalFieldRecommend')} value={localizeRecommendation(details.evaluation.recommendation)} />
         )}
-      >
-        <DialogHeader>
-          <DialogTitle>
-            {details?.outsideWorkspaceMutation
-              ? t('outsideWorkspaceApprovalTitle')
-              : (titles[variant] || t('approveTitle'))}
-          </DialogTitle>
-        </DialogHeader>
-        <div className="codemini-approval-body min-h-0 overflow-y-auto py-1 pr-1">
-          <OutsideWorkspaceNotice details={details} />
-          <ApprovalBody variant={variant} args={args} details={details} toolName={toolName} />
-        </div>
-        <div className="flex flex-col gap-3">
-          {feedbackOpen && (
-            <div className="rounded-lg border border-(--border-default) bg-(--bg-secondary) p-3">
-              <label htmlFor="approval-feedback" className="mb-2 block text-[12px] font-medium text-(--text-secondary)">
-                {t('approvalFeedbackPrompt')}
-              </label>
-              <Textarea
-                id="approval-feedback"
-                autoFocus
-                value={feedback}
-                placeholder={t('approvalFeedbackPlaceholder')}
-                onChange={(event) => setFeedback(event.target.value)}
-                className="min-h-20 bg-(--bg-primary)"
-              />
-            </div>
+        {(details?.description || details?.evaluation?.description) && (
+          <DetailRow label={t('approvalFieldInfo')} value={details.description || details.evaluation.description} />
+        )}
+        {details?.evaluation?.sideEffects && <DetailRow label={t('approvalFieldEffects')} value={details.evaluation.sideEffects} />}
+        {feedbackOpen && (
+          <div className="mt-2 rounded-lg border border-(--border-default) bg-(--bg-secondary) p-3">
+            <label htmlFor={feedbackId} className="mb-2 block text-[12px] font-medium text-(--text-secondary)">
+              {t('approvalFeedbackPrompt')}
+            </label>
+            <Textarea
+              id={feedbackId}
+              autoFocus
+              disabled={locked}
+              value={feedback}
+              placeholder={t('approvalFeedbackPlaceholder')}
+              onChange={(event) => setFeedback(event.target.value)}
+              className="min-h-20 bg-(--bg-primary)"
+            />
+          </div>
+        )}
+      </div>
+      <div className="mt-3 flex shrink-0 flex-col gap-2">
+        {disabled && <p role="status" className="text-xs text-(--text-secondary)">{t('interactionReconnecting')}</p>}
+        {!disabled && failed && <p role="alert" className="text-xs text-(--accent-red)">{t('interactionSubmitFailed')}</p>}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {feedbackOpen ? (
+            <>
+              <Button variant="ghost" disabled={locked} onClick={() => setFeedbackOpen(false)}>
+                {t('cancel')}
+              </Button>
+              <Button
+                disabled={locked || !feedback.trim()}
+                onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_REJECT, { reason: feedback.trim() })}
+              >
+                {t('approvalFeedbackSubmit')}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                disabled={locked}
+                onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_REJECT)}
+              >
+                {t('deny')}
+              </Button>
+              <Button variant="ghost" disabled={locked} onClick={() => setFeedbackOpen(true)}>
+                {t('approvalFeedback')}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={locked}
+                onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_ALWAYS)}
+              >
+                {t('approveAlways')}
+              </Button>
+              <Button
+                disabled={locked}
+                onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_APPROVE)}
+              >
+                {t('approve')}
+              </Button>
+            </>
           )}
-          <DialogFooter className="codemini-approval-footer gap-2">
-            {feedbackOpen ? (
-              <>
-                <Button variant="ghost" disabled={submitting} onClick={() => setFeedbackOpen(false)}>
-                  {t('cancel')}
-                </Button>
-                <Button
-                  disabled={submitting || !feedback.trim()}
-                  onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_REJECT, { reason: feedback.trim() })}
-                >
-                  {t('approvalFeedbackSubmit')}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  variant="outline"
-                  disabled={submitting}
-                  onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_REJECT)}
-                >
-                  {t('deny')}
-                  {hasApprovalShortcuts && (
-                    <span className="ml-1.5 text-[11px] font-mono opacity-70">Esc</span>
-                  )}
-                </Button>
-                <Button variant="ghost" disabled={submitting} onClick={() => setFeedbackOpen(true)}>
-                  {t('approvalFeedback')}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={submitting}
-                  onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_ALWAYS)}
-                >
-                  {t('approveAlways')}
-                </Button>
-                <Button
-                  disabled={submitting}
-                  onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_APPROVE)}
-                >
-                  {t('approve')}
-                  {hasApprovalShortcuts && (
-                    <span className="ml-1.5 text-[13px] leading-none opacity-80">↩︎</span>
-                  )}
-                </Button>
-              </>
-            )}
-          </DialogFooter>
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </section>
   );
 }

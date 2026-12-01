@@ -337,7 +337,7 @@ export async function submitUserInput(sessionId, id, response = {}) {
     headers: JSON_HEADERS,
     body: JSON.stringify({ sessionId, id, ...response })
   });
-  return res.json().catch(() => ({}));
+  return readJsonResponse(res);
 }
 
 export async function cancelCrewWorker(sessionId, workerId) {

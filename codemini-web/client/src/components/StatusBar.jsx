@@ -11,6 +11,8 @@ import {
 import { cn } from "@/lib/utils";
 import { getModelLogo } from "@/lib/message-model-identity.js";
 import { getCrewStatusBarText } from "@/lib/crew-progress-ui.js";
+import { sessionInteractionStatus } from "@/lib/session-ui-state.js";
+import { SessionInteractionIcon, SessionInteractionLabel } from "@/components/SessionInteractionIndicator.jsx";
 import { t } from "../../i18n/index.js";
 
 const STAGE_LIVE_CLASS = "linear-status-dot linear-status-dot--sm";
@@ -82,6 +84,7 @@ export function StatusBar({ runtimeState, live, stageLabel, compaction }) {
       : stageLabel
     : crewStatusText || t("idle");
   const statusLive = live || Boolean(crewStatusText);
+  const interactionStatus = sessionInteractionStatus(rs);
 
   return (
     <div className="flex items-center gap-2.5 flex-1 min-w-0 text-[11px] text-(--text-muted) overflow-hidden">
@@ -129,7 +132,12 @@ export function StatusBar({ runtimeState, live, stageLabel, compaction }) {
           <span>{showEstimate ? "≈" : ""}{pct}%</span>
         </span>
       )}
-      <span className="inline-flex items-center gap-1 ml-auto whitespace-nowrap">
+      {interactionStatus ? (
+        <span role="status" data-interaction-status={interactionStatus} className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap">
+          <SessionInteractionLabel status={interactionStatus} />
+          <SessionInteractionIcon status={interactionStatus} />
+        </span>
+      ) : <span className="inline-flex items-center gap-1 ml-auto whitespace-nowrap">
         {statusLive ? (
           <span
             className={cn(STAGE_LIVE_CLASS, "shrink-0")}
@@ -142,7 +150,7 @@ export function StatusBar({ runtimeState, live, stageLabel, compaction }) {
           />
         )}
         <span>{statusText}</span>
-      </span>
+      </span>}
     </div>
   );
 }

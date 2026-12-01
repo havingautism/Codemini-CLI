@@ -130,6 +130,13 @@ export function interactiveRequestForSession(state, kind) {
     : runtime?.pendingUserInput || null;
 }
 
+export function sessionInteractionStatus(runtime = {}) {
+  if (runtime.pendingApproval || runtime.pendingApprovals?.length) return "waiting_approval";
+  if (runtime.pendingUserInput) return "waiting_input";
+  if (runtime.status === "waiting_approval" || runtime.status === "waiting_input") return runtime.status;
+  return runtime.reviewingAccess ? "reviewing_access" : null;
+}
+
 export function projectSessionRuntime(sessions = [], runtimeById = {}) {
   return sessions.map((session) => {
     const runtime = runtimeById[session.id] || {};
@@ -139,6 +146,7 @@ export function projectSessionRuntime(sessions = [], runtimeById = {}) {
     return {
       ...session,
       runtimeStatus,
+      interactionStatus: sessionInteractionStatus(runtime),
       queuePosition: runtime.queuePosition,
       needsAttention:
         scheduledAttention ||

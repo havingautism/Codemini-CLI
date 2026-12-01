@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import GlideMenu from "@/components/beautiful-ui/GlideMenu.jsx";
 import { SidebarSessionSearch } from "@/components/SidebarSessionSearch.jsx";
+import { SessionInteractionIcon, SessionInteractionLabel } from "@/components/SessionInteractionIndicator.jsx";
 import {
   ArrowClockwise,
   Brain,
@@ -305,6 +306,7 @@ function ProjectSessionRow({
   onDeleteSession,
 }) {
   const isRunning = ACTIVE_SESSION_STATUSES.has(session.runtimeStatus);
+  const { interactionStatus } = session;
   const isSelected = isSidebarChatSessionActive(
     session.id,
     currentSessionId,
@@ -339,7 +341,9 @@ function ProjectSessionRow({
       )}
     >
       <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
-        {isRunning ? (
+        {interactionStatus ? (
+          <SessionInteractionIcon status={interactionStatus} />
+        ) : isRunning ? (
           <OrcaSpinner size={11} />
         ) : session.scheduledTask && session.needsAttention ? (
           <Alarm
@@ -365,6 +369,11 @@ function ProjectSessionRow({
           className={cn(isSelected && "font-medium")}
         />
       </span>
+      {interactionStatus && (
+        <span className="shrink-0 text-[11px]">
+          <SessionInteractionLabel status={interactionStatus} />
+        </span>
+      )}
       {session.scheduledTask && !session.needsAttention && (
         <span
           title={t(`scheduledStatus_${session.scheduledStatus}`)}
@@ -1590,6 +1599,7 @@ export function Sidebar({
               </div>
             )}
             {generalSessions.slice(0, generalSessionLimit).map((session) => {
+              const { interactionStatus } = session;
               const active = isSidebarChatSessionActive(
                 session.id,
                 currentSessionId,
@@ -1617,13 +1627,20 @@ export function Sidebar({
                   )}
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    {ACTIVE_SESSION_STATUSES.has(
-                      session.runtimeStatus,
-                    ) && <Spinner className="size-3 shrink-0" />}
+                    {interactionStatus ? (
+                      <SessionInteractionIcon status={interactionStatus} />
+                    ) : ACTIVE_SESSION_STATUSES.has(session.runtimeStatus) ? (
+                      <Spinner className="size-3 shrink-0" />
+                    ) : null}
                     <SessionTitle session={session} className="font-medium" />
                   </span>
+                  {interactionStatus && (
+                    <span className="shrink-0 text-[11px]">
+                      <SessionInteractionLabel status={interactionStatus} />
+                    </span>
+                  )}
                   {session.scheduledTask && <span title={t(`scheduledStatus_${session.scheduledStatus}`)}><Alarm size={14} className={cn('shrink-0', session.needsAttention ? 'text-(--accent-orange)' : session.scheduledStatus === 'running' ? 'text-(--accent-blue)' : 'text-(--text-muted)')} aria-label={t('scheduledTasks')} /></span>}
-                  {session.updatedAt && (
+                  {session.updatedAt && !interactionStatus && (
                     <span className="shrink-0 text-[11px] tabular-nums text-(--text-muted)">
                       {formatRelativeTime(session.updatedAt)}
                     </span>

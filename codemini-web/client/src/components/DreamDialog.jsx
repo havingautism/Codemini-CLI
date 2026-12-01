@@ -1,4 +1,4 @@
-import { ArrowClockwise, CheckCircle, WarningCircle } from "@/lib/icons";
+import { ArrowClockwise, CheckCircle, Moon, WarningCircle } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,7 +30,8 @@ export function DreamDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader showCloseButton={!generating}>
-          <DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            <Moon size={18} className="shrink-0" aria-hidden="true" />
             {generating
               ? t("dreamGeneratingTitle")
               : error
@@ -47,7 +48,7 @@ export function DreamDialog({
         </DialogHeader>
 
         {error ? (
-          <Alert variant="destructive">
+          <Alert variant="destructive" className="mt-4">
             <WarningCircle />
             <AlertDescription className="flex flex-col items-start gap-3">
               <span>{error}</span>
@@ -58,9 +59,8 @@ export function DreamDialog({
             </AlertDescription>
           </Alert>
         ) : generating ? (
-          <div className="flex flex-col gap-4 rounded-lg border border-(--border-default) bg-(--bg-secondary) p-5">
-            <div className="flex items-start gap-3">
-              <LinearRing />
+          <div className="mt-4 flex min-w-0 flex-col gap-4 rounded-lg border border-(--border-default) bg-(--bg-secondary) p-5">
+            <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-[13px] font-medium text-(--text-primary)">
                   {t("dreamGeneratingStatus")}
@@ -69,6 +69,7 @@ export function DreamDialog({
                   {t("dreamGeneratingDetail")}
                 </p>
               </div>
+              <LinearRing className="mt-0.5 shrink-0" />
             </div>
             <div className="grid gap-2 text-[12px] text-(--text-muted) sm:grid-cols-3">
               <span>{t("dreamStepScreen")}</span>
@@ -77,7 +78,7 @@ export function DreamDialog({
             </div>
           </div>
         ) : complete ? (
-          <div className="flex flex-col gap-4 rounded-lg border border-(--border-default) bg-(--bg-secondary) p-5">
+          <div className="mt-4 flex min-w-0 flex-col gap-4 rounded-lg border border-(--border-default) bg-(--bg-secondary) p-5">
             <div className="flex items-start gap-3">
               <CheckCircle className="mt-0.5 shrink-0 text-(--accent-green)" size={20} />
               <p className="text-[13px] leading-6 text-(--text-secondary)">
