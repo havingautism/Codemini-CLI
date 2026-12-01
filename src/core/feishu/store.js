@@ -37,31 +37,3 @@ export function listFeishuBindings() {
 export function deleteFeishuBinding(key) {
   return getGlobalDatabase().prepare('DELETE FROM feishu_bindings WHERE key = ?').run(String(key)).changes > 0;
 }
-
-/** Feishu may redeliver an event; returns false when this message id was already handled. */
-export function markFeishuMessageSeen(messageId, now = Date.now()) {
-  if (!messageId) return true;
-  return getGlobalDatabase().prepare('INSERT OR IGNORE INTO feishu_seen (message_id, seen_at) VALUES (?, ?)')
-    .run(String(messageId), iso(now)).changes > 0;
-}
-
-export function pruneFeishuSeen(maxAgeMs = 3 * 24 * 3600 * 1000, now = Date.now()) {
-  return getGlobalDatabase().prepare('DELETE FROM feishu_seen WHERE seen_at < ?').run(iso(now - maxAgeMs)).changes;
-}
-
-/** Single serve process per machine, same lease pattern as scheduled_worker. */
-export function acquireFeishuWorker(owner, pid, now = Date.now(), leaseMs = 90000) {
-  return Boolean(getGlobalDatabase().prepare(`INSERT INTO feishu_worker VALUES (1, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET owner_id=excluded.owner_id, pid=excluded.pid, lease_until=excluded.lease_until, heartbeat_at=excluded.heartbeat_at
-    WHERE feishu_worker.lease_until <= ? OR feishu_worker.owner_id=excluded.owner_id`)
-    .run(owner, pid, iso(now + leaseMs), iso(now), iso(now)).changes);
-}
-
-export function releaseFeishuWorker(owner) {
-  getGlobalDatabase().prepare('DELETE FROM feishu_worker WHERE owner_id = ?').run(owner);
-}
-
-export function feishuWorkerStatus(now = Date.now()) {
-  const row = getGlobalDatabase().prepare('SELECT * FROM feishu_worker WHERE id = 1').get();
-  return row && row.lease_until > iso(now) ? { running: true, pid: row.pid, heartbeatAt: row.heartbeat_at } : { running: false };
-}

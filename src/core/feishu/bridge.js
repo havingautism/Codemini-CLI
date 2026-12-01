@@ -1,19 +1,17 @@
 import { createSession, loadSession, saveSession } from '../session-store.js';
 import * as defaultStore from './store.js';
-import { feishuSessionKey } from './config.js';
+import { parseFeishuKey } from './config.js';
 import { createKeyedQueue } from './keyed-queue.js';
-import { createApprovalBroker, APPROVAL_ACTION_KIND } from './approvals.js';
-import { chunkText, buildApprovalCard, buildResolvedApprovalCard, OUTCOME_TEXT } from './output.js';
+import { chunkText } from './output.js';
 
 const HOUR = 3600 * 1000;
 const defaultSessions = { create: createSession, load: loadSession, save: saveSession };
 
 const HELP = [
   '可用指令：',
-  '`/new` 开新会话（旧会话保留，可在 Web 里查看）',
+  '`/new` 开新会话（旧会话保留，可用 `codemini feishu sessions --all` 查看）',
   '`/stop` 停止当前任务并清空排队',
   '`/status` 查看会话状态',
-  '`/y` `/always` `/n` 文本方式审批（卡片不可用时）',
   '其余 `/xxx` 按 Codemini 命令或 skill 处理。',
 ].join('\n');
 
@@ -32,20 +30,23 @@ export function buildCarrySummary(session, maxChars = 3000) {
 }
 
 const parseControl = (text) => {
-  const match = /^\/(new|reset|stop|status|help|y|yes|n|no|always)(?:\s+(\S+))?\s*$/i.exec(text.trim());
+  const match = /^\/(new|reset|stop|status|help)\s*$/i.exec(text.trim());
   if (!match) return null;
   const name = match[1].toLowerCase();
-  const alias = { reset: 'new', yes: 'y', no: 'n' };
-  return { name: alias[name] || name, arg: match[2] || '' };
+  return { name: name === 'reset' ? 'new' : name };
 };
 
+const HEADLESS_DENIED = '需要人工审批，一次性运行无法审批，已拒绝';
+
 /**
- * Feishu <-> Codemini bridge. Inbound handlers return immediately: messages go
- * to a per-key serial queue, while control commands and card clicks are
- * handled inline so they can always reach a run that is waiting on approval.
+ * Runs `codemini feishu run` tasks for a caller's own Feishu bot process.
+ * Tasks for one key share a persistent session and run in order; control
+ * commands (/new, /stop, /status, /help) are handled inline. Nobody can
+ * answer an approval from here, so escalated tool calls are denied.
  */
 export function createFeishuBridge({
-  transport,
+  // Receives each reply chunk ({ chatId, text }); `feishu run` prints it to stdout.
+  reply,
   feishu,
   runner,
   sessions = defaultSessions,
@@ -54,14 +55,10 @@ export function createFeishuBridge({
   log = console,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
-  // false for one-shot runs: nobody can click a card, so escalations are denied at once.
-  interactiveApprovals = true,
 }) {
   const queue = createKeyedQueue({ maxConcurrency: feishu.max_concurrency });
-  const broker = createApprovalBroker({ timeoutMs: feishu.approval_timeout_s * 1000, setTimer, clearTimer });
   const allowStores = new Map(); // session id -> "always allow" rules, memory only
   const inflight = new Set();
-  let stopping = false;
 
   const sendChains = new Map(); // chat id -> tail promise, keeps chunk and progress order
   const send = (target, text) => {
@@ -69,9 +66,9 @@ export function createFeishuBridge({
     const next = previous.then(async () => {
       for (const chunk of chunkText(text, feishu.max_message_chars)) {
         try {
-          await transport.sendText({ chatId: target.chatId, text: chunk, replyTo: target.replyTo, inThread: target.inThread });
+          await reply({ chatId: target.chatId, text: chunk });
         } catch (error) {
-          log.error?.(`[feishu] sendText failed: ${error?.message || error}`);
+          log.error?.(`[feishu] reply failed: ${error?.message || error}`);
           return;
         }
       }
@@ -80,11 +77,6 @@ export function createFeishuBridge({
     next.finally(() => { if (sendChains.get(target.chatId) === next) sendChains.delete(target.chatId); });
     return next;
   };
-
-  const isAuthorized = (message) => feishu.allow_users.includes(message.senderId)
-    || (message.chatType === 'group' && feishu.allow_chats.includes(message.chatId));
-
-  const operatorsFor = () => (feishu.approvers.length ? feishu.approvers : feishu.allow_users);
 
   const newSessionFor = async (key, chatId) => {
     const session = await sessions.create(feishu.project_dir);
@@ -109,30 +101,11 @@ export function createFeishuBridge({
     return { session, carry: previous ? buildCarrySummary(previous) : '', rotatedFrom: previous?.id || '' };
   };
 
-  const askApproval = async ({ key, target, requesterId, request, signal }) => {
+  const askApproval = async ({ target, request, signal }) => {
     if (signal?.aborted) return { approved: false, reason: 'Run stopped.' };
-    if (!interactiveApprovals) {
-      const label = request?.arguments?.command || request?.name || 'tool';
-      await send(target, `${OUTCOME_TEXT.headless}：${String(label).slice(0, 300)}`);
-      return { approved: false, reason: 'Needs human approval, which a one-shot run cannot ask for. Use codemini feishu serve for approval cards.', outcome: 'headless' };
-    }
-    let cardMessageId = '';
-    const { id, promise } = broker.request({ key, requesterId, allowedOperators: operatorsFor(), summary: request }, async (entry) => {
-      const card = buildApprovalCard({ approvalId: entry.id, request, timeoutS: feishu.approval_timeout_s });
-      const sent = await transport.sendCard({ chatId: target.chatId, card, replyTo: target.replyTo, inThread: target.inThread });
-      cardMessageId = sent?.messageId || '';
-    });
-    const onAbort = () => broker.cancel(key);
-    signal?.addEventListener('abort', onAbort, { once: true });
-    const decision = await promise;
-    signal?.removeEventListener('abort', onAbort);
-    if (cardMessageId) {
-      transport.updateCard({ messageId: cardMessageId, card: buildResolvedApprovalCard({ request, outcome: decision.outcome, by: decision.by }) })
-        .catch((error) => log.warn?.(`[feishu] updateCard failed: ${error?.message || error}`));
-    } else if (decision.outcome === 'timeout' || decision.outcome === 'unsent') {
-      send(target, `${OUTCOME_TEXT[decision.outcome]}（审批 ${id.slice(0, 8)}）`);
-    }
-    return decision;
+    const label = request?.arguments?.command || request?.name || 'tool';
+    await send(target, `${HEADLESS_DENIED}：${String(label).slice(0, 300)}`);
+    return { approved: false, reason: 'Needs human approval, which a Feishu one-shot run cannot ask for.', outcome: 'headless' };
   };
 
   const runJob = async ({ key, message, target, signal }) => {
@@ -165,7 +138,7 @@ export function createFeishuBridge({
         signal,
         onEvent,
         sessionAllowStore: allowStores.get(session.id),
-        requestToolApproval: (request) => askApproval({ key, target, requesterId: message.senderId, request, signal }),
+        requestToolApproval: (request) => askApproval({ target, request, signal }),
       });
     } catch (error) {
       if (signal.aborted) {
@@ -188,13 +161,12 @@ export function createFeishuBridge({
   const statusText = (key) => {
     const binding = store.getFeishuBinding(key);
     const lane = queue.status(key);
-    const pending = broker.pendingFor(key);
     return [
       `会话 key：\`${key}\``,
       `Codemini 会话：${binding ? `\`${binding.sessionId}\`` : '（尚未创建）'}`,
       `项目目录：\`${binding?.projectDir || feishu.project_dir}\``,
       `模式：${feishu.mode}，审批：${feishu.approval_mode}`,
-      `状态：${lane.running ? '运行中' : '空闲'}，排队 ${lane.queued} 条${pending.length ? `，待审批 ${pending.length} 个` : ''}`,
+      `状态：${lane.running ? '运行中' : '空闲'}，排队 ${lane.queued} 条`,
       binding ? `上次活跃：${binding.lastActiveAt}（空闲 ${feishu.idle_reset_hours} 小时后自动换新会话）` : '',
     ].filter(Boolean).join('\n');
   };
@@ -206,29 +178,20 @@ export function createFeishuBridge({
       case 'status':
         return send(target, statusText(key));
       case 'stop': {
-        const denied = broker.cancel(key);
         const stopped = queue.abort(key);
         const cleared = queue.clear(key);
-        return send(target, stopped || cleared || denied
-          ? `已停止${stopped ? '当前任务' : ''}${cleared ? `，清掉排队 ${cleared} 条` : ''}${denied ? `，拒绝待审批 ${denied} 个` : ''}。`
+        return send(target, stopped || cleared
+          ? `已停止${stopped ? '当前任务' : ''}${cleared ? `，清掉排队 ${cleared} 条` : ''}。`
           : '当前没有在跑的任务。');
       }
       case 'new': {
-        broker.cancel(key);
         queue.abort(key);
         queue.clear(key);
         const session = await newSessionFor(key, message.chatId);
         return send(target, `已开启新会话 \`${session.id}\`。`);
       }
-      default: {
-        const decision = { y: 'once', always: 'always', n: 'reject' }[control.name];
-        const pending = broker.pendingFor(key);
-        const entry = control.arg ? pending.find((item) => item.id.startsWith(control.arg)) : pending[0];
-        if (!entry) return send(target, '没有待处理的审批。');
-        const result = broker.decide(entry.id, decision, message.senderId);
-        if (!result.ok) return send(target, result.code === 'NOT_ALLOWED' ? '你没有审批权限。' : '审批已失效。');
+      default:
         return undefined;
-      }
     }
   };
 
@@ -238,33 +201,13 @@ export function createFeishuBridge({
     return promise;
   };
 
-  /** Inbound message handler. Never waits for an agent run. */
-  const handleMessage = async (message) => {
-    if (stopping || !message || message.senderType === 'bot') return { ignored: 'bot' };
-    if (!store.markFeishuMessageSeen(message.messageId, now())) return { ignored: 'duplicate' };
-    const text = String(message.text || '').trim();
-    if (message.chatType === 'group' && feishu.require_mention && !message.mentionedBot) return { ignored: 'no-mention' };
-    const key = feishuSessionKey(message, { threadSessions: feishu.thread_sessions });
-    const target = { chatId: message.chatId, replyTo: message.messageId, inThread: key.includes(':thread:') };
-    if (!isAuthorized(message)) {
-      log.warn?.(`[feishu] unauthorized ${message.senderId} in ${message.chatId}`);
-      await send(target, `未授权。请让管理员把你的 open_id \`${message.senderId}\` 加进 feishu.allow_users${message.chatType === 'group' ? `，或把本群 \`${message.chatId}\` 加进 feishu.allow_chats` : ''}。`);
-      return { ignored: 'unauthorized' };
-    }
-    if (!text) return { ignored: 'empty' };
-    return dispatch({ key, message: { ...message, text }, target });
-  };
-
   const dispatch = async ({ key, message, target }) => {
     const control = parseControl(message.text);
     if (control) {
       await handleControl(control, { key, message, target });
       return { control: control.name, key };
     }
-    if (queue.status(key).running && message.messageId) {
-      Promise.resolve(transport.addReaction?.({ messageId: message.messageId, emoji: 'OneSecond' })).catch(() => {});
-    }
-    const job = queue.enqueue(key, (signal) => runJob({ key, message, target, signal }), { messageId: message.messageId })
+    const job = queue.enqueue(key, (signal) => runJob({ key, message, target, signal }))
       .catch((error) => {
         log.error?.(`[feishu] job failed: ${error?.message || error}`);
         return { error };
@@ -273,24 +216,14 @@ export function createFeishuBridge({
     return { queued: true, key, job };
   };
 
-  /** Local entry for `codemini feishu run`: trusted caller, no auth/mention/dedupe. */
+  /** Entry for `codemini feishu run`: the caller is trusted, so no auth or dedupe. */
   const submitLocal = ({ key, text, chatId = '' }) => {
-    const parsed = /^(p2p|group):([^:]+)(?::thread:(.+))?$/.exec(key);
+    const parsed = parseFeishuKey(key);
     if (!parsed) throw new Error(`Invalid Feishu key: ${key} (use p2p:<open_id> or group:<chat_id>[:thread:<id>])`);
     const boundChat = store.getFeishuBinding(key)?.chatId || '';
-    const resolvedChat = chatId || boundChat || (parsed[1] === 'group' ? parsed[2] : '');
-    const message = { messageId: '', chatId: resolvedChat, chatType: parsed[1], senderId: 'local-cli', text: String(text || '').trim() };
-    return dispatch({ key, message, target: { chatId: resolvedChat, replyTo: '', inThread: Boolean(parsed[3]) } });
-  };
-
-  /** Card button handler. Resolves approvals directly, independent of the queue. */
-  const handleCardAction = async (action) => {
-    const value = action?.value || {};
-    if (value.kind !== APPROVAL_ACTION_KIND) return undefined;
-    const result = broker.decide(value.approvalId, value.decision, action.operatorId);
-    if (result.ok) return { toast: OUTCOME_TEXT[value.decision] };
-    if (result.code === 'NOT_ALLOWED') return { toast: '你没有审批权限' };
-    return { toast: '审批已失效' };
+    const resolvedChat = chatId || boundChat || (parsed.kind === 'group' ? parsed.id : '');
+    const message = { chatId: resolvedChat, chatType: parsed.kind, senderId: 'local-cli', text: String(text || '').trim() };
+    return dispatch({ key, message, target: { chatId: resolvedChat } });
   };
 
   const idle = async () => {
@@ -300,25 +233,17 @@ export function createFeishuBridge({
   };
 
   return {
-    handleMessage,
-    handleCardAction,
     submitLocal,
-    status: (key) => ({ ...queue.status(key), pendingApprovals: broker.pendingFor(key).length, binding: store.getFeishuBinding(key) }),
+    status: (key) => ({ ...queue.status(key), binding: store.getFeishuBinding(key) }),
     allowStoreFor: (sessionId) => allowStores.get(sessionId) || null,
-    async start() {
-      await transport.start({ onMessage: handleMessage, onCardAction: handleCardAction });
-    },
     /** Wait until every queued job and reply has finished (tests, shutdown). */
     idle,
     async stop({ graceMs = 10000 } = {}) {
-      stopping = true;
-      broker.cancel(null, 'stopped');
       for (const key of queue.keys()) { queue.clear(key); queue.abort(key); }
       let timer;
       await Promise.race([idle(), new Promise((resolve) => { timer = setTimer(resolve, graceMs); })]);
       clearTimer(timer);
       await runner.close?.().catch(() => {});
-      await transport.stop().catch(() => {});
     },
   };
 }
