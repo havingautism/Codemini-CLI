@@ -100,6 +100,7 @@ Or choose a project and port explicitly:
 
 ```bash
 codemini web --project . --port 3456
+codemini --web --host 0.0.0.0 --no-open
 ```
 
 ### Beyond Code: Automated Tasks
@@ -204,7 +205,7 @@ codemini --web
 
 The Web UI includes concurrent sessions, file browsing and previews, Git changes, a real PTY terminal, syntax-highlighted code, Deep Research, Scrapbook, resource management, skills, hooks, MCP, Souls, memories, and settings.
 
-Useful Web UI flags include `--port`, `--project`, `--session`, `--model`, and `--no-open`. The server binds `127.0.0.1` by default; pass `--host 0.0.0.0` to expose it on the LAN (no auth — do this only on trusted networks).
+Useful Web UI flags include `--port`, `--project`, `--session`, `--model`, `--no-open`, and `--host`. The server binds `127.0.0.1` by default. On a trusted network, pass `--host 0.0.0.0` (or just `--host`) to accept connections from other machines, then open a printed Network login URL. The Web UI is token-protected; anyone who has the token and can reach the port can run shell commands and edit files.
 
 ### Memory, Reflect & Dream
 
@@ -322,6 +323,7 @@ codemini --web
 
 ```bash
 codemini web --project . --port 3456
+codemini --web --host 0.0.0.0 --no-open
 ```
 
 ### 不止写代码：自动化任务
@@ -425,7 +427,7 @@ codemini --web
 
 Web UI 包含并发会话、文件浏览与预览、Git 变更、真实 PTY 终端、代码语法高亮、Deep Research、Scrapbook、资源管理、Skills、Hooks、MCP、Souls、Memory 与设置。
 
-常用 Web UI 参数包括 `--port`、`--project`、`--session`、`--model` 和 `--no-open`。服务器默认绑定 `127.0.0.1`；传入 `--host 0.0.0.0` 可暴露到局域网（无鉴权，仅限可信网络）。
+常用 Web UI 参数包括 `--port`、`--project`、`--session`、`--model`、`--no-open` 和 `--host`。服务器默认绑定 `127.0.0.1`。在可信网络上，传入 `--host 0.0.0.0`（或只写 `--host`）即可让其他电脑访问，然后打开打印出的 Network 登录链接。Web UI 有登录 token 保护；但持有 token 并能访问该端口的人可以执行 shell 命令并编辑文件。
 
 ### Memory、Reflect 与 Dream
 

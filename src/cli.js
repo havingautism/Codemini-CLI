@@ -17,8 +17,8 @@ Usage:
   codemini run <task> [--model <name>] [--fast] [--approval review|auto|full-access]
   codemini run --harness <role> <task> [--model <name>] [--fast]
   codemini run --pipeline <task> [--model <name>] [--fast]
-  codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open]
-  codemini --web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open]
+  codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host [addr]]
+  codemini --web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host [addr]]
   codemini config set|get|list <key> [value]
   codemini harness replay <episode-id>
   codemini harness metrics [--limit <n>]
