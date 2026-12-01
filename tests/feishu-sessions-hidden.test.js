@@ -10,6 +10,7 @@ import { createFeishuBridge } from '../src/core/feishu/bridge.js';
 import { normalizeFeishuConfig } from '../src/core/feishu/config.js';
 import { listFeishuSessions, getFeishuBinding } from '../src/core/feishu/store.js';
 import { getSessionSidebarSnapshot, searchSessionSidebar } from '../codemini-web/lib/session-pages.js';
+import { reviewSessionMemory } from '../src/core/memory-session-review.js';
 
 async function isolated(t) {
   closeSqliteDatabasesForTests();
@@ -129,4 +130,13 @@ test('deleting a Feishu session forgets it', async (t) => {
   const feishuId = await feishuRun(t, project, 'p2p:ou_bruce', 'temp');
   await deleteSession(feishuId);
   assert.deepEqual(listFeishuSessions(), []);
+});
+
+test('background memory review never reads a Feishu session', async (t) => {
+  const { project } = await isolated(t);
+  const feishuId = await feishuRun(t, project, 'p2p:ou_bruce', 'remember that I like tabs');
+  const config = { memory: { enabled: true, writeback: { enabled: true }, background_review: { enabled: true } } };
+  assert.deepEqual(await reviewSessionMemory({ sessionId: feishuId, config }), { skipped: true, reason: 'feishu-session' });
+  const mine = await userSession(project, 'short');
+  assert.equal((await reviewSessionMemory({ sessionId: mine.id, config })).reason, 'insufficient-conversation');
 });
