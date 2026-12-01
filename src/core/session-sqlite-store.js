@@ -110,9 +110,17 @@ export function loadSessionFromSqlite(sessionId) {
   };
 }
 
-export function listSessionsFromSqlite(limit = 30, { includeEmpty = false } = {}) {
+const NOT_FEISHU = 's.id NOT IN (SELECT session_id FROM feishu_sessions)';
+
+/** Sessions created for a Feishu key are driven by an outside bot, not the user's own work. */
+export function isFeishuSessionInSqlite(sessionId) {
+  return Boolean(getGlobalDatabase().prepare('SELECT 1 FROM feishu_sessions WHERE session_id = ?').get(String(sessionId || '')));
+}
+
+export function listSessionsFromSqlite(limit = 30, { includeEmpty = false, includeFeishu = false } = {}) {
   const db = getGlobalDatabase();
-  const where = includeEmpty ? '' : 'WHERE s.message_count > 0';
+  const filters = [...(includeEmpty ? [] : ['s.message_count > 0']), ...(includeFeishu ? [] : [NOT_FEISHU])];
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
   return db.prepare(`
     WITH page AS MATERIALIZED (
       SELECT * FROM sessions s ${where} ORDER BY s.updated_at DESC LIMIT ?
@@ -137,7 +145,7 @@ export function listSessionsFromSqlite(limit = 30, { includeEmpty = false } = {}
 }
 
 export function sessionProjectDirsFromSqlite() {
-  return getGlobalDatabase().prepare(`SELECT DISTINCT project_dir FROM sessions WHERE message_count > 0
+  return getGlobalDatabase().prepare(`SELECT DISTINCT s.project_dir FROM sessions s WHERE s.message_count > 0 AND ${NOT_FEISHU}
     UNION SELECT s.project_dir FROM scheduled_task_runs r JOIN sessions s ON s.id=r.session_id`).all().map((row) => row.project_dir);
 }
 
@@ -145,7 +153,7 @@ export function listSessionPageFromSqlite({ projectDirs, limit = 10, cursor = nu
   if (!projectDirs.length) return { sessions: [], hasMore: false, nextCursor: null };
   const db = getGlobalDatabase();
   const count = Math.max(1, Math.min(100, Math.floor(limit)));
-  const conditions = ['(s.message_count > 0 OR s.id IN (SELECT session_id FROM scheduled_task_runs))', `s.project_dir IN (${projectDirs.map(() => '?').join(',')})`];
+  const conditions = ['(s.message_count > 0 OR s.id IN (SELECT session_id FROM scheduled_task_runs))', NOT_FEISHU, `s.project_dir IN (${projectDirs.map(() => '?').join(',')})`];
   const params = [...projectDirs];
   const searchContent = Array.from(searchQuery).length >= 3;
   if (searchQuery) {
@@ -195,6 +203,7 @@ export function deleteSessionFromSqlite(sessionId) {
   forgetSessionMessageRefs(sessionId);
   const result = getGlobalDatabase().prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
   getGlobalDatabase().prepare('DELETE FROM runtime_status WHERE session_id = ?').run(sessionId);
+  getGlobalDatabase().prepare('DELETE FROM feishu_sessions WHERE session_id = ?').run(sessionId);
   return Number(result.changes || 0) > 0;
 }
 

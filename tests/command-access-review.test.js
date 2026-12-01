@@ -118,12 +118,12 @@ test('agent networking reviews final arguments and grants only the reviewed invo
   await runAgentLoop({ systemPrompt: 'test', userPrompt: 'test', model: 'test', config: offlineSandbox, approvalMode: 'review', skipAnalysisNudge: true,
     toolDefinitions: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { command: { type: 'string' }, network_access: { type: 'boolean' } } } } }],
     toolHandlers: { run: async (args, context) => { grants.push({ args, granted: context.networkAccessApproved }); return { ok: true }; } },
-    evaluateCommand: async ({ command }) => { evaluations++; assert.equal(command, 'echo network'); return allow(); },
+    evaluateCommand: async ({ command }) => { evaluations++; assert.equal(command, 'custom-inspect network'); return allow(); },
     requestToolApproval: async ({ arguments: args }) => {
       if (args.capability) humanNetworkApprovals++;
       return { approved: true };
     },
-    requestCompletion: async () => ++requests < 3 ? { toolCalls: [{ id: `call-${requests}`, name: 'run', arguments: JSON.stringify({ command: requests === 1 ? 'echo network' : 'echo offline', network_access: requests === 1 }) }] } : { text: 'done' },
+    requestCompletion: async () => ++requests < 3 ? { toolCalls: [{ id: `call-${requests}`, name: 'run', arguments: JSON.stringify({ command: requests === 1 ? 'custom-inspect network' : 'custom-inspect offline', network_access: requests === 1 }) }] } : { text: 'done' },
   });
   // Permission already asks for these unknown commands. Approving the first call
   // (which requested network_access) grants network without a second LLM review.

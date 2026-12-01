@@ -60,7 +60,7 @@ export function createRuntimeRunner({ baseConfig, feishu, createRuntime = create
       signal?.addEventListener('abort', abort, { once: true });
       try {
         if (signal?.aborted) return { type: 'assistant', text: '', aborted: true };
-        const result = await entry.runtime.submitMessage({ text }, onEvent);
+        const result = await entry.runtime.submitMessage({ text, abortSignal: signal }, onEvent);
         return { type: result?.type || 'assistant', text: String(result?.text || ''), aborted: Boolean(result?.aborted || signal?.aborted) };
       } catch (error) {
         await release(session.id);

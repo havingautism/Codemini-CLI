@@ -1084,7 +1084,7 @@ export async function createSoul({ name, content, category = "daily" }) {
     headers: JSON_HEADERS,
     body: JSON.stringify({ name, content, category })
   });
-  return res.json();
+  return readJsonOrThrow(res);
 }
 
 export async function updateSoulContent(name, content) {
@@ -1093,14 +1093,14 @@ export async function updateSoulContent(name, content) {
     headers: JSON_HEADERS,
     body: JSON.stringify({ content })
   });
-  return res.json();
+  return readJsonOrThrow(res);
 }
 
 export async function deleteSoul(name) {
   const res = await api(`/api/souls/${encodeURIComponent(name)}`, {
     method: 'DELETE'
   });
-  return res.json();
+  return readJsonOrThrow(res);
 }
 
 export async function activateSoul(name, category) {

@@ -10,7 +10,7 @@ import { decodeSessionCursor, getSessionGroupPage, getSessionSidebarSnapshot, se
 import { modelConnectionChanged, validateModelConnection, validatePresetConnection, validateWebConfigValue } from './shared/web-config-policy.js';
 import gatewayCatalog from './shared/gateway-provider-catalog.json' with { type: 'json' };
 import { DOCUMENT_EXTENSIONS, SCRAPBOOK_TEXT_EXTENSIONS } from './shared/document-formats.js';
-import { createWebSecurity, publicConfig, isSecretConfigKey, assertConfigPath, assertWebConfigWritable } from './lib/web-security.js';
+import { createWebSecurity, publicConfig, isSecretConfigKey, assertConfigPath, assertWebConfigWritable, formatWebStartupBanner, parseAllowedHostList } from './lib/web-security.js';
 import { createWindowsSandboxSetup } from './lib/windows-sandbox-setup.js';
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -647,9 +647,20 @@ function getConfigStatus(config) {
   };
 }
 
-export function parseArgs(argv) {
+function withDefaultHostValue(argv) {
+  const args = argv.slice();
+  for (let i = 2; i < args.length; i++) {
+    // Bare `--host` means bind every interface.
+    if (args[i] === "--host" && (args[i + 1] === undefined || args[i + 1].startsWith("-"))) {
+      args.splice(i + 1, 0, "0.0.0.0");
+    }
+  }
+  return args;
+}
+
+export function parseArgs(argv, env = process.env) {
   const { values } = parseNodeArgs({
-    args: argv.slice(2),
+    args: withDefaultHostValue(argv).slice(2),
     allowNegative: true,
     options: {
       port: { type: "string", short: "p" },
@@ -658,16 +669,22 @@ export function parseArgs(argv) {
       project: { type: "string", short: "d" },
       open: { type: "boolean", default: true },
       host: { type: "string" },
+      "allowed-host": { type: "string", multiple: true },
     },
   });
+  const allowedHosts = parseAllowedHostList([
+    values["allowed-host"],
+    env?.CODEMINI_WEB_ALLOWED_HOSTS,
+  ]).map((entry) => entry.raw);
   return {
     port: Number.parseInt(values.port, 10) || 3210,
     session: values.session,
     model: values.model,
     project: values.project,
     open: values.open,
-    // Local-only by default; pass --host 0.0.0.0 to expose on the LAN.
+    // Local-only by default; pass --host or --host 0.0.0.0 to expose on the LAN.
     host: String(values.host || "127.0.0.1").trim() || "127.0.0.1",
+    allowedHosts,
   };
 }
 
@@ -1055,12 +1072,22 @@ export function createWebRuntimeApi({
       createSession: createStoredSession,
       isSessionDisplayEmpty,
     });
-  const submitOperation = (sessionId, invoke) =>
-    pool.submit(sessionId, (bridge) =>
-      typeof bridge.runPooled === "function"
+  // The pool runs the operation synchronously when a slot is free. Surface a
+  // bridge-level rejection (BUSY) instead of answering 202 for a prompt that
+  // will never run. Queued operations report a rejection as submit:rejected.
+  const submitOperation = (sessionId, invoke) => {
+    let inner;
+    const accepted = pool.submit(sessionId, (bridge) => {
+      inner = typeof bridge.runPooled === "function"
         ? bridge.runPooled(() => invoke(bridge))
-        : invoke(bridge),
-    );
+        : invoke(bridge);
+      return inner;
+    });
+    if (accepted?.accepted && inner && typeof inner === "object" && inner.accepted === false) {
+      return { ...inner, accepted: false, code: inner.code || "BUSY" };
+    }
+    return accepted;
+  };
   const resumeOperation = (sessionId, invoke) =>
     pool.resume(sessionId, (bridge) => {
       const start = () => invoke(bridge);
@@ -2714,7 +2741,7 @@ export async function buildRuntimeForSession({ sessionId, model, projectDir }) {
 async function main() {
   const args = parseArgs(process.argv);
   const startupConfig = await loadConfig();
-  const webSecurity = await createWebSecurity({ directory: getBaseConfigDir(), host: args.host, port: args.port, terminalEnabled: startupConfig.webui?.terminal_enabled === true, devOrigin: process.env.CODEMINI_DEV_ORIGIN || "" });
+  const webSecurity = await createWebSecurity({ directory: getBaseConfigDir(), host: args.host, port: args.port, terminalEnabled: startupConfig.webui?.terminal_enabled === true, devOrigin: process.env.CODEMINI_DEV_ORIGIN || "", allowedHosts: args.allowedHosts });
   const windowsSandboxSetup = createWindowsSandboxSetup({ host: args.host });
   const readGitInfoAsync = createGitInfoReader();
 
@@ -2773,13 +2800,6 @@ async function main() {
       const sessionBridge = new RuntimeBridge(runtime, {
         sessionId,
         onEvent: (event) => {
-          if (event?.type === "session:forked") {
-            const previousId = String(event.previousSessionId || "").trim();
-            const nextId = String(event.nextSessionId || "").trim();
-            if (previousId && nextId && previousId !== nextId) {
-              pool.rekeySession(previousId, nextId);
-            }
-          }
           eventBroker.publish(event);
         },
         onLifecycle: (lifecycle) => {
@@ -4460,6 +4480,25 @@ async function main() {
       return;
 
   }));
+  const SOUL_ERROR_STATUS = {
+    soul_exists: 409,
+    soul_builtin_conflict: 409,
+    soul_builtin_readonly: 403,
+    soul_not_found: 404,
+    soul_content_missing: 400,
+  };
+  const soulErrorResponse = (res, err) => {
+    const code = typeof err?.code === "string" && err.code.startsWith("soul_") ? err.code : "";
+    const status = SOUL_ERROR_STATUS[code] || (code.startsWith("soul_name_") ? 400 : 500);
+    jsonResponse(res, { error: true, message: err?.message || String(err), ...(code ? { code } : {}) }, status);
+  };
+  const decodeSoulName = (raw) => {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return "";
+    }
+  };
   routes.get("/api/souls", nodeRoute(async (req, res, url) => {
       try {
         const config = await loadConfig();
@@ -4476,10 +4515,14 @@ async function main() {
         content: soulContent,
         category,
       } = await readBody(req);
-      if (!rawName || !soulContent) {
+      if (!String(rawName || "").trim() || !String(soulContent || "").trim()) {
         jsonResponse(
           res,
-          { error: true, message: "Missing name or content" },
+          {
+            error: true,
+            code: String(rawName || "").trim() ? "soul_content_missing" : "soul_name_empty",
+            message: "Missing name or content",
+          },
           400,
         );
         return;
@@ -4490,10 +4533,7 @@ async function main() {
           await createSoul({ name: rawName, content: soulContent, category }),
         );
       } catch (err) {
-        const status = /conflict|already exists|Invalid/i.test(err.message)
-          ? 409
-          : 500;
-        jsonResponse(res, { error: true, message: err.message }, status);
+        soulErrorResponse(res, err);
       }
       return;
 
@@ -4528,7 +4568,7 @@ async function main() {
           name: soul.name,
         });
       } catch (err) {
-        jsonResponse(res, { error: true, message: err.message }, 500);
+        soulErrorResponse(res, err);
       }
       return;
 
@@ -5607,7 +5647,7 @@ async function main() {
       url.pathname.startsWith("/api/souls/") &&
       url.pathname.endsWith("/content")
     ) {
-      const sname = decodeURIComponent(
+      const sname = decodeSoulName(
         url.pathname.slice("/api/souls/".length, -"/content".length),
       );
       try {
@@ -5615,7 +5655,7 @@ async function main() {
           preferCategory: url.searchParams.get("category") || "",
         }));
       } catch (err) {
-        jsonResponse(res, { error: true, message: err.message }, 500);
+        soulErrorResponse(res, err);
       }
       return;
     }
@@ -5625,20 +5665,19 @@ async function main() {
       url.pathname.startsWith("/api/souls/") &&
       url.pathname.endsWith("/content")
     ) {
-      const sname = decodeURIComponent(
+      const sname = decodeSoulName(
         url.pathname.slice("/api/souls/".length, -"/content".length),
       );
       const { content: soulContent } = await readBody(req);
       try {
         jsonResponse(res, await updateSoulContent(sname, soulContent));
       } catch (err) {
-        const status = /not found/i.test(err.message) ? 404 : 500;
-        jsonResponse(res, { error: true, message: err.message }, status);
+        soulErrorResponse(res, err);
       }
       return;
     }
     if (req.method === "DELETE" && url.pathname.startsWith("/api/souls/")) {
-      const sname = decodeURIComponent(
+      const sname = decodeSoulName(
         url.pathname.slice("/api/souls/".length),
       );
       try {
@@ -5658,12 +5697,7 @@ async function main() {
         await pool.reloadConfig();
         jsonResponse(res, { ok: true });
       } catch (err) {
-        const status = /Cannot delete/i.test(err.message)
-          ? 403
-          : /not found/i.test(err.message)
-            ? 404
-            : 500;
-        jsonResponse(res, { error: true, message: err.message }, status);
+        soulErrorResponse(res, err);
       }
       return;
     }
@@ -5683,15 +5717,22 @@ async function main() {
   const server = serve(
     { fetch: app.fetch, port: args.port, hostname: args.host, overrideGlobalObjects: false },
     () => {
-    const displayHost = args.host === "0.0.0.0" ? "localhost" : args.host;
-    console.log(
-      `\n  Codemini Web UI\n  http://${displayHost}:${args.port}\n  Project: ${currentProjectDir}\n  Login token file: ${webSecurity.tokenPath}\n`,
-    );
+    const startup = formatWebStartupBanner({
+      host: args.host,
+      port: args.port,
+      projectDir: currentProjectDir,
+      tokenPath: webSecurity.tokenPath,
+      token: "",
+      skipLoginInstructions: true,
+      allowedHosts: args.allowedHosts,
+    });
+    console.log(startup.text);
     if (!process.env.CODEMINI_DEV_ORIGIN) {
-      console.log(webSecurity.loginInstructions(`http://${displayHost}:${args.port}`) + "\n");
+      console.log(webSecurity.loginInstructions(startup.origins) + "\n");
     }
     process.send?.({ type: "web:ready", tokenPath: webSecurity.tokenPath });
-    if (!args.open) return;
+    // Skip auto-open on non-loopback binds; xdg-open would fail or be useless on a headless server.
+    if (!args.open || !startup.shouldAutoOpen) return;
     const openCmd =
       process.platform === "darwin"
         ? "open"
@@ -5699,7 +5740,7 @@ async function main() {
           ? "start"
           : "xdg-open";
     import("node:child_process").then(({ exec }) => {
-      exec(`${openCmd} http://localhost:${args.port}`, (err) => {
+      exec(`${openCmd} ${startup.openUrl}`, (err) => {
         if (err) console.log("  Could not auto-open browser.");
       });
     });

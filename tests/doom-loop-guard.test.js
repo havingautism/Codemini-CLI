@@ -73,15 +73,13 @@ test('headless: a second doom loop in the same run ends the loop', async () => {
   assert.match(result.text, /Stopped: probe/);
 });
 
-test('full_access still asks for doom_loop when a person can answer', async () => {
-  const asked = [];
+test('full_access blocks repeated calls without opening a confirmation', async () => {
   const runs = [];
   await loop({
-    runs, approvalMode: 'full_access', requestToolApproval: async (req) => { asked.push(req); return { approved: true }; },
+    runs, approvalMode: 'full_access', requestToolApproval: async () => assert.fail('no confirmation expected'),
     responses: [probe('1'), probe('2'), probe('3')],
   });
-  assert.deepEqual(runs, ['x', 'x', 'x']);
-  assert.equal(asked.filter((r) => r.approvalDetails?.doomLoop).length, 1);
+  assert.deepEqual(runs, ['x', 'x']);
 });
 
 test('interactive: approving runs the call and resets the streak', async () => {

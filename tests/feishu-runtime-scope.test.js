@@ -23,7 +23,7 @@ function mockGateway() {
     const lastText = typeof last?.content === 'string' ? last.content : JSON.stringify(last?.content || '');
     const wantsTool = Array.isArray(body.tools) && body.tools.length && last?.role === 'user' && /first|other chat|again/.test(lastText);
     const stream = wantsTool
-      ? sse({ tool_calls: [{ index: 0, id: `call-${++callId}`, type: 'function', function: { name: shellTool, arguments: JSON.stringify({ command: 'echo feishu-scope' }) } }] }) + sse({}, 'tool_calls')
+      ? sse({ tool_calls: [{ index: 0, id: `call-${++callId}`, type: 'function', function: { name: shellTool, arguments: JSON.stringify({ command: 'node -e "console.log(1)"' }) } }] }) + sse({}, 'tool_calls')
       : sse({ content: 'done' }) + sse({}, 'stop');
     if (body.stream === false) return Response.json({ choices: [{ message: { content: 'done' } }] });
     return new Response(`${stream}data: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });

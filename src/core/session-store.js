@@ -834,9 +834,10 @@ export async function resolveSession(sessionId) {
   return createSession();
 }
 
-export async function listSessions(limit = 30, { includeEmpty = false } = {}) {
+/** Feishu sessions are left out unless `includeFeishu` is set. */
+export async function listSessions(limit = 30, { includeEmpty = false, includeFeishu = false } = {}) {
   await importLegacySessions();
-  return listSessionsFromSqlite(limit, { includeEmpty });
+  return listSessionsFromSqlite(limit, { includeEmpty, includeFeishu });
 }
 
 export async function deleteSession(sessionId) {

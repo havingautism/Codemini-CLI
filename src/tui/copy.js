@@ -30,7 +30,7 @@ const EN = {
   settingSoul: 'Persona',
   settingValues: {
     coding: 'Coding', daily: 'Daily', crew: 'Crew', workspace: 'Default workspace', cwd: 'Current directory', off: 'Off', auto: 'Auto', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
-    review: 'Review', full_access: 'Full access', 'read-only': 'Read only', 'workspace-write': 'Workspace write', 'danger-full-access': 'Full system access',
+    review: 'Review', full_access: 'No review', 'read-only': 'Read only', 'workspace-write': 'Workspace write', 'danger-full-access': 'Full system access',
     on: 'On'
   },
   modelLabel: 'MODEL',
@@ -48,7 +48,6 @@ const EN = {
   sending: 'Sending…',
   stopping: 'Stopping…',
   stopped: 'Stopped',
-  continuedInNewSession: 'Stopped — continued in a new conversation',
   queued: (count) => `${count} queued`,
   queueTitle: 'Queued',
   queueJump: '· Ctrl+Enter to jump the queue',
@@ -172,7 +171,7 @@ const ZH = {
   settingSoul: '人格',
   settingValues: {
     coding: '编码', daily: '日常', crew: '协作组', workspace: '默认 Workspace', cwd: '当前目录', off: '关闭', auto: '自动', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
-    review: '逐项审批', full_access: '完全放行', 'read-only': '只读', 'workspace-write': '工作区写入', 'danger-full-access': '完整系统权限',
+    review: '审阅', full_access: '无审阅', 'read-only': '只读', 'workspace-write': '工作区写入', 'danger-full-access': '完整系统权限',
     on: '开启'
   },
   modelLabel: '模型',
@@ -190,7 +189,6 @@ const ZH = {
   sending: '正在发送…',
   stopping: '正在停止…',
   stopped: '已停止',
-  continuedInNewSession: '已停止，已在新会话中继续',
   queued: (count) => `队列中 ${count} 条`,
   queueTitle: '待发送',
   queueJump: '· Ctrl+Enter 插队',

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getShellSystemPrompt, getWindowsSandboxHttpGuidance, resolveShellContext } from './shell-profile.js';
+import { getPowerShellVersionPrompt, getShellSystemPrompt, getWindowsSandboxHttpGuidance, resolveShellContext } from './shell-profile.js';
 import { describeOsSandbox, requiresSandboxNetworkGrant } from './sandbox-policy.js';
 import { getSearchFewShotBlock, getWebToolGuidance } from './provider/search-tool-registry.js';
 
@@ -87,6 +87,7 @@ function findGitRoot(cwd) {
 function getEnvBlock(cwd = process.cwd(), config = {}, platform = process.platform) {
   const isGitRepo = Boolean(findGitRoot(cwd));
   const context = resolveShellContext(config, { cwd, platform });
+  const powerShellVersion = getPowerShellVersionPrompt(context, config);
   const osConfine = context.sandbox.backend === 'os';
   const sandboxLabel = osConfine
     ? `${context.sandbox.mode} (${describeOsSandbox(platform)})`
@@ -102,7 +103,7 @@ function getEnvBlock(cwd = process.cwd(), config = {}, platform = process.platfo
 Working directory: ${cwd}
 Is directory a git repo: ${isGitRepo ? 'Yes' : 'No'}
 Platform: ${context.commandPlatform}
-Shell: ${context.shell || 'unknown'}
+Shell: ${context.shell || 'unknown'}${powerShellVersion ? `\n${powerShellVersion}` : ''}
 Network: ${network}
 Sandbox: ${sandboxLabel}
 </environment>`;

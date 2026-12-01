@@ -1965,16 +1965,16 @@ async function prepareDeleteTarget(root, args, config = {}) {
     );
   }
   const resolvedTarget = await resolveInWorkspace(root, rawPath, config);
-  if (realRoots.some((realRoot) => resolvedTarget === realRoot)) {
-    throw new Error(
-      "delete requires a path inside the workspace or allowed paths, not an allowed root",
-    );
-  }
-
   const stat = await fs.lstat(originalTarget).catch((error) => {
     if (error?.code === "ENOENT") throw new Error(`delete target not found: ${rawPath}`);
     throw error;
   });
+  const realTarget = await fs.realpath(resolvedTarget);
+  if (realRoots.some((realRoot) => realTarget === realRoot)) {
+    throw new Error(
+      "delete requires a path inside the workspace or allowed paths, not an allowed root",
+    );
+  }
   const type = stat.isDirectory() ? "directory" : "file";
   const pathInWorkspace = toWorkspaceRelative(root, originalTarget);
   return {
@@ -1983,6 +1983,8 @@ async function prepareDeleteTarget(root, args, config = {}) {
     path: pathInWorkspace,
     name: path.basename(pathInWorkspace),
     type,
+    regularFile: stat.isFile(),
+    workspaceLocal: Boolean(realRoots[0] && isWithinResolvedRoot(realRoots[0], realTarget)),
   };
 }
 
@@ -3929,6 +3931,7 @@ export function getBuiltinTools({
     : config?.runtime?.fileObservations instanceof Map
       ? config.runtime.fileObservations
       : new Map();
+  const createdFiles = new Map();
   const hashFileOrNull = async (target) => {
     try {
       return createHash("sha256").update(await fs.readFile(target)).digest("hex");
@@ -3943,6 +3946,25 @@ export function getBuiltinTools({
   };
   const observeFile = async (target) => {
     fileObservations.set(target, await hashFileOrNull(target));
+  };
+  const wasCreatedHere = async (target) =>
+    createdFiles.has(target) && createdFiles.get(target) === await hashFileOrNull(target);
+  const previewDirectoryDeletion = async (target, relativePath) => {
+    const version = await hashFileOrNull(target);
+    const preview = { entries: 0, generatedFiles: 0, nestedDirectories: 0, links: 0, truncated: false };
+    for await (const entry of await fs.opendir(target)) {
+      if (preview.entries === 8) {
+        preview.truncated = true;
+        break;
+      }
+      preview.entries += 1;
+      if (entry.isDirectory()) preview.nestedDirectories += 1;
+      else if (entry.isSymbolicLink()) preview.links += 1;
+      else if (entry.isFile() && await wasCreatedHere(path.join(target, entry.name))) preview.generatedFiles += 1;
+    }
+    if (version !== await hashFileOrNull(target)) throw createFileConflict(relativePath);
+    fileObservations.set(target, version);
+    return preview;
   };
   const createFileConflict = (relativePath) => {
     const error = new Error(
@@ -4027,7 +4049,17 @@ export function getBuiltinTools({
       await assertObservedVersion(item.target, item.path);
     }
     const result = await mutate(prepared);
-    for (const item of targets) await observeFile(item.target);
+    for (const { target } of targets) {
+      const previous = fileObservations.get(target);
+      const createdHere = createdFiles.has(target) && createdFiles.get(target) === previous;
+      await observeFile(target);
+      const current = fileObservations.get(target);
+      if (result?.ok && current && (createdHere || previous === null || operation === "create")) {
+        createdFiles.set(target, current);
+      } else {
+        createdFiles.delete(target);
+      }
+    }
     if (["edit", "write", "create"].includes(operation)) {
       return addMutationSyntaxNotes(result, targets);
     }
@@ -6065,7 +6097,10 @@ export function getBuiltinTools({
           ),
         });
         if (target.type === "directory") {
-          for (const { absolute } of deletedFiles) fileObservations.delete(absolute);
+          for (const { absolute } of deletedFiles) {
+            fileObservations.delete(absolute);
+            createdFiles.delete(absolute);
+          }
           await refreshProjectFiles(deletedFiles.map(({ relative }) => relative));
         } else if (result?.path) {
           await refreshProjectFile(result.path);
@@ -6079,6 +6114,12 @@ export function getBuiltinTools({
             path: target.path,
             name: target.name,
             type: target.type,
+            regularFile: target.regularFile,
+            workspaceLocal: target.workspaceLocal,
+            createdByToolRuntime: target.regularFile && await wasCreatedHere(target.resolvedTarget),
+            ...(target.type === "directory" && target.workspaceLocal
+              ? { directory: await previewDirectoryDeletion(target.originalTarget, target.path) }
+              : {}),
           };
         },
       },

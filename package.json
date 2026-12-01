@@ -61,6 +61,7 @@
     "souls",
     "templates",
     "README.md",
+    "feishu.md",
     "OPERATIONS.md",
     "deployment.md",
     "DESKTOP.md"
@@ -79,7 +80,6 @@
     "@firecrawl/anydoc": "0.2.5",
     "@hono/node-server": "^2.1.11",
     "@jridgewell/trace-mapping": "^0.3.31",
-    "@larksuiteoapi/node-sdk": "^1.77.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@vscode/ripgrep": "^1.18.0",
     "axios": "^1.21.1",

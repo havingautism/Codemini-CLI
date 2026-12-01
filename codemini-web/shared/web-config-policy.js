@@ -1,5 +1,3 @@
-import { connectionHostFromWsUrl, normalizeFeishuDomain } from '../../src/core/feishu/endpoints.js';
-
 // Keep frontend controls and server-side write permissions aligned.
 export const WEB_CONFIG_INTEGER_LIMITS = Object.freeze({
   'execution.max_steps': Object.freeze({ min: 1, max: 1000 }),
@@ -60,14 +58,13 @@ const WEB_CONFIG_SWITCHES = Object.freeze({
   'sandbox.network': Object.freeze({ values: Object.freeze(['none', 'allow-all']) }),
   'sandbox.powershell_version': Object.freeze({ values: Object.freeze(['auto', '7', '5.1']) }),
   'webui.terminal_enabled': Object.freeze({ type: 'boolean' }),
-  'feishu.insecure_tls': Object.freeze({ type: 'boolean' }),
   'policy.safe_mode': Object.freeze({ type: 'boolean' }),
   'policy.allow_dangerous_commands': Object.freeze({ type: 'boolean' }),
 });
 
 export function isWebConfigReadOnly(key) {
   if (Object.hasOwn(WEB_CONFIG_SWITCHES, key) || key === 'policy.allowed_paths') return false;
-  return /^(policy|sandbox|execution|shell|webui)(\.|$)/.test(key)
+  return /^(policy|sandbox|execution|shell|webui|feishu)(\.|$)/.test(key)
     && key !== 'shell.default'
     && !Object.hasOwn(WEB_CONFIG_INTEGER_LIMITS, key);
 }
@@ -98,16 +95,6 @@ export function validateWebConfigValue(key, value) {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.5 || value > 1) {
       throw new Error(`${key} must be a number between 0.5 and 1`);
     }
-    return;
-  }
-  if (key === 'feishu.domain') {
-    if (typeof value !== 'string') throw new Error('feishu.domain must be a string');
-    if (value.trim()) normalizeFeishuDomain(value);
-    return;
-  }
-  if (key === 'feishu.ws_url') {
-    if (typeof value !== 'string') throw new Error('feishu.ws_url must be a string');
-    if (value.trim()) connectionHostFromWsUrl(value);
     return;
   }
   if (key === 'model.max_output_tokens') {

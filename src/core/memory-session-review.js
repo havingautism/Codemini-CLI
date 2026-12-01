@@ -2,6 +2,7 @@ import { createIdleMaintenanceScheduler } from './idle-maintenance.js';
 import { sha256 } from './crypto-utils.js';
 import { createChatCompletion } from './provider/index.js';
 import { listSessions, loadSession } from './session-store.js';
+import { isFeishuSessionInSqlite } from './session-sqlite-store.js';
 import { captureToInbox, listMemories, listInbox } from './memory-store.js';
 import { createDistillationJudge } from './harness/distillation.js';
 import {
@@ -215,6 +216,9 @@ export async function reviewSessionMemory({ sessionId, config }) {
   ) {
     return { skipped: true, reason: 'disabled' };
   }
+  // Feishu sessions are driven by an outside bot; they never feed the user's memory.
+  // The backlog already skips them via listSessions(); this covers the runtime's own session.
+  if (isFeishuSessionInSqlite(sessionId)) return { skipped: true, reason: 'feishu-session' };
   const session = await loadSession(sessionId);
   const messages = visibleConversationMessages(session);
   if (messages.length < 2) return { skipped: true, reason: 'insufficient-conversation' };

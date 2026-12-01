@@ -5,14 +5,8 @@
  * exceptions). Copying that verbatim would auto-allow `git push` and would be a
  * step backwards from Codemini's previous review default.
  *
- * Instead, when the user has not written a `permission` / `permissions` block,
- * `execution.approval_mode` selects the default ruleset:
- * - review (default): every shell command asks, including git status / ls;
- *   edit / delete / webfetch ask; destructive prefixes (git push, git reset
- *   --hard, sudo) stay deny. Dedicated read tools (read / grep / glob) allow.
- * - auto: also allow inspection and routine shell (npm test, etc.) and edits;
- *   delete still asks; destructive prefixes still deny.
- * - full_access: * allow, with doom_loop / .env still asked.
+ * When there is no explicit permission block, every approval mode uses
+ * these defaults. The caller decides how to handle an `ask`.
  *
  * `execution.mode` (normal / code / crew) is the Daily / Coding / Crew work
  * mode and is not the approval switch.
@@ -123,19 +117,8 @@ function envReadRules() {
 
 /**
  * Baseline used when the user has not set `permission`.
- * `approvalMode` is the legacy execution.approval_mode compatibility switch.
  */
-export function defaultRules({ approvalMode = 'review', planReadOnly = false } = {}) {
-  const mode = String(approvalMode || 'review').toLowerCase().replace(/-/g, '_');
-  if (mode === 'full_access') {
-    return [
-      { action: '*', resource: '*', effect: 'allow' },
-      { action: 'doom_loop', resource: '*', effect: 'ask' },
-      ...envReadRules(),
-      ...(planReadOnly ? [{ action: 'edit', resource: '*', effect: 'deny' }, { action: 'delete', resource: '*', effect: 'deny' }] : []),
-    ];
-  }
-
+export function defaultRules({ planReadOnly = false } = {}) {
   const rules = [
     // Unknown tools (tool_search, skill, tasks, ...) are allowed. Later
     // last-match rules still ask/deny shell, edit, delete, webfetch, etc.
@@ -144,22 +127,15 @@ export function defaultRules({ approvalMode = 'review', planReadOnly = false } =
     ...envReadRules(),
     { action: 'shell', resource: '*', effect: 'ask' },
     ...shellRules(DESTRUCTIVE_SHELL_DENIES, 'deny'),
-    { action: 'edit', resource: '*', effect: mode === 'auto' ? 'allow' : 'ask' },
-    // Delete stays ask even in auto — Codemini has a dedicated delete tool, and
-    // auto-approving directory removal was a review finding.
+    ...shellRules(READONLY_SHELL_ALLOWS_SAFE, 'allow'),
+    ...shellRules(ROUTINE_SHELL_ALLOWS, 'allow'),
+    { action: 'edit', resource: '*', effect: 'ask' },
     { action: 'delete', resource: '*', effect: 'ask' },
     { action: 'webfetch', resource: '*', effect: 'ask' },
     { action: 'websearch', resource: '*', effect: 'allow' },
     { action: 'doom_loop', resource: '*', effect: 'ask' },
     { action: 'external_directory', resource: '*', effect: 'ask' },
   ];
-
-  if (mode === 'auto') {
-    // Inspection and routine commands are allow-listed only in auto.
-    // Review asks for every shell command, including git status / ls.
-    rules.push(...shellRules(READONLY_SHELL_ALLOWS_SAFE, 'allow'));
-    rules.push(...shellRules(ROUTINE_SHELL_ALLOWS, 'allow'));
-  }
 
   if (planReadOnly) {
     rules.push({ action: 'edit', resource: '*', effect: 'deny' });
@@ -171,7 +147,6 @@ export function defaultRules({ approvalMode = 'review', planReadOnly = false } =
 
 export const DEPRECATED_SETTINGS = {
   'execution.always_allow_tools': 'Use permission.<tool> or permission.bash patterns instead. The list is still honoured as a blanket allow for those tool names.',
-  'execution.approval_mode': 'Prefer a permission block. review/auto/full_access still select a default ruleset when permission is unset.',
   'execution.doom_loop': 'Use permission.doom_loop (ask/allow/deny). The old key is still read as a fallback.',
   'policy.command_allowlist': 'No longer used for approval. Write permission.bash allow rules instead.',
   'policy.safe_mode': 'No longer gates command approval. Dangerous-command hard denies and the sandbox still apply.',

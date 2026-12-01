@@ -120,9 +120,6 @@ function getBaselineValue(path, config, fieldsByPath) {
   }
   const field = fieldsByPath.get(path);
   const raw = getNestedValue(config, path);
-  if ((path === "feishu.allow_users" || path === "feishu.allow_chats") && Array.isArray(raw)) {
-    return raw.join(", ");
-  }
   if (field && isSwitchField(field)) {
     if (field.onValue != null) return raw === field.onValue ? field.onValue : field.offValue;
     return raw === true || raw === "true";
@@ -255,9 +252,6 @@ export function ConfigDialog({
   const getValue = (path) => {
     if (path in changes) return changes[path];
     const value = config ? getNestedValue(config, path) : "";
-    if ((path === "feishu.allow_users" || path === "feishu.allow_chats") && Array.isArray(value)) {
-      return value.join(", ");
-    }
     if (Array.isArray(value) || (value && typeof value === "object")) {
       return JSON.stringify(value);
     }

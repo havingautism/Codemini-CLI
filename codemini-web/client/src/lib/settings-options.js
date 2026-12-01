@@ -207,7 +207,6 @@ export function getSettingsOptions(key, context) {
 
 export const SETTINGS_TABS = [
   { id: "connection", labelKey: "gateway" },
-  { id: "feishu", labelKey: "feishu", badge: "Beta" },
   { id: "model", labelKey: "model" },
   { id: "decision", labelKey: "decision" },
   { id: "execution", labelKey: "execution" },

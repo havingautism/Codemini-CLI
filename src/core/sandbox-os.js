@@ -15,6 +15,7 @@ import {
 import { linuxBwrapReady, linuxLandlockReady, resolveSrtWinBinary } from './sandbox-probe.js';
 import { SandboxUnavailableError } from './sandbox-errors.js';
 import { getStoreInstallation, prepareWindowsStorePowerShell } from './windows-store-powershell.js';
+import { probeWindowsPowerShellVersion } from './shell.js';
 
 const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
@@ -199,6 +200,25 @@ export function resolveWindowsSrtBinShell(binShell, powerShellVersion = 'auto') 
   return findWindowsPwsh() || 'powershell';
 }
 
+function selectWindowsSandboxShell(binShell, config) {
+  const requested = normalizeSandboxPowerShellVersion(config?.sandbox?.powershell_version);
+  const hasLegacy = process.platform !== 'win32' || fs.existsSync(windowsPowerShellPath());
+  const preference = requested === '5.1' && !hasLegacy ? 'auto' : requested;
+  const executable = resolveWindowsSrtBinShell(binShell, preference);
+  return { executable, hasLegacy, mayUseStore: executable === 'powershell' && preference !== '5.1' };
+}
+
+export function describeWindowsSandboxPowerShell(config) {
+  const { executable, hasLegacy, mayUseStore } = selectWindowsSandboxShell('powershell', config);
+  if (mayUseStore) {
+    return hasLegacy ? '7 or 5.1 (verify $PSVersionTable.PSVersion)' : '7 (if available)';
+  }
+  if (executable === 'powershell') {
+    return `Windows PowerShell ${probeWindowsPowerShellVersion(windowsPowerShellPath()) || '5.1'}`;
+  }
+  return `PowerShell ${probeWindowsPowerShellVersion(executable) || '7'}`;
+}
+
 function commandForWindowsSandbox(command, binShell) {
   const shellName = path.win32.basename(binShell).toLowerCase().replace(/\.exe$/, '');
   if (!['powershell', 'pwsh'].includes(shellName)) return command;
@@ -370,11 +390,9 @@ export async function wrapShellCommandForSandbox({
     const rawCommand = String(command || '');
     let resolvedShell = binShell || 'bash';
     if (platform === 'win32') {
-      const requested = normalizeSandboxPowerShellVersion(config?.sandbox?.powershell_version);
-      const hasLegacy = process.platform !== 'win32' || fs.existsSync(windowsPowerShellPath());
-      const version = requested === '5.1' && !hasLegacy ? 'auto' : requested;
-      resolvedShell = resolveWindowsSrtBinShell(binShell, version);
-      if (resolvedShell === 'powershell' && version !== '5.1') {
+      const { executable, hasLegacy, mayUseStore } = selectWindowsSandboxShell(binShell, config);
+      resolvedShell = executable;
+      if (mayUseStore) {
         abortSignal?.throwIfAborted();
         const prepareStoreShell = testHooks?.prepareWindowsStorePowerShell ?? prepareWindowsStorePowerShell;
         const installedStoreShell = await prepareStoreShell(policy);

@@ -10,16 +10,22 @@ const WEB_DIST_INDEX = path.join(ROOT_DIR, 'codemini-web', 'dist', 'index.html')
 
 function printWebHelp() {
   console.log(`Usage:
-  codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host <addr>]
-  codemini --web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host <addr>]
+  codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host [addr]] [--allowed-host <name>]
+  codemini --web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host [addr]] [--allowed-host <name>]
 
 Options:
-  --port, -p      Port for the local Web UI server (default: 3210)
-  --project, -d   Project directory to open first
-  --session, -s   Existing session id to load
-  --model, -m     Override model for this Web UI runtime
-  --no-open       Start the server without opening a browser
-  --host          Bind address (default: 127.0.0.1; use 0.0.0.0 only on trusted networks)`);
+  --port, -p           Port for the local Web UI server (default: 3210)
+  --project, -d        Project directory to open first
+  --session, -s        Existing session id to load
+  --model, -m          Override model for this Web UI runtime
+  --no-open            Start the server without opening a browser
+  --host [addr]        Bind address (default: 127.0.0.1). Use --host or --host 0.0.0.0
+                       to listen on all interfaces so other machines can connect.
+                       The Web UI is token-protected, but it can run shell commands
+                       and edit files; only do this on a trusted network.
+  --allowed-host name  Extra Host name to allow (repeatable or comma-separated).
+                       Use this for a domain, .local name, or reverse-proxy
+                       hostname. Also reads CODEMINI_WEB_ALLOWED_HOSTS.`);
 }
 
 export async function handleWeb(args = []) {

@@ -78,13 +78,17 @@ export function ignoresCase(action, resource, platform = process.platform) {
 }
 
 export function evaluate(rules, action, resource, { platform = process.platform } = {}) {
-  const list = Array.isArray(rules) ? rules : [];
   const ignoreCase = ignoresCase(action, resource, platform);
-  const match = findLast(
-    list,
-    (rule) => wildcardMatch(action, rule.action) && wildcardMatch(resource, rule.resource, ignoreCase),
-  );
+  const match = evaluateMatchingRules(rules, (rule) => wildcardMatch(action, rule.action)
+    && wildcardMatch(resource, rule.resource, ignoreCase));
   return match || { action, resource: '*', effect: 'ask' };
+}
+
+export function evaluateMatchingRules(rules, matches) {
+  const list = Array.isArray(rules) ? rules : [];
+  const rule = list.findLast((candidate) => !candidate.savedApproval && matches(candidate));
+  if (rule && rule.effect !== 'ask') return rule;
+  return list.findLast((candidate) => candidate.savedApproval && candidate.effect === 'allow' && matches(candidate)) || rule;
 }
 
 export function evaluateAll(rules, action, resources, options) {
@@ -97,13 +101,6 @@ export function evaluateAll(rules, action, resources, options) {
 
 export function mergeRules(...rulesets) {
   return rulesets.flatMap((set) => (Array.isArray(set) ? set : []));
-}
-
-function findLast(list, predicate) {
-  for (let index = list.length - 1; index >= 0; index -= 1) {
-    if (predicate(list[index], index)) return list[index];
-  }
-  return undefined;
 }
 
 export { isUniversalPattern };

@@ -279,10 +279,10 @@ test('Ctrl+Enter jumps the queue while a turn is running', async () => {
   await running;
 });
 
-test('manual stop continues on a new session instead of appending under the aborted turn', async () => {
+test('manual stop stays in the same session and appends the next prompt below the stopped turn', async () => {
   const terminal = new FakeTerminal();
   const calls = [];
-  let currentSessionId = 'old-session';
+  const currentSessionId = 'old-session';
   let rejectFirst;
   const firstTurn = new Promise((_, reject) => { rejectFirst = reject; });
   const runtime = {
@@ -294,7 +294,6 @@ test('manual stop continues on a new session instead of appending under the abor
     setRequestToolApproval() {},
     setExecutionMode: async () => {},
     abort() {
-      currentSessionId = 'new-session';
       const error = new Error('Aborted');
       error.name = 'AbortError';
       rejectFirst(error);
@@ -326,8 +325,11 @@ test('manual stop continues on a new session instead of appending under the abor
   await new Promise((resolve) => setTimeout(resolve, 20));
   terminal.send('\u001b');
   await waitFor(() => calls.length === 2);
-  await waitFor(() => /continued in a new conversation|已在新会话中继续/.test(stripAnsi(terminal.output)));
   await waitFor(() => stripAnsi(terminal.output).includes('reply:next'));
+  const output = stripAnsi(terminal.output);
+  assert.match(output, /Stopped|已停止/);
+  assert.doesNotMatch(output, /continued in a new conversation|已在新会话中继续/);
+  assert.ok(output.lastIndexOf('partial-') < output.lastIndexOf('reply:next'), 'stopped turn stays above the next reply');
   terminal.send('\u0003');
   terminal.send('\u0003');
   await running;

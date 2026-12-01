@@ -257,32 +257,32 @@ test('slash skill survives a real streamed abort in the user bubble, core histor
     const session = await createSession(dir);
     const runtime = await createChatRuntime({ session, config: baseConfig(port), model: 'test-model', systemPrompt: 'Test.', workspaceRoot: dir });
     const streamed = Promise.withResolvers();
-    const forked = Promise.withResolvers();
+    const events = [];
     const bridge = new RuntimeBridge(runtime, { sessionId: session.id, onEvent(event) {
+      events.push(event.type);
       if (event.type === 'assistant:delta') streamed.resolve();
-      if (event.type === 'session:forked') forked.resolve(event.nextSessionId);
     } });
     try {
       bridge.handleSubmitMessage({ text: '/abort-skill debug' });
       await streamed.promise;
       await bridge.handleAbort();
-      const continuationId = await forked.promise;
+      while (runtime.isTurnActive()) await delay(10);
+      assert.equal(runtime.getCurrentSessionId(), session.id);
+      assert.ok(!events.includes('session:forked'));
       const stored = await loadSession(session.id);
       assert.deepEqual(stored.messages[0].selected_skill_names, ['abort-skill']);
-      for (const id of [session.id, continuationId]) {
-        const messages = loadUiTranscriptFromSqlite(id);
-        assert.deepEqual(userSkillChipBadges(messages[0].skillBadges), [{ name: 'abort-skill', status: 'selected' }]);
-        assert.equal(messages.flatMap((message) => message.segments || []).filter((segment) => segment.type === 'skill').length, 1);
-        const usage = getSessionTokenUsage(id);
-        assert.ok(usage.totals.requests >= 1);
-        assert.equal(usage.totals.reportedRequests, 0);
-        assert.ok(usage.totals.timedRequests >= 1);
-      }
+      const messages = loadUiTranscriptFromSqlite(session.id);
+      assert.deepEqual(userSkillChipBadges(messages[0].skillBadges), [{ name: 'abort-skill', status: 'selected' }]);
+      assert.equal(messages.flatMap((message) => message.segments || []).filter((segment) => segment.type === 'skill').length, 1);
+      const usage = getSessionTokenUsage(session.id);
+      assert.ok(usage.totals.requests >= 1);
+      assert.equal(usage.totals.reportedRequests, 0);
+      assert.ok(usage.totals.timedRequests >= 1);
     } finally { await bridge.dispose(); }
   });
 });
 
-test('manual stop discards partial turn messages and keeps the next turn clean', async (t) => {
+test('manual stop hides the stopped turn in the same session and keeps the next turn clean', async (t) => {
   await withGlobalDir(async (dir) => {
     const { server, bodies, port } = await startGateway();
     t.after(() => {
@@ -305,10 +305,11 @@ test('manual stop discards partial turn messages and keeps the next turn clean',
     assert.equal(runtime.abort(), true);
     await assert.rejects(turnA, (error) => error?.name === 'AbortError');
 
-    // The aborted turn stays on the original session (hidden from the model).
-    // Continuation happens on a new session so the next reply is not appended
-    // under the stopped turn.
+    // The stopped prompt stays on the same session as a display-only row and
+    // no continuation session is created.
     await delay(50);
+    assert.equal(runtime.getCurrentSessionId(), session.id);
+    assert.equal(runtime.getSession(), session);
     assert.equal(session.messages.length, 1);
     assert.equal(session.messages[0].role, 'user');
     assert.equal(session.messages[0].content, 'first question');
@@ -319,24 +320,19 @@ test('manual stop discards partial turn messages and keeps the next turn clean',
     assert.equal(stored.messages.length, 1);
     assert.equal(stored.messages[0].local_only, true);
 
-    const continuationId = runtime.getCurrentSessionId();
-    assert.notEqual(continuationId, session.id);
-    const continuation = runtime.getSession();
-    assert.equal(continuation.id, continuationId);
-    assert.equal(continuation.messages.length, 0);
-
     const turnB = await runtime.submitMessage({ text: 'second question' });
     assert.equal(turnB.type, 'assistant');
     assert.match(String(turnB.text || ''), /done-/);
-    assert.equal(runtime.getCurrentSessionId(), continuationId);
-    const secondUser = continuation.messages.find(
+    assert.equal(runtime.getCurrentSessionId(), session.id);
+    assert.equal(session.messages[0].content, 'first question');
+    assert.equal(session.messages[0].local_only, true);
+    const secondUser = session.messages.find(
       (message) => message?.role === 'user' && message.content === 'second question',
     );
     assert.ok(secondUser);
     assert.match(secondUser.model_content, /<runtime>/);
     assert.match(secondUser.model_content, /<task>\s*second question\s*<\/task>/);
     assert.equal(secondUser.model_content_scope, undefined);
-    assert.ok(session.messages.every((message) => message.content !== 'second question'));
 
     const secondBody = bodies.find((body) => Array.isArray(body?.messages)
       && body.messages.some((message) => message?.role === 'user'
@@ -420,14 +416,13 @@ test('manual stop during a tool loop removes dangling assistant/tool pairs', asy
       session.messages.every((message) => message.role !== 'tool'),
       'no orphaned tool result survives the abort'
     );
-    assert.notEqual(runtime.getCurrentSessionId(), session.id);
-    assert.equal(runtime.getSession().messages.length, 0);
+    assert.equal(runtime.getCurrentSessionId(), session.id);
 
     await runtime.dispose?.();
   });
 });
 
-test('manual stop after a completed turn copies prior history into the new session', async (t) => {
+test('manual stop after a completed turn keeps the session and the cached request prefix', async (t) => {
   await withGlobalDir(async (dir) => {
     const bodies = [];
     let requestCount = 0;
@@ -487,12 +482,30 @@ test('manual stop after a completed turn copies prior history into the new sessi
     await assert.rejects(aborted, (error) => error?.name === 'AbortError');
     await delay(50);
 
-    const continuation = runtime.getSession();
-    assert.notEqual(continuation.id, session.id);
-    assert.equal(continuation.messages.length, priorCount);
-    assert.ok(continuation.messages.some((message) => message?.content === 'keep this exchange'));
-    assert.ok(continuation.messages.every((message) => message?.content !== 'stop this one'));
-    assert.ok(session.messages.some((message) => message?.content === 'stop this one' && message.local_only === true));
+    assert.equal(runtime.getCurrentSessionId(), session.id);
+    assert.equal(session.messages.length, priorCount + 1);
+    const stopped = session.messages[priorCount];
+    assert.equal(stopped.content, 'stop this one');
+    assert.equal(stopped.local_only, true);
+    assert.equal(stopped.model_visible, false);
+    const stored = await loadSession(session.id);
+    assert.equal(stored.messages.length, priorCount + 1);
+
+    const next = await runtime.submitMessage({ text: 'after the stop' });
+    assert.equal(next.type, 'assistant');
+    assert.equal(runtime.getCurrentSessionId(), session.id);
+
+    // Prompt-cache check: the request after the stop must start with exactly
+    // the same messages the stopped request sent before its own user prompt.
+    const isUserWith = (text) => (message) => message?.role === 'user' && String(message.content || '').includes(text);
+    const stoppedBody = bodies.find((body) => body?.messages?.some(isUserWith('stop this one')));
+    const nextBody = bodies.find((body) => body?.messages?.some(isUserWith('after the stop')));
+    assert.ok(stoppedBody && nextBody);
+    const prefixLength = stoppedBody.messages.findIndex(isUserWith('stop this one'));
+    assert.ok(prefixLength >= 2);
+    assert.deepEqual(nextBody.messages.slice(0, prefixLength), stoppedBody.messages.slice(0, prefixLength));
+    assert.equal(nextBody.messages.findIndex(isUserWith('after the stop')), prefixLength);
+    assert.ok(!nextBody.messages.some(isUserWith('stop this one')), 'stopped prompt is hidden from the model');
 
     await runtime.dispose?.();
   });
@@ -536,6 +549,57 @@ test('continue-in-place abort keeps the stopped turn and appends the next prompt
       && body.messages.some((message) => message?.role === 'user'
         && String(message.content || '').includes('jumped question')));
     assert.ok(jumpedBody, 'gateway received the jumped prompt on the same session');
+
+    await runtime.dispose?.();
+  });
+});
+
+test('a stop that lands before the turn registers its controller still stops it', async (t) => {
+  await withGlobalDir(async (dir) => {
+    const bodies = [];
+    const server = http.createServer(async (req, res) => {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      try { bodies.push(JSON.parse(raw)); } catch { bodies.push(null); }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(sseChunk('quick-reply') + 'data: [DONE]\n\n');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    t.after(() => {
+      server.closeAllConnections?.();
+      server.close();
+    });
+    const session = await createSession(dir);
+    const runtime = await createChatRuntime({
+      session,
+      config: baseConfig(port),
+      model: 'test-model',
+      systemPrompt: 'You are a test.',
+      workspaceRoot: dir
+    });
+
+    // Same tick as the submit: skills reload / prompt build have not run yet.
+    const turnA = runtime.submitMessage({ text: 'stopped early' });
+    assert.equal(runtime.isTurnActive(), true);
+    assert.equal(runtime.abort(), true);
+    const outcome = await Promise.race([
+      turnA.then((result) => (result?.aborted ? 'aborted' : 'completed'), (error) => error?.name),
+      delay(3000).then(() => 'still running'),
+    ]);
+    assert.ok(['aborted', 'AbortError'].includes(outcome), `stopped turn settled (${outcome})`);
+    assert.equal(runtime.isTurnActive(), false);
+    assert.ok(bodies.every((body) => !JSON.stringify(body?.messages || []).includes('stopped early')),
+      'the stopped prompt never reached the gateway');
+
+    // The remembered stop must not leak into the next turn.
+    const turnB = await runtime.submitMessage({ text: 'next question' });
+    assert.equal(turnB.type, 'assistant');
+    assert.ok(!turnB.aborted);
+    assert.ok(bodies.some((body) => JSON.stringify(body?.messages || []).includes('next question')));
+    assert.equal(runtime.getCurrentSessionId(), session.id);
+    // A finished turn's controller does not report a stop that did nothing.
+    assert.equal(runtime.abort(), false);
 
     await runtime.dispose?.();
   });

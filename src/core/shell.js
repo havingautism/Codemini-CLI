@@ -277,6 +277,19 @@ export function terminateChild(child, signal = 'SIGTERM') {
 }
 
 let windowsPowerShell;
+const powerShellVersions = new Map();
+
+export function probeWindowsPowerShellVersion(executable) {
+  if (process.platform !== 'win32') return '';
+  if (!powerShellVersions.has(executable)) {
+    const { status, stdout } = spawnSync(executable,
+      ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'],
+      { encoding: 'utf8', windowsHide: true, timeout: 2500 });
+    const version = String(stdout || '').trim();
+    powerShellVersions.set(executable, status === 0 && /^\d+\.\d+(?:\.\d+){0,2}$/.test(version) ? version : '');
+  }
+  return powerShellVersions.get(executable);
+}
 
 function resolveWindowsPowerShell() {
   if (windowsPowerShell === undefined) {

@@ -26,8 +26,7 @@ for (const startedReply of [false, true]) {
     const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
     const globalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-abort-skills-'));
     process.env.CODEMINI_GLOBAL_DIR = globalDir;
-    let sessionId = 'skills-before-abort';
-    let emit;
+    const sessionId = 'skills-before-abort';
     const ready = Promise.withResolvers();
     const runtime = {
       getCurrentSessionId: () => sessionId,
@@ -38,7 +37,6 @@ for (const startedReply of [false, true]) {
       setOnTitleUpdate() {},
       setOnTitleStatus() {},
       submitMessage(_message, onEvent) {
-        emit = onEvent;
         onEvent({ type: 'skill:start', name: 'diagnosing-bugs' });
         onEvent({ type: 'skill:end', name: 'diagnosing-bugs' });
         if (startedReply) {
@@ -57,12 +55,9 @@ for (const startedReply of [false, true]) {
       bridge.handleSubmitMessage({ text: 'debug', skillNames: ['diagnosing-bugs'] });
       await ready.promise;
       await bridge.handleAbort();
-      // The runtime finishes creating its continuation after handleAbort returns.
-      sessionId = 'skills-after-abort';
-      emit({ type: 'session:forked', previousSessionId: 'skills-before-abort', sessionId });
       await bridge.dispose();
       restoredBridge = new RuntimeBridge(runtime, { sessionId });
-      for (const id of ['skills-before-abort', 'skills-after-abort']) {
+      for (const id of [sessionId]) {
         const restored = repairSettledTranscriptMessages(loadUiTranscriptFromSqlite(id));
         assert.deepEqual(userSkillChipBadges(restored[0].skillBadges), [
           { name: 'diagnosing-bugs', status: 'selected' },
@@ -139,13 +134,14 @@ test('network failure removes its empty placeholder from live and persisted UI h
   }
 });
 
-test('abort continuation keeps the settled partial reply in its UI transcript', async () => {
+test('manual abort keeps the settled partial reply in the same session UI transcript', async () => {
   closeSqliteDatabasesForTests();
   const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
   const globalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-abort-ui-'));
   process.env.CODEMINI_GLOBAL_DIR = globalDir;
-  let sessionId = 'session-before-abort';
-
+  const sessionId = 'session-stopped-in-place';
+  const published = [];
+  let settle;
   const runtime = {
     getCurrentSessionId: () => sessionId,
     getRuntimeState: () => ({ sessionId }),
@@ -157,26 +153,28 @@ test('abort continuation keeps the settled partial reply in its UI transcript', 
     submit(_line, onEvent) {
       onEvent({ type: 'assistant:start', messageId: 'reply-1' });
       onEvent({ type: 'assistant:delta', messageId: 'reply-1', text: 'already visible' });
-      sessionId = 'session-after-abort';
-      onEvent({
-        type: 'session:forked',
-        previousSessionId: 'session-before-abort',
-        sessionId,
-      });
-      return new Promise(() => {});
+      return new Promise((resolve) => { settle = resolve; });
+    },
+    abort() {
+      settle?.({ type: 'assistant', aborted: true, text: '' });
+      return true;
     },
   };
 
-  const bridge = new RuntimeBridge(runtime, { sessionId });
+  const bridge = new RuntimeBridge(runtime, { sessionId, onEvent: (event) => published.push(event) });
   try {
     assert.deepEqual(bridge.handleSubmit('question'), { accepted: true });
+    assert.equal(await bridge.handleAbort(), true);
+    assert.equal(bridge.getSessionId(), sessionId);
+    await bridge.dispose();
 
-    const copied = loadUiTranscriptFromSqlite('session-after-abort');
-    assert.equal(copied.length, 2);
-    assert.equal(copied[0].role, 'you');
-    assert.equal(copied[1].manualAborted, true);
-    assert.equal(copied[1].segments[0].text, 'already visible');
-    assert.equal(copied[1].segments[0].isStreaming, false);
+    assert.ok(!published.some((event) => event.type === 'session:forked'));
+    const stored = loadUiTranscriptFromSqlite(sessionId);
+    assert.equal(stored.length, 2);
+    assert.equal(stored[0].role, 'you');
+    assert.equal(stored[1].manualAborted, true);
+    assert.equal(stored[1].segments[0].text, 'already visible');
+    assert.equal(stored[1].segments[0].isStreaming, false);
   } finally {
     await bridge.dispose();
     closeSqliteDatabasesForTests();
@@ -184,4 +182,132 @@ test('abort continuation keeps the settled partial reply in its UI transcript', 
     else process.env.CODEMINI_GLOBAL_DIR = previousGlobalDir;
     await fs.rm(globalDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
   }
+});
+
+function unwindingRuntime(sessionId) {
+  // A runtime whose stopped turn keeps isTurnActive() true until `finish()`,
+  // like the real runtime while it unwinds a stopped request.
+  const calls = [];
+  let active = 0;
+  let finishFirst;
+  return {
+    calls,
+    finish: () => finishFirst?.(),
+    getCurrentSessionId: () => sessionId,
+    getRuntimeState: () => ({ sessionId }),
+    getLastSystemPrompt: () => '',
+    setRequestToolApproval() {},
+    setRequestUserInput() {},
+    setOnTitleUpdate() {},
+    setOnTitleStatus() {},
+    isTurnActive: () => active > 0,
+    abort: () => active > 0,
+    async submitMessage(message, onEvent) {
+      calls.push({ text: message.text, activeAtStart: active });
+      active += 1;
+      try {
+        if (calls.length === 1) {
+          await new Promise((resolve) => { finishFirst = resolve; });
+          return { type: 'assistant', aborted: true, text: '' };
+        }
+        onEvent({ type: 'assistant:start', messageId: `reply-${calls.length}` });
+        onEvent({ type: 'assistant:response', messageId: `reply-${calls.length}`, text: `reply:${message.text}` });
+        return { type: 'assistant', text: `reply:${message.text}` };
+      } finally {
+        active -= 1;
+      }
+    },
+  };
+}
+
+async function withBridgeDir(task) {
+  closeSqliteDatabasesForTests();
+  const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
+  const globalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-stop-send-'));
+  process.env.CODEMINI_GLOBAL_DIR = globalDir;
+  try {
+    return await task();
+  } finally {
+    closeSqliteDatabasesForTests();
+    if (previousGlobalDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousGlobalDir;
+    await fs.rm(globalDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
+  }
+}
+
+test('a prompt sent while the stopped turn unwinds waits for it and then runs', async () => {
+  await withBridgeDir(async () => {
+    const runtime = unwindingRuntime('stop-send');
+    const events = [];
+    const bridge = new RuntimeBridge(runtime, { sessionId: 'stop-send', onEvent: (event) => events.push(event) });
+    try {
+      assert.equal(bridge.handleSubmitMessage({ text: 'first', messageId: 'u1' }).accepted, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await bridge.handleAbort();
+      assert.equal(runtime.isTurnActive(), true, 'runtime is still unwinding the stopped turn');
+
+      const second = bridge.handleSubmitMessage({ text: 'second', messageId: 'u2' });
+      assert.equal(second.accepted, true);
+      assert.ok(!events.some((event) => event.type === 'submit:rejected'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(runtime.calls.length, 1, 'the follow-up waits for the unwind');
+
+      runtime.finish();
+      const deadline = Date.now() + 2000;
+      while (!events.some((event) => event.type === 'submit:done' && event.result?.text === 'reply:second')) {
+        assert.ok(Date.now() < deadline, 'follow-up finished');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.deepEqual(runtime.calls.map((call) => [call.text, call.activeAtStart]), [['first', 0], ['second', 0]]);
+      const ui = await bridge.getUiMessages();
+      assert.deepEqual(ui.filter((message) => message.role === 'you').map((message) => message.text), ['first', 'second']);
+    } finally {
+      await bridge.dispose();
+    }
+  });
+});
+
+test('stopping a follow-up that is still waiting releases it without running it', async () => {
+  await withBridgeDir(async () => {
+    const runtime = unwindingRuntime('stop-twice');
+    const bridge = new RuntimeBridge(runtime, { sessionId: 'stop-twice' });
+    try {
+      bridge.handleSubmitMessage({ text: 'first', messageId: 'u1' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await bridge.handleAbort();
+      assert.equal(bridge.handleSubmitMessage({ text: 'second', messageId: 'u2' }).accepted, true);
+      await bridge.handleAbort();
+      runtime.finish();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.deepEqual(runtime.calls.map((call) => call.text), ['first']);
+      assert.equal(bridge.isBusy(), false);
+      assert.equal(bridge.handleSubmitMessage({ text: 'third', messageId: 'u3' }).accepted, true);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.deepEqual(runtime.calls.map((call) => call.text), ['first', 'third']);
+    } finally {
+      await bridge.dispose();
+    }
+  });
+});
+
+test('a prompt sent during a live turn is rejected with BUSY instead of being dropped', async () => {
+  await withBridgeDir(async () => {
+    const runtime = unwindingRuntime('busy');
+    const events = [];
+    const bridge = new RuntimeBridge(runtime, { sessionId: 'busy', onEvent: (event) => events.push(event) });
+    try {
+      bridge.handleSubmitMessage({ text: 'first', messageId: 'u1' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const second = bridge.handleSubmitMessage({ text: 'second', messageId: 'u2' });
+      assert.equal(second.accepted, false);
+      assert.equal(second.code, 'BUSY');
+      const rejected = events.find((event) => event.type === 'submit:rejected');
+      assert.equal(rejected?.messageId, 'u2');
+      assert.equal(rejected?.sessionId, 'busy');
+      assert.deepEqual(runtime.calls.map((call) => call.text), ['first']);
+    } finally {
+      runtime.finish();
+      await bridge.dispose();
+    }
+  });
 });

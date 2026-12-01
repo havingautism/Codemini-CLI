@@ -56,7 +56,7 @@ export function parseRunArgs(args) {
 const RUN_APPROVAL_MODES = new Set(['review', 'auto', 'full_access']);
 
 // `--approval auto` lets an unattended run use the LLM command review instead
-// of the configured mode (default review, where every shell ask is denied
+// of the configured mode (default review, where pending permission asks are denied
 // because nobody is present to approve it).
 export function normalizeRunApprovalMode(value) {
   if (value == null) return null;

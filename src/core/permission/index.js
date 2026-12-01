@@ -7,7 +7,7 @@
 
 import path from 'node:path';
 import { defaultRules, DEPRECATED_SETTINGS, DESTRUCTIVE_SHELL_DENIES, READONLY_SHELL_ALLOWS, ROUTINE_SHELL_ALLOWS } from './defaults.js';
-import { evaluate, evaluateAll, fromConfig, mergeRules, normalizeAction, normalizeEffect } from './evaluate.js';
+import { evaluate, evaluateAll, evaluateMatchingRules, fromConfig, mergeRules, normalizeAction, normalizeEffect } from './evaluate.js';
 import { isPowerShellName, parseShellCommand, redirectSafeMatch } from './shell-parse.js';
 import { isUniversalPattern, match as wildcardMatch } from './wildcard.js';
 
@@ -54,8 +54,7 @@ function hasExplicitPermissionConfig(config = {}) {
  */
 const MUTATING_ALWAYS_ALLOW_SKIP = new Set(['shell', 'edit', 'delete']);
 
-export function buildRuleset(config = {}, { sessionAllows = [], executionMode = '', approvalMode, alwaysAllowTools = [] } = {}) {
-  const mode = approvalMode || resolveApprovalMode(config);
+export function buildRuleset(config = {}, { sessionAllows = [], executionMode = '', alwaysAllowTools = [] } = {}) {
   const planReadOnly = isPlanReadOnlyMode(config, executionMode);
   const userRules = mergeRules(fromConfig(config?.permission), fromConfig(config?.permissions));
   const baseline = hasExplicitPermissionConfig(config)
@@ -63,7 +62,7 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
         { action: 'doom_loop', resource: '*', effect: 'ask' },
         { action: 'external_directory', resource: '*', effect: 'ask' },
       ]
-    : defaultRules({ approvalMode: mode, planReadOnly });
+    : defaultRules({ planReadOnly });
 
   const compat = [];
   const alwaysTools = [
@@ -81,12 +80,10 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
   const doomFallback = normalizeEffect(config?.execution?.doom_loop);
   const doomLoopRules = doomFallback ? [{ action: 'doom_loop', resource: '*', effect: doomFallback }] : [];
 
-  const memories = Array.isArray(sessionAllows) ? sessionAllows : [];
-  // Work mode (daily / coding / crew) no longer widens permissions: approval
-  // tightness is `execution.approval_mode` alone, so review asks every shell
-  // command in coding mode too and auto sends the asks to the LLM evaluator.
-  // Legacy tool allows are defaults. Explicit user rules override saved grants.
-  return mergeRules(compat, baseline, doomLoopRules, memories, userRules);
+  const memories = Array.isArray(sessionAllows)
+    ? sessionAllows.map((rule) => ({ ...rule, savedApproval: true }))
+    : [];
+  return mergeRules(compat, baseline, doomLoopRules, userRules, memories);
 }
 
 export function toolAction(toolName) {
@@ -128,8 +125,8 @@ export function mutationPaths(toolName, args = {}) {
 function evaluateShell(rules, parsed, { platform } = {}) {
   const resources = [];
   const saves = [];
-  for (const command of parsed.commands) {
-    if (DIRECTORY_ONLY_SKIP && command.directoryOnly) continue;
+  const commands = parsed.commands.filter((command) => !(DIRECTORY_ONLY_SKIP && command.directoryOnly));
+  for (const command of commands) {
     const resource = command.matchResource || command.resource;
     resources.push(resource);
     if (command.save) saves.push(command.save);
@@ -142,23 +139,15 @@ function evaluateShell(rules, parsed, { platform } = {}) {
     return { effect: 'ask', resources: [parsed.commands[0]?.resource || '*'], saves: [] };
   }
 
-  const effects = resources.map((resource, index) => {
-    const writeRedirect = parsed.commands.filter((command) => !(DIRECTORY_ONLY_SKIP && command.directoryOnly))[index]?.writeRedirect;
-    if (!writeRedirect) return evaluate(rules, 'shell', resource, { platform }).effect;
+  const decisions = resources.map((resource, index) => {
+    if (!commands[index].writeRedirect) return evaluate(rules, 'shell', resource, { platform });
     // Restrict prefix allows so `git status *` cannot bless `git status > file`.
-    const matches = (Array.isArray(rules) ? rules : []).filter((rule) => {
-      if (!wildcardMatch('shell', rule.action) && !wildcardMatch('shell', rule.action === '*' ? '*' : rule.action)) {
-        // action match: also allow action '*'
-      }
-      const actionHit = wildcardMatch('shell', rule.action);
-      if (!actionHit) return false;
-      return redirectSafeMatch(resource, rule.resource, true);
-    });
-    const last = matches.length ? matches[matches.length - 1] : null;
-    return last?.effect || 'ask';
+    return evaluateMatchingRules(rules, (rule) => wildcardMatch('shell', rule.action)
+      && redirectSafeMatch(resource, rule.resource, true)) || { effect: 'ask' };
   });
-  const effect = effects.includes('deny') ? 'deny' : effects.includes('ask') ? 'ask' : 'allow';
-  return { effect, resources, saves };
+  const denyRule = decisions.find((rule) => rule.effect === 'deny');
+  const effect = denyRule ? 'deny' : decisions.some((rule) => rule.effect === 'ask') ? 'ask' : 'allow';
+  return { effect, resources, saves, denyRule };
 }
 
 /**
@@ -180,7 +169,7 @@ export function resolveToolPermission({
   isDoomLoop = false,
   isSandboxEscalation = false,
 } = {}) {
-  const rules = buildRuleset(config, { sessionAllows, executionMode, approvalMode, alwaysAllowTools });
+  const rules = buildRuleset(config, { sessionAllows, executionMode, alwaysAllowTools });
   const shell = shellName || (platform === 'win32' ? 'powershell' : (config?.shell?.default || 'bash'));
 
   if (isDoomLoop) {
@@ -194,7 +183,7 @@ export function resolveToolPermission({
     };
   }
 
-  if (isSandboxEscalation && resolveApprovalMode(config) !== 'full_access') {
+  if (isSandboxEscalation && (approvalMode || resolveApprovalMode(config)) !== 'full_access') {
     return {
       action: 'shell',
       effect: 'ask',
@@ -238,6 +227,7 @@ export function resolveToolPermission({
       effect,
       resources: shellDecision.resources,
       saves: shellDecision.saves,
+      denyRule: shellDecision.denyRule,
       rules,
       parsed,
     };
@@ -283,7 +273,9 @@ export function permissionErrorMessage(decision = {}) {
     return `Permission ${action} cannot be checked (${decision.reason || 'opaque command'}) because a deny rule is configured. Rewrite the command without eval or other dynamic execution.`;
   }
   if (decision.effect === 'deny') {
-    return resources ? `Permission denied: ${action} (${resources})` : `Permission denied: ${action}`;
+    const matched = decision.denyRule;
+    const reason = resources ? `Permission denied: ${action} (${resources})` : `Permission denied: ${action}`;
+    return matched ? `${reason}. Matched deny rule: ${matched.action} ${matched.resource}` : reason;
   }
   return resources
     ? `Permission ${action} needs approval, and nobody is present to give it (${resources})`

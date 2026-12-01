@@ -7,6 +7,9 @@ import { runAgentLoop } from '../src/core/agent-loop.js';
 import { shouldLlmReviewAsk, describeReviewedOperation, llmReviewAutoApproves } from '../src/core/permission/llm-review.js';
 import { parseRunArgs, applyRunApprovalMode, normalizeRunApprovalMode } from '../src/commands/run.js';
 import { EVAL_MAX_TOKENS } from '../src/core/command-evaluator.js';
+import { getBuiltinTools } from '../src/core/tools.js';
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
+import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 
 const baseConfig = {
   memory: { enabled: false },
@@ -17,7 +20,10 @@ const baseConfig = {
 
 let workspace;
 test.before(async () => { workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-auto-llm-')); });
-test.after(async () => { await fs.rm(workspace, { recursive: true, force: true }); });
+test.after(async () => {
+  closeSqliteDatabasesForTests();
+  await fs.rm(workspace, { recursive: true, force: true, maxRetries: 8 });
+});
 
 const verdict = (risk, recommendation = 'allow') => async () => ({
   risk, recommendation, description: `${risk} risk command`, sideEffects: 'none', failed: false,
@@ -31,6 +37,7 @@ async function drive({
   evaluate = verdict('low'),
   approver,
   sessionAllows = [],
+  handlers = {},
 }) {
   const state = { evaluations: [], approvals: [], executed: [], results: [] };
   let turn = 0;
@@ -59,7 +66,7 @@ async function drive({
       };
     },
     evaluateCommand: async (input) => { state.evaluations.push(input); return evaluate(input); },
-    toolHandlers: { Bash: handler('Bash'), web_fetch: handler('web_fetch') },
+    toolHandlers: { Bash: handler('Bash'), web_fetch: handler('web_fetch'), ...handlers },
     ...(approver ? {
       requestToolApproval: async (request) => { state.approvals.push(request); return approver(request); },
     } : {}),
@@ -196,18 +203,73 @@ test('auto reviews web_fetch asks too', async () => {
   assert.equal(state.executed.length, 1);
 });
 
-test('review mode never calls the LLM and asks every shell command, coding mode included', async () => {
+test('sandbox file and directory cleanup use the model verdict with verified target facts', async (t) => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  t.after(() => __setSandboxProbeTestHooks(null));
+  const config = { ...baseConfig, sandbox: { enabled: true, mode: 'workspace-write', backend: 'os', network: 'allow-all' } };
+  const bundle = getBuiltinTools({ workspaceRoot: workspace, config });
+  t.after(() => bundle.dispose?.());
+  await bundle.handlers.write({ file_path: 'test-output.tmp', content: 'generated fixture' });
+  await fs.mkdir(path.join(workspace, 'test-output'));
+  await bundle.handlers.write({ file_path: 'test-output/result.txt', content: 'generated fixture' });
+  await fs.mkdir(path.join(workspace, 'existing-directory'));
+  await fs.writeFile(path.join(workspace, 'existing-directory', 'existing.txt'), 'existing content');
+  await fs.mkdir(path.join(workspace, 'changing-directory'));
+  assert.equal((await bundle.handlers.delete.prepareApproval({ path: 'test-output.tmp' })).createdByToolRuntime, true);
+  const state = await drive({
+    calls: ['test-output.tmp', 'test-output', 'existing-directory', 'changing-directory']
+      .map((target) => ({ name: 'delete', args: { path: target } })),
+    config,
+    handlers: { delete: bundle.handlers.delete },
+    evaluate: async ({ deleteTarget }) => {
+      assert.equal(deleteTarget.workspaceLocal, true);
+      if (deleteTarget.path === 'test-output.tmp') {
+        assert.equal(deleteTarget.regularFile, true);
+        assert.equal(deleteTarget.createdByToolRuntime, true);
+        return verdict('low')();
+      }
+      assert.equal(deleteTarget.type, 'directory');
+      assert.equal(deleteTarget.createdByToolRuntime, false);
+      if (deleteTarget.path === 'changing-directory') {
+        assert.equal(deleteTarget.directory.entries, 0);
+        const target = path.join(workspace, 'changing-directory');
+        await fs.writeFile(path.join(target, 'new.txt'), 'added during review');
+        await fs.utimes(target, new Date(), new Date(0));
+        return verdict('low')();
+      }
+      assert.equal(deleteTarget.directory.entries, 1);
+      assert.equal(deleteTarget.directory.truncated, false);
+      if (deleteTarget.path === 'test-output') {
+        assert.equal(deleteTarget.directory.generatedFiles, 1);
+        return verdict('low')();
+      }
+      assert.equal(deleteTarget.directory.generatedFiles, 0);
+      return verdict('high', 'deny')();
+    },
+    approver: async () => ({ approved: false }),
+  });
+  assert.equal(state.evaluations.length, 4, state.toolMessages.join('\n'));
+  assert.equal(state.approvals.length, 1);
+  assert.equal(state.approvals[0].approvalDetails.type, 'directory');
+  assert.equal(state.approvals[0].approvalDetails.evaluation.recommendation, 'deny');
+  await assert.rejects(fs.stat(path.join(workspace, 'test-output.tmp')), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(path.join(workspace, 'test-output')), { code: 'ENOENT' });
+  assert.equal((await fs.stat(path.join(workspace, 'existing-directory'))).isDirectory(), true);
+  assert.equal(await fs.readFile(path.join(workspace, 'changing-directory', 'new.txt'), 'utf8'), 'added during review');
+});
+
+test('review uses rule decisions and asks without the LLM, including in coding mode', async () => {
   for (const executionMode of ['normal', 'code']) {
     const state = await drive({
-      calls: [sh('ls'), sh('git status')],
+      calls: [sh('git status'), sh('npm install lodash')],
       approvalMode: 'review',
       executionMode,
       evaluate: async () => assert.fail('review must not call the LLM'),
       approver: async () => ({ approved: true }),
     });
-    assert.equal(state.approvals.length, 2, executionMode);
+    assert.equal(state.approvals.length, 1, executionMode);
     assert.equal(state.executed.length, 2, executionMode);
-    const headless = await drive({ calls: [sh('ls')], approvalMode: 'review', executionMode, evaluate: async () => assert.fail('no LLM') });
+    const headless = await drive({ calls: [sh('npm install lodash')], approvalMode: 'review', executionMode, evaluate: async () => assert.fail('no LLM') });
     assert.equal(headless.executed.length, 0, executionMode);
   }
 });
@@ -218,9 +280,15 @@ test('coding mode in auto uses the same LLM review as daily mode', async () => {
   assert.equal(state.executed.length, 0);
 });
 
-test('full_access never calls the LLM', async () => {
-  const state = await drive({ calls: [sh('npm install lodash')], approvalMode: 'full_access', evaluate: async () => assert.fail('no LLM') });
+test('full_access skips asks but honors deny rules', async () => {
+  const state = await drive({
+    calls: [sh('npm install lodash'), sh('git push')],
+    approvalMode: 'full_access',
+    evaluate: async () => assert.fail('no LLM'),
+    approver: async () => assert.fail('no human approval'),
+  });
   assert.equal(state.executed.length, 1);
+  assert.ok(state.toolMessages.some((text) => text.includes('Matched deny rule: shell git push *')));
 });
 
 test('codemini run --approval overrides the configured approval mode', () => {
