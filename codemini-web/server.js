@@ -4463,6 +4463,25 @@ async function main() {
       return;
 
   }));
+  const SOUL_ERROR_STATUS = {
+    soul_exists: 409,
+    soul_builtin_conflict: 409,
+    soul_builtin_readonly: 403,
+    soul_not_found: 404,
+    soul_content_missing: 400,
+  };
+  const soulErrorResponse = (res, err) => {
+    const code = typeof err?.code === "string" && err.code.startsWith("soul_") ? err.code : "";
+    const status = SOUL_ERROR_STATUS[code] || (code.startsWith("soul_name_") ? 400 : 500);
+    jsonResponse(res, { error: true, message: err?.message || String(err), ...(code ? { code } : {}) }, status);
+  };
+  const decodeSoulName = (raw) => {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return "";
+    }
+  };
   routes.get("/api/souls", nodeRoute(async (req, res, url) => {
       try {
         const config = await loadConfig();
@@ -4479,10 +4498,14 @@ async function main() {
         content: soulContent,
         category,
       } = await readBody(req);
-      if (!rawName || !soulContent) {
+      if (!String(rawName || "").trim() || !String(soulContent || "").trim()) {
         jsonResponse(
           res,
-          { error: true, message: "Missing name or content" },
+          {
+            error: true,
+            code: String(rawName || "").trim() ? "soul_content_missing" : "soul_name_empty",
+            message: "Missing name or content",
+          },
           400,
         );
         return;
@@ -4493,10 +4516,7 @@ async function main() {
           await createSoul({ name: rawName, content: soulContent, category }),
         );
       } catch (err) {
-        const status = /conflict|already exists|Invalid/i.test(err.message)
-          ? 409
-          : 500;
-        jsonResponse(res, { error: true, message: err.message }, status);
+        soulErrorResponse(res, err);
       }
       return;
 
@@ -4531,7 +4551,7 @@ async function main() {
           name: soul.name,
         });
       } catch (err) {
-        jsonResponse(res, { error: true, message: err.message }, 500);
+        soulErrorResponse(res, err);
       }
       return;
 
@@ -5610,7 +5630,7 @@ async function main() {
       url.pathname.startsWith("/api/souls/") &&
       url.pathname.endsWith("/content")
     ) {
-      const sname = decodeURIComponent(
+      const sname = decodeSoulName(
         url.pathname.slice("/api/souls/".length, -"/content".length),
       );
       try {
@@ -5618,7 +5638,7 @@ async function main() {
           preferCategory: url.searchParams.get("category") || "",
         }));
       } catch (err) {
-        jsonResponse(res, { error: true, message: err.message }, 500);
+        soulErrorResponse(res, err);
       }
       return;
     }
@@ -5628,20 +5648,19 @@ async function main() {
       url.pathname.startsWith("/api/souls/") &&
       url.pathname.endsWith("/content")
     ) {
-      const sname = decodeURIComponent(
+      const sname = decodeSoulName(
         url.pathname.slice("/api/souls/".length, -"/content".length),
       );
       const { content: soulContent } = await readBody(req);
       try {
         jsonResponse(res, await updateSoulContent(sname, soulContent));
       } catch (err) {
-        const status = /not found/i.test(err.message) ? 404 : 500;
-        jsonResponse(res, { error: true, message: err.message }, status);
+        soulErrorResponse(res, err);
       }
       return;
     }
     if (req.method === "DELETE" && url.pathname.startsWith("/api/souls/")) {
-      const sname = decodeURIComponent(
+      const sname = decodeSoulName(
         url.pathname.slice("/api/souls/".length),
       );
       try {
@@ -5661,12 +5680,7 @@ async function main() {
         await pool.reloadConfig();
         jsonResponse(res, { ok: true });
       } catch (err) {
-        const status = /Cannot delete/i.test(err.message)
-          ? 403
-          : /not found/i.test(err.message)
-            ? 404
-            : 500;
-        jsonResponse(res, { error: true, message: err.message }, status);
+        soulErrorResponse(res, err);
       }
       return;
     }
