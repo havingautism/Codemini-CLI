@@ -10,7 +10,8 @@ Codemini 不内置任何飞书 SDK，也不自己连飞书。接法只有一种�
 
 ```bash
 codemini feishu run <key> <task...> [--project <dir>] [--approval review|auto|full-access]
-codemini feishu sessions          # 打印 key → 会话的映射（JSON）
+codemini feishu sessions          # 打印 key → 当前会话的映射（JSON）
+codemini feishu sessions --all    # 列出所有飞书会话，包括轮换掉的旧会话
 codemini feishu reset <key>       # 解绑 key，下次消息开新会话
 ```
 
@@ -35,7 +36,8 @@ key 由你的进程拼好再传进来。格式不对时，stderr 输出 `codemin
 
 ## 3. 上下文怎么保存
 
-- 第一次见到某个 key，会新建一个 Codemini 会话，把 `key → 会话 id` 存进全局 SQLite（`<配置目录>/codemini.sqlite` 的 `feishu_bindings` 表）。之后同一个 key 都续接这个会话，跨进程、跨重启都有效。这些会话在 Web 和桌面端的会话列表里也能看到。
+- 第一次见到某个 key，会新建一个 Codemini 会话，把 `key → 会话 id` 存进全局 SQLite（`<配置目录>/codemini.sqlite` 的 `feishu_bindings` 表）。之后同一个 key 都续接这个会话，跨进程、跨重启都有效。
+- 飞书会话不会出现在 Web / 桌面端侧边栏、TUI 的历史会话列表里，打开项目时也不会被当成「最近会话」自动选中。要找它们用 `codemini feishu sessions --all`（见第 8 节）。会话 id 记在全局 SQLite 的 `feishu_sessions` 表里；升级后第一次打开数据库时，会把 `feishu_bindings` 里现有的会话补记进去。
 - **项目目录在建会话时就定了。** `--project`（不传时依次用 `feishu.project_dir`、当前工作目录）只对**新建**的会话生效。已经绑定的 key 会继续用原会话的目录；要换目录，先发 `/new` 或执行 `feishu reset <key>`。
 - **空闲 24 小时自动换新会话**（`feishu.idle_reset_hours`，单位小时）：超时后的下一条任务会开一个新会话，并把旧会话的摘要放进这条任务前面的 `<previous-session-summary>` 标签里。摘要优先用旧会话最近一次压缩生成的总结；如果从没压缩过，就取最后 6 条用户和助手的文字消息，每条最多 400 字，总共最多 3000 字。发生换新时，stdout 第一行会先输出：`已空闲超过 24 小时，自动开启新会话，并带上了上次会话的摘要。`（旧会话不删）
 - 多人群聊不会自动加发言人前缀，因为 `run` 拿不到发送人。需要的话，自己在任务文本前面加上 `[张三] `。
@@ -103,7 +105,17 @@ codemini feishu reset p2p:ou_x
 # Unbound p2p:ou_x; the next message starts a new session.   （key 不存在时输出 No such key.）
 ```
 
-`reset` 只删映射，不删会话本身。
+```bash
+codemini feishu sessions --all  # 所有飞书会话，最近更新的在前，下面为节选
+# {"sessions":[{"sessionId":"...","key":"p2p:ou_x","title":"...","projectDir":"/srv/repo",
+#   "messageCount":12,"current":true,"createdAt":"...","updatedAt":"..."}]}
+```
+
+`current` 为 `true` 表示这个 key 现在还绑在这个会话上；`false` 是空闲轮换或 `/new` 换下来的旧会话。
+
+`reset` 只删映射，不删会话本身；会话仍然算飞书会话，不会回到侧边栏。
+
+升级前就已经被轮换掉的旧会话，`feishu_bindings` 里没有记录，所以补记不到，仍会留在侧边栏，可以在侧边栏里手动删除。
 
 ## 9. 配置文件
 

@@ -99,6 +99,14 @@ function createGlobalSchema(db, currentVersion = 0) {
       id INTEGER PRIMARY KEY CHECK(id = 1), owner_id TEXT NOT NULL, pid INTEGER NOT NULL,
       lease_until TEXT NOT NULL, heartbeat_at TEXT NOT NULL
     ) STRICT;
+    -- Every session a Feishu key ever used. Session lists leave these out.
+    CREATE TABLE IF NOT EXISTS feishu_sessions (
+      session_id TEXT PRIMARY KEY, key TEXT NOT NULL, created_at TEXT NOT NULL
+    ) STRICT;
+    -- Backfill from bindings written before this table existed. A binding only
+    -- remembers the current session, so sessions rotated away earlier stay listed.
+    INSERT OR IGNORE INTO feishu_sessions (session_id, key, created_at)
+      SELECT session_id, key, created_at FROM feishu_bindings;
   `);
   for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
     db.exec(`CREATE TRIGGER IF NOT EXISTS scheduled_tasks_changed_${operation}

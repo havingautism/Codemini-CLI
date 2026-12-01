@@ -2,11 +2,11 @@ import { loadConfig } from '../core/config-store.js';
 import { normalizeFeishuConfig, retiredFeishuKeys } from '../core/feishu/config.js';
 import { createRuntimeRunner } from '../core/feishu/runner.js';
 import { createFeishuBridge } from '../core/feishu/bridge.js';
-import { listFeishuBindings, deleteFeishuBinding } from '../core/feishu/store.js';
+import { listFeishuBindings, listFeishuSessions, deleteFeishuBinding } from '../core/feishu/store.js';
 
 const USAGE = `Usage:
   codemini feishu run <key> <task...> [--project <dir>] [--approval review|auto]
-  codemini feishu sessions
+  codemini feishu sessions [--all]
   codemini feishu reset <key>
 Keys: p2p:<open_id> | group:<chat_id>[:thread:<id>]. Settings live under feishu.* in config.
 Your own Feishu bot process calls \`run\` and sends the stdout back to the chat; see feishu.md.`;
@@ -14,11 +14,12 @@ Your own Feishu bot process calls \`run\` and sends the stdout back to the chat;
 const REMOVED = '已移除：Codemini 不再内置飞书客户端。请让你自己的飞书机器人进程调用 `codemini feishu run <key> <task>`，并把 stdout 发回会话（见 feishu.md）。';
 
 function parseFlags(args) {
-  const flags = { project: '', approval: '', rest: [] };
+  const flags = { project: '', approval: '', all: false, rest: [] };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--project') flags.project = args[++index] || '';
     else if (arg === '--approval') flags.approval = String(args[++index] || '').replace('-', '_');
+    else if (arg === '--all') flags.all = true;
     else if (arg === '--post') throw new Error(`--post ${REMOVED}`);
     else flags.rest.push(arg);
   }
@@ -73,7 +74,10 @@ export async function handleFeishu(args = []) {
   const flags = parseFlags(rest);
   switch (sub) {
     case 'run': return runOnce(flags);
-    case 'sessions': return console.log(JSON.stringify({ bindings: listFeishuBindings() }, null, 2));
+    // Feishu sessions are hidden from the sidebar and TUI history; --all is where to find them.
+    case 'sessions': return console.log(JSON.stringify(flags.all
+      ? { sessions: listFeishuSessions() }
+      : { bindings: listFeishuBindings() }, null, 2));
     case 'reset': {
       if (!flags.rest[0]) throw new Error(USAGE);
       return console.log(deleteFeishuBinding(flags.rest[0]) ? `Unbound ${flags.rest[0]}; the next message starts a new session.` : 'No such key.');

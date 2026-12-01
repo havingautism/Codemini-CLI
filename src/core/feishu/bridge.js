@@ -80,6 +80,9 @@ export function createFeishuBridge({
 
   const newSessionFor = async (key, chatId) => {
     const session = await sessions.create(feishu.project_dir);
+    // Mark before anything else can list it: Feishu sessions stay out of the
+    // sidebar, TUI history and project lookups (see `codemini feishu sessions --all`).
+    store.markFeishuSession({ sessionId: session.id, key }, now());
     session.mode = feishu.mode;
     await sessions.save(session);
     store.saveFeishuBinding({ key, sessionId: session.id, projectDir: session.projectDir || feishu.project_dir, chatId }, now());

@@ -6,7 +6,8 @@ Codemini does not connect to Feishu (Lark) itself. Your own bot process receives
 
 ```
 codemini feishu run <key> <task...> [--project <dir>] [--approval review|auto]
-codemini feishu sessions          # key -> session bindings (JSON)
+codemini feishu sessions          # key -> current session bindings (JSON)
+codemini feishu sessions --all    # every Feishu session, rotated ones included
 codemini feishu reset <key>       # forget the binding; next task starts a new session
 ```
 
@@ -18,6 +19,7 @@ codemini feishu reset <key>       # forget the binding; next task starts a new s
 
 - Key: `p2p:<open_id>` for private chats, `group:<chat_id>` for groups, optionally `group:<chat_id>:thread:<id>`. The caller builds the key.
 - The mapping lives in the global SQLite database (`feishu_bindings`; additive tables, schema version unchanged).
+- Every session a key has used is recorded in `feishu_sessions`. These sessions are left out of the Web/desktop sidebar, the TUI session history and the preferred-session lookup when a project opens; `listSessions(..., { includeFeishu: true })` opts back in. `codemini feishu sessions --all` lists them. On each database open, `feishu_bindings` is backfilled into `feishu_sessions`; sessions rotated away before the upgrade are not recoverable and stay listed.
 - The caller must run one task per key at a time; `run` has no cross-process lock.
 - After `feishu.idle_reset_hours` (default 24) without activity, the next task starts a new session. The old session's latest compaction summary (or, if it never compacted, its last few turns) is prepended to that first task inside `<previous-session-summary>`. Nothing is added to the system prompt, so the prompt cache prefix is unchanged.
 

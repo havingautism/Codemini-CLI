@@ -24,7 +24,7 @@ Usage:
   codemini harness metrics [--limit <n>]
   codemini doctor
   codemini schedule start|status
-  codemini feishu run <key> <task>|sessions|reset <key>
+  codemini feishu run <key> <task>|sessions [--all]|reset <key>
   codemini skill list|install|enable|disable|inspect|reindex
   codemini --version
   codemini --help`);
