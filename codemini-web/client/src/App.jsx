@@ -19,10 +19,11 @@ import { useGitWorkspace } from "@/hooks/use-git-workspace.js";
 import { getLocale, t } from "../i18n/index.js";
 import { Sidebar } from "@/components/Sidebar.jsx";
 import { ChatPanel } from "@/components/ChatPanel.jsx";
+import { ApprovalCard } from "@/components/ApprovalDialog.jsx";
+import { UserInputCard } from "@/components/UserInputDialog.jsx";
 import { InputBar } from "@/components/InputBar.jsx";
 import { createComposerDraftStore } from "@/lib/composer-drafts.js";
 import { StatusBar } from "@/components/StatusBar.jsx";
-import { ApprovalDialog } from "@/components/ApprovalDialog.jsx";
 import { ReflectApprovalDialog } from "@/components/ReflectApprovalDialog.jsx";
 import { DreamDialog } from "@/components/DreamDialog.jsx";
 import { SpecApprovalDialog } from "@/components/SpecApprovalDialog.jsx";
@@ -244,6 +245,7 @@ function Shell() {
   const { state, actions } = useApp();
   const desktopTitleBar = useSyncExternalStore(subscribeToWindowControls, windowControlsVisible);
   const approvalRequest = interactiveRequestForSession(state, "approval");
+  const userInputRequest = interactiveRequestForSession(state, "userInput");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [activateProject, setActivateProject] = useState({ dir: "", token: 0 });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -845,6 +847,35 @@ function Shell() {
                 onOpenChange={actions.setDreamDialogOpen}
                 onRetry={() => actions.runChatAction("dream")}
               />
+              {(approvalRequest || userInputRequest) && (
+                <div className="mb-2 flex flex-col gap-2">
+                  {approvalRequest && (
+                    <ApprovalCard
+                      key={approvalRequest.id}
+                      request={approvalRequest}
+                      disabled={!state.runtimeConnected}
+                      onDecision={(id, actionName, payload) =>
+                        actions.approve(id, actionName, approvalRequest.sessionId, payload)
+                      }
+                    />
+                  )}
+                  {userInputRequest && (
+                    <UserInputCard
+                      key={userInputRequest.id}
+                      request={userInputRequest}
+                      disabled={!state.runtimeConnected}
+                      onRespond={(id, response) =>
+                        actions.respondToUserInput(id, response, userInputRequest.sessionId)
+                      }
+                    />
+                  )}
+                </div>
+              )}
+              {rs.status === "interrupted" && !approvalRequest && !userInputRequest && (
+                <p role="status" className="mb-2 text-sm text-(--text-secondary)">
+                  {t("interactionInterrupted")}
+                </p>
+              )}
               <MemoInputBar
                 key={state.currentSessionId || "no-session"}
                 sessionId={state.currentSessionId || ""}
@@ -947,14 +978,6 @@ function Shell() {
       </div>
 
       </div>
-
-      <ApprovalDialog
-        request={approvalRequest}
-        open={!!approvalRequest}
-        onDecision={(id, actionName, payload) =>
-          actions.approve(id, actionName, approvalRequest?.sessionId, payload)
-        }
-      />
 
       <SpecApprovalDialog
         spec={state.pendingSpecApproval}

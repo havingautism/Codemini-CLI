@@ -1,6 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reduceSessionEvent } from '../codemini-web/client/src/lib/session-state.js';
+import { interactiveRequestForSession, projectSessionRuntime, sessionInteractionStatus } from '../codemini-web/client/src/lib/session-ui-state.js';
+
+test('model review activity can be restored, yields to human interaction, and clears on abort', () => {
+  const base = { sessionRuntimeById: {}, sessionMessagesById: {} };
+  const reviewing = reduceSessionEvent(base, {
+    type: 'connected',
+    sessionInteractions: { review: { status: 'running', reviewingAccess: true } },
+  });
+  assert.equal(projectSessionRuntime([{ id: 'review' }], reviewing.sessionRuntimeById)[0].interactionStatus, 'reviewing_access');
+  const waiting = reduceSessionEvent(reviewing, { type: 'approval:request', sessionId: 'review', id: 'request' });
+  assert.equal(sessionInteractionStatus(waiting.sessionRuntimeById.review), 'waiting_approval');
+  const aborted = reduceSessionEvent(waiting, { type: 'submit:done', sessionId: 'review', result: { aborted: true } });
+  assert.equal(sessionInteractionStatus(aborted.sessionRuntimeById.review), null);
+  const input = reduceSessionEvent(reviewing, { type: 'user-input:request', sessionId: 'review', request: { id: 'form' } });
+  assert.equal(sessionInteractionStatus(input.sessionRuntimeById.review), 'waiting_input');
+});
+
+test('reconnect restores each live interaction and clears completed or interrupted ones', () => {
+  const base = {
+    currentSessionId: 'running',
+    sessionMessagesById: {},
+    sessionRuntimeById: {
+      running: { status: 'running' },
+      done: { status: 'waiting_approval', pendingApproval: { id: 'stale' }, busy: true },
+      interrupted: { status: 'waiting_input', pendingUserInput: { id: 'lost' }, busy: true },
+    },
+  };
+  const restored = reduceSessionEvent(base, {
+    type: 'connected',
+    sessionInteractions: {
+      running: { status: 'running' },
+      review: { status: 'waiting_approval', pendingApprovals: [{ id: 'first' }, { id: 'second' }] },
+      input: { status: 'waiting_input', pendingUserInput: { id: 'form' } },
+      done: { status: 'completed', pendingApprovals: [] },
+    },
+  });
+  assert.equal(interactiveRequestForSession(restored, 'approval'), null);
+  assert.equal(interactiveRequestForSession({ ...restored, currentSessionId: 'review' }, 'approval').id, 'first');
+  assert.equal(interactiveRequestForSession({ ...restored, currentSessionId: 'input' }, 'userInput').id, 'form');
+  assert.equal(projectSessionRuntime([{ id: 'review' }], restored.sessionRuntimeById)[0].runtimeStatus, 'waiting_approval');
+  assert.equal(restored.sessionRuntimeById.done.pendingApproval, null);
+  assert.equal(restored.sessionRuntimeById.done.busy, false);
+  assert.equal(restored.sessionRuntimeById.interrupted.pendingUserInput, null);
+  assert.equal(restored.sessionRuntimeById.interrupted.status, 'interrupted');
+
+  const next = reduceSessionEvent(restored, { type: 'approval:resolved', sessionId: 'review', id: 'first' });
+  assert.equal(next.sessionRuntimeById.review.pendingApproval.id, 'second');
+  const stale = reduceSessionEvent(next, { type: 'user-input:resolved', sessionId: 'input', id: 'old-form' });
+  assert.equal(stale.sessionRuntimeById.input.pendingUserInput.id, 'form');
+});
 
 const sessionId = 'sess-1';
 

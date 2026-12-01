@@ -1006,70 +1006,71 @@ function ActionSkillPalette({
       role="listbox"
       aria-label={mentionMode ? t("workspaceFiles") : t("searchActionsAndSkills")}
       aria-busy={mentionMode && workspaceFilesLoading}
-      className="absolute bottom-full left-0 right-0 mb-1.5 max-h-[360px] overflow-y-auto rounded-lg border border-(--border-default) bg-(--bg-primary) shadow-[var(--shadow-default)] z-50 animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
-      style={{ scrollbarWidth: "thin" }}
+      className="absolute bottom-full left-0 right-0 z-50 mb-1.5 overflow-hidden rounded-lg border border-(--border-default) bg-(--bg-primary) shadow-[var(--shadow-default)] motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:slide-in-from-bottom-2"
     >
-      {!slashMode && !mentionMode ? <div className="sticky top-0 z-10 border-b border-(--border-default) bg-(--bg-primary) px-2 pt-2 pb-1.5">
-        <label className="action-skill-palette-search-shell flex items-center gap-2 rounded-md px-2">
-          <MagnifyingGlass size={14} className="text-(--text-muted)" />
-          <input
-            ref={searchRef}
-            type="search"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            aria-label={t("searchActionsAndSkills")}
-            placeholder={t("searchActionsAndSkills")}
-            className="action-skill-palette-search h-8 min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-[12px] text-(--text-primary) shadow-none outline-none ring-0 cursor-text placeholder:text-(--text-muted) focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0 focus-visible:shadow-none"
-          />
-        </label>
-        {error ? (
-          <div
-            role="alert"
-            className="px-1 pt-1.5 text-[11px] text-(--accent-red)"
-          >
-            {error}
+      <div className="max-h-[360px] overflow-y-auto [scrollbar-width:thin]">
+        {!slashMode && !mentionMode ? <div className="sticky top-0 z-10 border-b border-(--border-default) bg-(--bg-primary) px-2 pt-2 pb-1.5">
+          <label className="action-skill-palette-search-shell flex items-center gap-2 rounded-md px-2">
+            <MagnifyingGlass size={14} className="text-(--text-muted)" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              aria-label={t("searchActionsAndSkills")}
+              placeholder={t("searchActionsAndSkills")}
+              className="action-skill-palette-search h-8 min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-[12px] text-(--text-primary) shadow-none outline-none ring-0 cursor-text placeholder:text-(--text-muted) focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0 focus-visible:shadow-none"
+            />
+          </label>
+          {error ? (
+            <div
+              role="alert"
+              className="px-1 pt-1.5 text-[11px] text-(--accent-red)"
+            >
+              {error}
+            </div>
+          ) : null}
+        </div> : null}
+        {/* <div className="px-2.5 py-1.5 text-[11px] text-(--text-muted) font-medium flex items-center gap-1.5 uppercase tracking-[0.45px]">
+          Commands
+        </div>
+        <Separator className="my-2 bg-(--border-default)" /> */}
+        {mentionMode && workspaceFilesLoading && !hasItems ? (
+          <div className="flex items-center justify-center gap-2 px-2.5 py-5 text-[12px] text-(--text-muted)">
+            <CircleNotch size={14} className="animate-spin" />
+            <span>{t("workspaceFileSearching")}</span>
           </div>
         ) : null}
-      </div> : null}
-      {/* <div className="px-2.5 py-1.5 text-[11px] text-(--text-muted) font-medium flex items-center gap-1.5 uppercase tracking-[0.45px]">
-        Commands
+        {mentionMode && workspaceFilesError ? (
+          <div role="alert" className="px-2.5 py-4 text-center text-[12px] text-(--accent-red)">
+            {workspaceFilesError}
+          </div>
+        ) : null}
+        {!hasItems && !workspaceFilesLoading && !workspaceFilesError && (
+          <div className="px-2.5 py-5 text-[12px] text-(--text-muted) text-center">
+            {mentionMode ? t("noMatchingFiles") : t("noMatchingCommands")}
+          </div>
+        )}
+        {renderSection(
+          mentionMode ? t("workspaceFiles") : t("composerActions"),
+          mentionMode ? fileItems : actionItems,
+        )}
+        {!mentionMode &&
+          actionItems.length > 0 && (commandItems.length > 0 || skillItems.length > 0) && (
+          <Separator className=" my-1 bg-(--border-default)" />
+        )}
+        {!mentionMode && renderSection(t("composerCommands"), commandItems)}
+        {!mentionMode && commandItems.length > 0 && skillItems.length > 0 && (
+          <Separator className=" my-1 bg-(--border-default)" />
+        )}
+        {!mentionMode && renderSection(t("composerSkills"), skillItems)}
+        {mentionMode && hasItems ? (
+          <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-(--border-default) bg-(--bg-primary)/95 px-2.5 py-1.5 text-[10px] text-(--text-muted) backdrop-blur-sm">
+            <span>{t("workspaceFilePickerHint")}</span>
+            {workspaceFilesTruncated ? <span>{t("workspaceFileResultsLimited")}</span> : null}
+          </div>
+        ) : null}
       </div>
-      <Separator className="my-2 bg-(--border-default)" /> */}
-      {mentionMode && workspaceFilesLoading && !hasItems ? (
-        <div className="flex items-center justify-center gap-2 px-2.5 py-5 text-[12px] text-(--text-muted)">
-          <CircleNotch size={14} className="animate-spin" />
-          <span>{t("workspaceFileSearching")}</span>
-        </div>
-      ) : null}
-      {mentionMode && workspaceFilesError ? (
-        <div role="alert" className="px-2.5 py-4 text-center text-[12px] text-(--accent-red)">
-          {workspaceFilesError}
-        </div>
-      ) : null}
-      {!hasItems && !workspaceFilesLoading && !workspaceFilesError && (
-        <div className="px-2.5 py-5 text-[12px] text-(--text-muted) text-center">
-          {mentionMode ? t("noMatchingFiles") : t("noMatchingCommands")}
-        </div>
-      )}
-      {renderSection(
-        mentionMode ? t("workspaceFiles") : t("composerActions"),
-        mentionMode ? fileItems : actionItems,
-      )}
-      {!mentionMode &&
-        actionItems.length > 0 && (commandItems.length > 0 || skillItems.length > 0) && (
-        <Separator className=" my-1 bg-(--border-default)" />
-      )}
-      {!mentionMode && renderSection(t("composerCommands"), commandItems)}
-      {!mentionMode && commandItems.length > 0 && skillItems.length > 0 && (
-        <Separator className=" my-1 bg-(--border-default)" />
-      )}
-      {!mentionMode && renderSection(t("composerSkills"), skillItems)}
-      {mentionMode && hasItems ? (
-        <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-(--border-default) bg-(--bg-primary)/95 px-2.5 py-1.5 text-[10px] text-(--text-muted) backdrop-blur-sm">
-          <span>{t("workspaceFilePickerHint")}</span>
-          {workspaceFilesTruncated ? <span>{t("workspaceFileResultsLimited")}</span> : null}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1484,22 +1485,23 @@ export function InputBar({
       }
 
       if (item?.kind === "action") {
-        if (inputLocked || item.disabled) return;
+        if (inputLocked || item.disabled || actionSubmissionRef.current) return;
+        if (paletteSlashMode) {
+          setValue((current) => parseComposerSlashQuery(current) === null ? current : "");
+        }
+        setPaletteOpen(false);
+        setPaletteSlashMode(false);
+        setPaletteMentionMode(false);
         if (item.name === "capture") {
           setActionParameter((current) =>
             beginActionParameter(current, item.name),
           );
-          setPaletteOpen(false);
           textareaRef.current?.focus();
           return;
         }
-        if (actionSubmissionRef.current) return;
         actionSubmissionRef.current = true;
         setPaletteError("");
         setActionSubmitting(true);
-        setPaletteOpen(false);
-        setPaletteSlashMode(false);
-        setPaletteMentionMode(false);
         try {
           onActionStart?.(item.name);
           await new Promise((resolve) => requestAnimationFrame(resolve));

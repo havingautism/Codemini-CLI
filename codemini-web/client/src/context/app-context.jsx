@@ -312,6 +312,7 @@ const initialState = {
   runtimeActivities: [],
   approvalRequest: null,
   userInputRequest: null,
+  runtimeConnected: false,
   config: null,
   configStatus: null,
   windowsSandboxSetup: null,
@@ -568,7 +569,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "reflect",
       status: "done",
-      emoji: "✨",
       label: t("runtimeActivityReflectSaved"),
       detail: command,
     };
@@ -577,7 +577,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "reflect",
       status: "running",
-      emoji: "📝",
       label: t("runtimeActivityReflectRevised"),
     };
   }
@@ -585,7 +584,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "reflect",
       status: "running",
-      emoji: "🪞",
       label: t("runtimeActivityReflectPending"),
     };
   }
@@ -593,7 +591,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "reflect",
       status: "done",
-      emoji: "🗑️",
       label: t("runtimeActivityReflectDiscarded"),
     };
   }
@@ -601,7 +598,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "reflect",
       status: "done",
-      emoji: "🪞",
       label: t("runtimeActivityReflectNone"),
     };
   }
@@ -609,7 +605,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "dream",
       status: "error",
-      emoji: "⚠️",
       label: t("runtimeActivityDreamError"),
       detail: value.slice("Dream failed:".length).trim(),
     };
@@ -618,7 +613,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "dream",
       status: "done",
-      emoji: "🌙",
       label: t("runtimeActivityDreamDone"),
     };
   }
@@ -626,7 +620,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "compact",
       status: "done",
-      emoji: "🪄",
       label: value.includes(" preview")
         ? t("runtimeActivityMicroCompactPreview")
         : t("runtimeActivityMicroCompactDone"),
@@ -640,7 +633,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "compact",
       status: "done",
-      emoji: "🧳",
       label: value.includes(" preview")
         ? t("runtimeActivityCompactPreview")
         : t("runtimeActivityCompactDone"),
@@ -651,7 +643,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "inbox",
       status: "done",
-      emoji: "📥",
       label: t("runtimeActivityInboxCaptured"),
     };
   }
@@ -659,7 +650,6 @@ function getRuntimeActivityFromSystemText(text) {
     return {
       key: "inbox",
       status: "done",
-      emoji: "📬",
       label: t("runtimeActivityInboxListed"),
     };
   }
@@ -678,7 +668,6 @@ function restoreRuntimeActivitiesFromMessages(messages) {
       id: `runtime-${key}`,
       key,
       status: runtimeActivityStatus(activity),
-      emoji: activity.emoji || "•",
       label: activity.label || "",
       detail: activity.detail || "",
       timestamp: msg.at || new Date().toISOString(),
@@ -1230,7 +1219,6 @@ export function AppProvider({ children }) {
         id,
         key,
         status: runtimeActivityStatus(activity),
-        emoji: activity.emoji || "•",
         label: activity.label || "",
         detail: activity.detail || "",
         ...(Number.isFinite(activity.contextPct) ? { contextPct: activity.contextPct } : {}),
@@ -1317,7 +1305,11 @@ export function AppProvider({ children }) {
     try {
       const result = await api.fetchRuntimeSessions();
       if (!isAlive()) return null;
-      setState((prev) => hydrateSessionRuntimes(prev, result?.sessions));
+      if (!result?.sessions) return null;
+      setState((prev) => ({
+        ...hydrateSessionRuntimes(prev, result.sessions),
+        runtimeConnected: true,
+      }));
       return result?.sessions || {};
     } catch {
       return null;
@@ -1987,6 +1979,9 @@ export function AppProvider({ children }) {
       if (!event?.type) return;
       if (isProjectIndexEvent(event)) return;
       const s = stateRef.current;
+      if (event.type === "connected") {
+        setState((prev) => ({ ...reduceSessionEvent(prev, event), runtimeConnected: true }));
+      }
       if (event.type === "connected" || (event.type === "agent-terminals:changed" && event.sessionId === s.currentSessionId)) {
         setState((prev) => ({ ...prev, agentTerminalRevision: (prev.agentTerminalRevision || 0) + 1 }));
       }
@@ -2094,7 +2089,6 @@ export function AppProvider({ children }) {
             upsertRuntimeActivity({
               key: "compact",
               status: "running",
-              emoji: "🧳",
               label: t("runtimeActivityCompactResuming"),
               contextPct: event.resumedContextPct,
             });
@@ -2557,7 +2551,6 @@ export function AppProvider({ children }) {
           upsertRuntimeActivity({
             key: "compact",
             status: "running",
-            emoji: "🧳",
             label: t("runtimeActivityCompacting"),
             contextPct: event.beforePct,
           });
@@ -2571,7 +2564,6 @@ export function AppProvider({ children }) {
           upsertRuntimeActivity({
             key: "compact",
             status: "done",
-            emoji: "🧳",
             label: t("runtimeActivityCompactDone"),
           });
           break;
@@ -3019,6 +3011,7 @@ export function AppProvider({ children }) {
     es.onerror = () => {
       es.close();
       batcher.flush();
+      update({ runtimeConnected: false });
       clearTimeout(reconnectRef.current);
       reconnectRef.current = setTimeout(() => {
         loadRuntimeSessions()
@@ -3027,7 +3020,7 @@ export function AppProvider({ children }) {
       }, 3000);
     };
     sseRef.current = es;
-  }, [handleEvent, loadRuntimeSessions]);
+  }, [handleEvent, loadRuntimeSessions, update]);
 
   useEffect(() => {
     let alive = true;
@@ -3828,16 +3821,13 @@ export function AppProvider({ children }) {
             actionName,
             { requestId: id, ...payload },
           );
-          if (result?.error) {
-            if (result.code === "STALE_INTERACTION") return;
-            throw new Error(result.message || "Request failed");
+          if (result?.code === "STALE_INTERACTION") {
+            setState((prev) => reduceSessionEvent(prev, { type: "approval:resolved", sessionId, id }));
+            return true;
           }
-        } catch (err) {
-          addMessage({
-            role: "error",
-            text: `Failed: ${err.message}`,
-            timestamp: new Date().toISOString(),
-          });
+          return !result?.error && result?.ok !== false && result?.accepted !== false;
+        } catch {
+          return false;
         }
       },
 
@@ -3849,22 +3839,13 @@ export function AppProvider({ children }) {
             id,
             response,
           );
-          if (result?.code === "STALE_INTERACTION") return;
-          if (result?.error || result?.ok === false) {
-            addMessage({
-              role: "error",
-              text: `Failed: ${result?.message || "Request failed"}`,
-              timestamp: new Date().toISOString(),
-            });
-            await loadState();
+          if (result?.code === "STALE_INTERACTION") {
+            setState((prev) => reduceSessionEvent(prev, { type: "user-input:resolved", sessionId: effectiveSessionId, id }));
+            return true;
           }
-        } catch (err) {
-          addMessage({
-            role: "error",
-            text: `Failed: ${err.message}`,
-            timestamp: new Date().toISOString(),
-          });
-          await loadState();
+          return !result?.error && result?.ok !== false && result?.accepted !== false;
+        } catch {
+          return false;
         }
       },
 

@@ -789,6 +789,15 @@ export async function runAgentLoop({
   let lastAutoDreamCheckStep = 0;
 
   let stopHookBlockCount = 0;
+  async function reviewToolAccess(id, reviewOptions) {
+    onEvent?.({ type: 'access:review_start', id });
+    try {
+      return await reviewAskWithLlm(reviewOptions);
+    } finally {
+      onEvent?.({ type: 'access:review_end', id });
+    }
+  }
+
   async function fireStopHooks(lastAssistantMessage = '') {
     if (!skillHooksSession) return { denied: false };
     const result = await fireSkillHookEvent({
@@ -1405,7 +1414,7 @@ export async function runAgentLoop({
         const evaluateFn = typeof evaluateCommand === 'function'
           ? evaluateCommand
           : (await import('./command-evaluator.js')).evaluateCommandWithLLM;
-        llmReview = await reviewAskWithLlm({
+        llmReview = await reviewToolAccess(call.id, {
           evaluate: evaluateFn,
           toolName,
           args: approvalArgs,
@@ -1782,7 +1791,7 @@ export async function runAgentLoop({
         } else if (hookApprovedNetwork || (originalNetworkApproved
           && (!skillHooksSession || toolCallSignature(toolName, effectiveArgs) === originalCallSignature))) {
           networkDecision = { approved: true };
-        } else if (normalizedApprovalMode === 'auto' && (networkLlmReview = await reviewAskWithLlm({
+        } else if (normalizedApprovalMode === 'auto' && (networkLlmReview = await reviewToolAccess(call.id, {
           evaluate: typeof evaluateCommand === 'function'
             ? evaluateCommand
             : (await import('./command-evaluator.js')).evaluateCommandWithLLM,

@@ -47,6 +47,7 @@ const SESSION_SCOPED_RUNTIME_KEYS = new Set([
   "pendingApproval",
   "pendingApprovals",
   "pendingUserInput",
+  "reviewingAccess",
   "pendingSpecApproval",
   "pendingReflectSkill",
   "requestInFlight",
@@ -164,11 +165,14 @@ export function createSessionState(overrides = {}) {
 export function hydrateSessionRuntimes(state, runtimes = {}) {
   const sessionRuntimeById = { ...state.sessionRuntimeById };
   for (const [sessionId, runtime] of Object.entries(runtimes || {})) {
-    sessionRuntimeById[sessionId] = {
+    const merged = {
       ...sessionRuntimeById[sessionId],
       ...runtime,
       sessionId,
     };
+    sessionRuntimeById[sessionId] = Array.isArray(runtime?.pendingApprovals)
+      ? withApprovalQueue(merged, normalizeApprovalQueue(runtime))
+      : merged;
   }
   return { ...state, sessionRuntimeById };
 }
@@ -327,6 +331,9 @@ export function reduceSessionRuntimeEvent(state, event) {
       ...(event.state || {}),
       sessionId,
     };
+    if (!KEEP_PENDING_APPROVAL_STATUSES.has(event.state?.status)) {
+      merged.reviewingAccess = false;
+    }
     const queue = normalizeApprovalQueue(previous);
     runtime = KEEP_PENDING_APPROVAL_STATUSES.has(event.state?.status)
       ? withApprovalQueue(merged, queue)
@@ -334,6 +341,8 @@ export function reduceSessionRuntimeEvent(state, event) {
     if (previous.pendingUserInput && event.state?.status !== "waiting_input") {
       runtime = { ...runtime, pendingUserInput: null };
     }
+  } else if (event.type === "access:review_state") {
+    runtime = { ...previous, reviewingAccess: event.reviewingAccess === true, sessionId };
   } else if (event.type === "approval:request") {
     runtime = withApprovalQueue(
       { ...previous, sessionId },
@@ -353,7 +362,9 @@ export function reduceSessionRuntimeEvent(state, event) {
       sessionId,
     };
   } else if (event.type === "user-input:resolved") {
-    runtime = { ...previous, pendingUserInput: null, sessionId };
+    if (!event.id || previous.pendingUserInput?.id === event.id) {
+      runtime = { ...previous, pendingUserInput: null, sessionId };
+    }
   } else if (event.type === "mode:changed") {
     runtime = { ...previous, ...event, sessionId };
   } else if (event.type === "approval-mode:changed") {
@@ -375,6 +386,7 @@ export function reduceSessionRuntimeEvent(state, event) {
         pendingApproval: null,
         pendingApprovals: [],
         pendingUserInput: null,
+        reviewingAccess: false,
         sessionId,
       };
     } else if (previous.pendingApproval || previous.pendingApprovals?.length || previous.pendingUserInput) {
@@ -393,6 +405,7 @@ export function reduceSessionRuntimeEvent(state, event) {
         pendingApproval: null,
         pendingApprovals: [],
         pendingUserInput: null,
+        reviewingAccess: false,
         sessionId,
       };
     }
@@ -780,6 +793,28 @@ export function reduceSessionTranscriptEvent(state, event) {
 }
 
 export function reduceSessionEvent(state, event) {
+  if (event.type === "connected" && event.sessionInteractions) {
+    const current = state.sessionRuntimeById;
+    const snapshot = event.sessionInteractions;
+    const sessionRuntimeById = { ...current };
+    for (const sessionId of new Set([...Object.keys(current), ...Object.keys(snapshot)])) {
+      const previous = current[sessionId];
+      const live = snapshot[sessionId];
+      const wasWaiting = previous?.status === "waiting_approval" || previous?.status === "waiting_input";
+      if (!live && !wasWaiting && !previous?.pendingApproval && !previous?.pendingUserInput && !previous?.reviewingAccess) continue;
+      const status = live?.status || (wasWaiting ? "interrupted" : previous?.status);
+      const runtime = {
+        ...previous,
+        sessionId,
+        status,
+        busy: sessionRuntimeIsBusy({ status }),
+        pendingUserInput: live?.pendingUserInput || null,
+        reviewingAccess: live?.reviewingAccess === true,
+      };
+      sessionRuntimeById[sessionId] = withApprovalQueue(runtime, normalizeApprovalQueue(live));
+    }
+    return { ...state, sessionRuntimeById };
+  }
   return reduceSessionTranscriptEvent(
     reduceSessionRuntimeEvent(state, event),
     event,

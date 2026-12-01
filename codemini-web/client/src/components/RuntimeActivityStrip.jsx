@@ -1,4 +1,4 @@
-import { CheckCircle, XCircle } from "@/lib/icons";
+import { ArrowsInSimple, CheckCircle, Info, Tray, XCircle } from "@/lib/icons";
 import { SessionOrb } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
@@ -11,15 +11,15 @@ const STATUS_STYLES = {
     icon: CheckCircle,
     className:
       "border-(--accent-green)/30 bg-(--accent-green-bg) text-(--accent-green)",
-    iconClassName: "",
   },
   error: {
     icon: XCircle,
     className:
       "border-(--accent-red)/30 bg-(--accent-red-bg) text-(--accent-red)",
-    iconClassName: "",
   },
 };
+
+const ACTIVITY_ICONS = { compact: ArrowsInSimple, inbox: Tray };
 
 export function RuntimeActivityStrip({ activities = [] }) {
   const visible = activities
@@ -31,7 +31,8 @@ export function RuntimeActivityStrip({ activities = [] }) {
     <div className="mb-2 flex flex-wrap items-center justify-center gap-2">
       {visible.map((activity) => {
         const style = STATUS_STYLES[activity.status] || STATUS_STYLES.done;
-        const Icon = style.icon;
+        const StatusIcon = style.icon;
+        const ActivityIcon = ACTIVITY_ICONS[activity.key] || Info;
         const isRunning = activity.status === "running";
         return (
           <div
@@ -42,14 +43,7 @@ export function RuntimeActivityStrip({ activities = [] }) {
               style.className,
             )}
           >
-            <span className="shrink-0" aria-hidden="true">
-              {activity.emoji}
-            </span>
-            {isRunning ? (
-              <SessionOrb state="working" />
-            ) : (
-              <Icon size={13} className={cn("shrink-0", style.iconClassName)} />
-            )}
+            <ActivityIcon size={14} className="shrink-0" aria-hidden="true" />
             <span className="truncate text-(--text-primary)">
               {activity.label}
             </span>
@@ -57,6 +51,11 @@ export function RuntimeActivityStrip({ activities = [] }) {
               <span className="max-w-[180px] truncate text-(--text-muted)">
                 {activity.detail}
               </span>
+            )}
+            {isRunning ? (
+              <SessionOrb state="working" />
+            ) : (
+              <StatusIcon size={13} className="shrink-0" aria-hidden="true" />
             )}
           </div>
         );

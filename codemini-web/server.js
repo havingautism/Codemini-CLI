@@ -828,6 +828,13 @@ function poolBridge(pool, sessionId) {
   return pool.entries.get(sessionId)?.bridge || null;
 }
 
+function liveRuntimeStates(pool) {
+  return Object.fromEntries(pool.listStates().map((state) => [
+    state.sessionId,
+    { ...state, ...poolBridge(pool, state.sessionId)?.getPendingInteractions?.() },
+  ]));
+}
+
 function requireSessionId(res, sessionId) {
   const normalized = String(sessionId || "").trim();
   if (normalized) return normalized;
@@ -1184,11 +1191,17 @@ export function createWebRuntimeApi({
   }));
   runtimeRoutes.get("/api/runtime/sessions", nodeRoute(async (req, res, url) => {
       const persisted = (await runtimeStatusStore?.read?.()) || {};
-      const states = Object.fromEntries(
-        pool.listStates().map((state) => [state.sessionId, state]),
-      );
+      const states = liveRuntimeStates(pool);
       for (const [sessionId, state] of Object.entries(persisted)) {
-        if (!states[sessionId]) states[sessionId] = { sessionId, ...state };
+        if (!states[sessionId]) {
+          states[sessionId] = {
+            sessionId,
+            ...state,
+            reviewingAccess: false,
+            pendingApprovals: [],
+            pendingUserInput: null,
+          };
+        }
       }
       jsonResponse(res, {
         sessions: states,
@@ -2764,7 +2777,12 @@ async function main() {
       sessionId: args.session,
       model: args.model,
     });
-  const eventBroker = createEventBroker({ getConnectionData: () => ({ scheduled: getScheduledChangeState() }) });
+  const eventBroker = createEventBroker({
+    getConnectionData: () => ({
+      scheduled: getScheduledChangeState(),
+      sessionInteractions: liveRuntimeStates(pool),
+    }),
+  });
   const unsubscribeAgentTerminals = subscribeAgentTerminals((sessionId) => {
     eventBroker.publish({ type: "agent-terminals:changed", sessionId });
   });

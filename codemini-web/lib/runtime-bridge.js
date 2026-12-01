@@ -268,6 +268,7 @@ export class RuntimeBridge {
   #clients = new Set();
   #approval = new ApprovalManager();
   #approvalRequests = new Map();
+  #activeAccessReviews = new Set();
   #userInput = new UserInputManager();
   #busy = false;
   #startupConsumed = false;
@@ -304,6 +305,7 @@ export class RuntimeBridge {
 
   #invalidateSubmit() {
     this.#submitToken += 1;
+    this.#activeAccessReviews.clear();
     return this.#submitToken;
   }
 
@@ -362,6 +364,12 @@ export class RuntimeBridge {
 
   #forwardRuntimeEvent(event, submitToken) {
     if (!this.#isSubmitActive(submitToken)) return;
+    if (event?.type === 'access:review_start' || event?.type === 'access:review_end') {
+      if (event.type === 'access:review_start') this.#activeAccessReviews.add(event.id);
+      else this.#activeAccessReviews.delete(event.id);
+      this.#publish({ type: 'access:review_state', reviewingAccess: this.#activeAccessReviews.size > 0 });
+      return;
+    }
     const messageId = this.#recordUiEvent(event);
     this.#publish(messageId ? { ...event, messageId } : event);
     if (['spec:pending_approval', 'reflect:pending_approval'].includes(event?.type)) {
@@ -1793,6 +1801,19 @@ export class RuntimeBridge {
 
   get approvalPendingCount() {
     return this.#approval.pendingCount;
+  }
+
+  getPendingInteractions() {
+    return {
+      reviewingAccess: this.#activeAccessReviews.size > 0,
+      pendingApprovals: [...this.#approvalRequests.values()].map((request) => ({
+        ...request,
+        sessionId: this.#sessionId,
+      })),
+      pendingUserInput: this.#userInput.current
+        ? { ...this.#userInput.current, sessionId: this.#sessionId }
+        : null,
+    };
   }
 
   handleUserInput(id, response) {

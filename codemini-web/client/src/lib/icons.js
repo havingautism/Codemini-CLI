@@ -8,6 +8,7 @@ import {
   IconAlertTriangleFilled,
   IconArrowRampRight2,
   IconArrowsMaximize,
+  IconArrowsMinimize,
   IconArticle,
   IconArticleFilled,
   IconBolt,
@@ -195,6 +196,7 @@ export const ArrowSquareOut = wrap(OpenNewWindowIcon, IconExternalLinkFilled);
 export const ArrowUp = wrap(ArrowUpIcon);
 export const ArrowsClockwise = wrap(RefreshIcon);
 export const ArrowsOutSimple = wrap(IconArrowsMaximize);
+export const ArrowsInSimple = wrap(IconArrowsMinimize);
 export const Camera = wrap(IconCamera, IconCameraFilled);
 export const Article = wrap(IconArticle, IconArticleFilled);
 export const BookOpen = wrap(IconBook, IconBookFilled);

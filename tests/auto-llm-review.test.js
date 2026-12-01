@@ -36,6 +36,7 @@ async function drive({
   config = baseConfig,
   evaluate = verdict('low'),
   approver,
+  onEvent,
   sessionAllows = [],
   handlers = {},
 }) {
@@ -65,6 +66,7 @@ async function drive({
         })),
       };
     },
+    onEvent,
     evaluateCommand: async (input) => { state.evaluations.push(input); return evaluate(input); },
     toolHandlers: { Bash: handler('Bash'), web_fetch: handler('web_fetch'), ...handlers },
     ...(approver ? {
@@ -77,6 +79,24 @@ async function drive({
 }
 
 const sh = (command, extra = {}) => ({ args: { command, ...extra } });
+
+test('model access review ends before human approval even when evaluation fails', async () => {
+  const order = [];
+  await drive({
+    calls: [sh('npm install lodash')],
+    evaluate: async () => { order.push('evaluate'); throw new Error('review unavailable'); },
+    approver: async () => { order.push('approve'); return { approved: false }; },
+    onEvent: ({ type, id }) => {
+      if (type === 'access:review_start' || type === 'access:review_end') order.push([type, id]);
+    },
+  });
+  assert.deepEqual(order, [
+    ['access:review_start', 'call-1-0'],
+    'evaluate',
+    ['access:review_end', 'call-1-0'],
+    'approve',
+  ]);
+});
 
 test('LLM review helpers: auto only, ask only, rule-settled calls skipped', () => {
   const ask = { action: 'shell', effect: 'ask' };
