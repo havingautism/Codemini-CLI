@@ -174,7 +174,7 @@ export const en = {
   queueMore: "{{count}} more",
   inputPlanReviewDisabled: "Review the plan above before continuing",
   abort: "Stop",
-  continuedInNewSession: "Stopped — continued in a new conversation",
+  stoppedDivider: "Stopped",
   attachmentsLabel: "Attachments",
   attachmentFallbackPrompt: "Please review the attachments",
   attachmentUploading: "Uploading attachment…",

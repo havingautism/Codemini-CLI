@@ -176,7 +176,7 @@ export const zh = {
   queueMore: "还有 {{count}} 条",
   inputPlanReviewDisabled: "请先在上方审阅计划，批准、修改或否决后再继续输入",
   abort: "停止",
-  continuedInNewSession: "已停止，已在新会话中继续",
+  stoppedDivider: "已停止",
   attachmentsLabel: "附件",
   attachmentFallbackPrompt: "请查看附件",
   attachmentUploading: "正在上传附件…",

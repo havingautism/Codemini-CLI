@@ -60,7 +60,6 @@ import { canonicalShellToolName, shellToolName, toolNameAllowed } from './shell-
 import { createToolRuntime } from './tool-runtime.js';
 import { buildPromptRequestAudit } from './prompt-request-audit.js';
 import {
-  createContinuationSession,
   deriveSessionTitle,
   loadSession,
   listSessions,
@@ -4633,7 +4632,6 @@ async function askModelInSession({
   titleCoordinator = null,
   projectIsGit = Boolean(config?.runtime?.project_is_git),
   onExecutionModeSync = null,
-  onContinuationSession = null,
   workspaceRoot = process.cwd(),
   selectedSkillNames = [],
   memoryInject = null,
@@ -6266,9 +6264,11 @@ async function askModelInSession({
     if (onAgentEvent) onAgentEvent(event);
   };
 
-  // Freeze the aborted turn on the current session, then fork a continuation
-  // session that only keeps completed history. Send-now / continue-in-place
-  // skips the fork so the next prompt appends below the stopped turn.
+  // Manual stop keeps the same session: the stopped prompt stays as a
+  // display-only (local_only, model-hidden) user row and the partial reply is
+  // dropped from core history, so the next request reuses the exact
+  // model-visible prefix (prompt cache stays warm). Send-now /
+  // continue-in-place keeps the stopped turn model-visible instead.
   const discardAbortedTurnMessages = async () => {
     const addedCount = session.messages.length - turnStartMessageCount;
     if (addedCount <= 0) return false;
@@ -6308,26 +6308,6 @@ async function askModelInSession({
     return true;
   };
 
-  const forkContinuationAfterAbort = async () => {
-    const discarded = await discardAbortedTurnMessages();
-    if (!persistSession || !discarded) return null;
-    const continuation = await createContinuationSession(session, {
-      messages: (session.messages || []).slice(0, turnStartMessageCount),
-      compactView: compacted ? compacted.slice(0, turnStartCompactedCount) : null
-    });
-    if (typeof onContinuationSession === 'function') {
-      await onContinuationSession(continuation);
-    }
-    if (onAgentEvent) {
-      onAgentEvent({
-        type: 'session:forked',
-        sessionId: continuation.id,
-        previousSessionId: session.id
-      });
-    }
-    return continuation;
-  };
-
   const settleAbortedTurnInPlace = async () => {
     const turnMessages = session.messages.slice(turnStartMessageCount);
     const resultIds = new Set(
@@ -6359,7 +6339,7 @@ async function askModelInSession({
 
   const handleAbortAftermath = async () => {
     if (abortContinuesInPlace(signal)) await settleAbortedTurnInPlace();
-    else await forkContinuationAfterAbort();
+    else await discardAbortedTurnMessages();
   };
 
   const sessionLenBeforeLoop = session.messages.length;
@@ -8638,17 +8618,6 @@ export async function createChatRuntime({
       ? { ...(currentSession.compact || {}), view, timestamp: new Date().toISOString(), ...meta }
       : null;
   };
-  const adoptContinuationSession = (next) => {
-    if (!next?.id || next.id === currentSession?.id) return;
-    currentSession = next;
-    compactedForModel = Array.isArray(next.compact?.view) ? next.compact.view : null;
-    if (crewState) {
-      currentSession.crew = crewState;
-      void persistCrewState(crewState);
-    } else {
-      crewState = normalizeCrewState(currentSession.crew);
-    }
-  };
   const appendSessionMessage = (message) => {
     currentSession.messages.push(message);
     if (compactedForModel) {
@@ -8961,7 +8930,6 @@ export async function createChatRuntime({
           backupManager,
           titleCoordinator,
           onExecutionModeSync: syncExecutionModeWithSession,
-          onContinuationSession: adoptContinuationSession,
           workspaceRoot: root,
           skillHooksSession
         });
@@ -9341,7 +9309,6 @@ export async function createChatRuntime({
       backupManager,
       titleCoordinator,
       onExecutionModeSync: syncExecutionModeWithSession,
-      onContinuationSession: adoptContinuationSession,
       workspaceRoot: root,
       selectedSkillNames: [
         ...(Array.isArray(options?.selectedSkillNames) ? options.selectedSkillNames : []),

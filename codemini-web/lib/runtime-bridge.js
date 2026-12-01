@@ -289,7 +289,6 @@ export class RuntimeBridge {
   #operationSequence = 0;
   #activeStructuredOperationId = null;
   #sessionId = '';
-  #forkHandledFor = '';
   #sentLastSystemPrompt = null;
   #onEvent = null;
   #onLifecycle = null;
@@ -356,43 +355,7 @@ export class RuntimeBridge {
     } catch {}
   }
 
-  #handleSessionForked(event) {
-    const previousSessionId = String(event?.previousSessionId || this.#sessionId || '').trim();
-    const nextSessionId = String(event?.nextSessionId || event?.sessionId || '').trim();
-    if (!nextSessionId || nextSessionId === previousSessionId) return;
-    if (this.#forkHandledFor === nextSessionId) return;
-    this.#forkHandledFor = nextSessionId;
-    this.#settleIncompleteUiMessages('aborted');
-    this.#flushUiTranscriptTo(previousSessionId);
-    // The continuation intentionally drops the interrupted turn from model
-    // history, but the user should not see already-rendered UI disappear.
-    // Copy the settled transcript to the continuation as display-only state;
-    // its core session still contains only the clean model-visible prefix.
-    this.#flushUiTranscriptTo(nextSessionId);
-    this.#uiActiveMsgId = null;
-    this.#uiPlanStepIds = new Map();
-    this.#uiPlanOverviewId = null;
-    this.#uiPlanParentMsgId = null;
-    this.#uiPendingSkillBadges = [];
-    this.#uiPendingSkillSegments = [];
-    this.#uiTranscriptSessionId = nextSessionId;
-    const payload = {
-      type: 'session:forked',
-      sessionId: previousSessionId,
-      previousSessionId,
-      nextSessionId
-    };
-    this.#onEvent?.(payload);
-    this.#broadcast(payload);
-    this.#sessionId = nextSessionId;
-    this.#sentLastSystemPrompt = null;
-  }
-
   #forwardRuntimeEvent(event, submitToken) {
-    if (event?.type === 'session:forked') {
-      this.#handleSessionForked(event);
-      return;
-    }
     if (!this.#isSubmitActive(submitToken)) return;
     const messageId = this.#recordUiEvent(event);
     this.#publish(messageId ? { ...event, messageId } : event);

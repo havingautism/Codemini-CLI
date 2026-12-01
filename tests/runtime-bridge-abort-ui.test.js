@@ -26,8 +26,7 @@ for (const startedReply of [false, true]) {
     const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
     const globalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-abort-skills-'));
     process.env.CODEMINI_GLOBAL_DIR = globalDir;
-    let sessionId = 'skills-before-abort';
-    let emit;
+    const sessionId = 'skills-before-abort';
     const ready = Promise.withResolvers();
     const runtime = {
       getCurrentSessionId: () => sessionId,
@@ -38,7 +37,6 @@ for (const startedReply of [false, true]) {
       setOnTitleUpdate() {},
       setOnTitleStatus() {},
       submitMessage(_message, onEvent) {
-        emit = onEvent;
         onEvent({ type: 'skill:start', name: 'diagnosing-bugs' });
         onEvent({ type: 'skill:end', name: 'diagnosing-bugs' });
         if (startedReply) {
@@ -57,12 +55,9 @@ for (const startedReply of [false, true]) {
       bridge.handleSubmitMessage({ text: 'debug', skillNames: ['diagnosing-bugs'] });
       await ready.promise;
       await bridge.handleAbort();
-      // The runtime finishes creating its continuation after handleAbort returns.
-      sessionId = 'skills-after-abort';
-      emit({ type: 'session:forked', previousSessionId: 'skills-before-abort', sessionId });
       await bridge.dispose();
       restoredBridge = new RuntimeBridge(runtime, { sessionId });
-      for (const id of ['skills-before-abort', 'skills-after-abort']) {
+      for (const id of [sessionId]) {
         const restored = repairSettledTranscriptMessages(loadUiTranscriptFromSqlite(id));
         assert.deepEqual(userSkillChipBadges(restored[0].skillBadges), [
           { name: 'diagnosing-bugs', status: 'selected' },
@@ -139,13 +134,14 @@ test('network failure removes its empty placeholder from live and persisted UI h
   }
 });
 
-test('abort continuation keeps the settled partial reply in its UI transcript', async () => {
+test('manual abort keeps the settled partial reply in the same session UI transcript', async () => {
   closeSqliteDatabasesForTests();
   const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
   const globalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-abort-ui-'));
   process.env.CODEMINI_GLOBAL_DIR = globalDir;
-  let sessionId = 'session-before-abort';
-
+  const sessionId = 'session-stopped-in-place';
+  const published = [];
+  let settle;
   const runtime = {
     getCurrentSessionId: () => sessionId,
     getRuntimeState: () => ({ sessionId }),
@@ -157,26 +153,28 @@ test('abort continuation keeps the settled partial reply in its UI transcript', 
     submit(_line, onEvent) {
       onEvent({ type: 'assistant:start', messageId: 'reply-1' });
       onEvent({ type: 'assistant:delta', messageId: 'reply-1', text: 'already visible' });
-      sessionId = 'session-after-abort';
-      onEvent({
-        type: 'session:forked',
-        previousSessionId: 'session-before-abort',
-        sessionId,
-      });
-      return new Promise(() => {});
+      return new Promise((resolve) => { settle = resolve; });
+    },
+    abort() {
+      settle?.({ type: 'assistant', aborted: true, text: '' });
+      return true;
     },
   };
 
-  const bridge = new RuntimeBridge(runtime, { sessionId });
+  const bridge = new RuntimeBridge(runtime, { sessionId, onEvent: (event) => published.push(event) });
   try {
     assert.deepEqual(bridge.handleSubmit('question'), { accepted: true });
+    assert.equal(await bridge.handleAbort(), true);
+    assert.equal(bridge.getSessionId(), sessionId);
+    await bridge.dispose();
 
-    const copied = loadUiTranscriptFromSqlite('session-after-abort');
-    assert.equal(copied.length, 2);
-    assert.equal(copied[0].role, 'you');
-    assert.equal(copied[1].manualAborted, true);
-    assert.equal(copied[1].segments[0].text, 'already visible');
-    assert.equal(copied[1].segments[0].isStreaming, false);
+    assert.ok(!published.some((event) => event.type === 'session:forked'));
+    const stored = loadUiTranscriptFromSqlite(sessionId);
+    assert.equal(stored.length, 2);
+    assert.equal(stored[0].role, 'you');
+    assert.equal(stored[1].manualAborted, true);
+    assert.equal(stored[1].segments[0].text, 'already visible');
+    assert.equal(stored[1].segments[0].isStreaming, false);
   } finally {
     await bridge.dispose();
     closeSqliteDatabasesForTests();
