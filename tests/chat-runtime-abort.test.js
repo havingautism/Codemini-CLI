@@ -553,3 +553,54 @@ test('continue-in-place abort keeps the stopped turn and appends the next prompt
     await runtime.dispose?.();
   });
 });
+
+test('a stop that lands before the turn registers its controller still stops it', async (t) => {
+  await withGlobalDir(async (dir) => {
+    const bodies = [];
+    const server = http.createServer(async (req, res) => {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      try { bodies.push(JSON.parse(raw)); } catch { bodies.push(null); }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(sseChunk('quick-reply') + 'data: [DONE]\n\n');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    t.after(() => {
+      server.closeAllConnections?.();
+      server.close();
+    });
+    const session = await createSession(dir);
+    const runtime = await createChatRuntime({
+      session,
+      config: baseConfig(port),
+      model: 'test-model',
+      systemPrompt: 'You are a test.',
+      workspaceRoot: dir
+    });
+
+    // Same tick as the submit: skills reload / prompt build have not run yet.
+    const turnA = runtime.submitMessage({ text: 'stopped early' });
+    assert.equal(runtime.isTurnActive(), true);
+    assert.equal(runtime.abort(), true);
+    const outcome = await Promise.race([
+      turnA.then((result) => (result?.aborted ? 'aborted' : 'completed'), (error) => error?.name),
+      delay(3000).then(() => 'still running'),
+    ]);
+    assert.ok(['aborted', 'AbortError'].includes(outcome), `stopped turn settled (${outcome})`);
+    assert.equal(runtime.isTurnActive(), false);
+    assert.ok(bodies.every((body) => !JSON.stringify(body?.messages || []).includes('stopped early')),
+      'the stopped prompt never reached the gateway');
+
+    // The remembered stop must not leak into the next turn.
+    const turnB = await runtime.submitMessage({ text: 'next question' });
+    assert.equal(turnB.type, 'assistant');
+    assert.ok(!turnB.aborted);
+    assert.ok(bodies.some((body) => JSON.stringify(body?.messages || []).includes('next question')));
+    assert.equal(runtime.getCurrentSessionId(), session.id);
+    // A finished turn's controller does not report a stop that did nothing.
+    assert.equal(runtime.abort(), false);
+
+    await runtime.dispose?.();
+  });
+});

@@ -1055,12 +1055,22 @@ export function createWebRuntimeApi({
       createSession: createStoredSession,
       isSessionDisplayEmpty,
     });
-  const submitOperation = (sessionId, invoke) =>
-    pool.submit(sessionId, (bridge) =>
-      typeof bridge.runPooled === "function"
+  // The pool runs the operation synchronously when a slot is free. Surface a
+  // bridge-level rejection (BUSY) instead of answering 202 for a prompt that
+  // will never run. Queued operations report a rejection as submit:rejected.
+  const submitOperation = (sessionId, invoke) => {
+    let inner;
+    const accepted = pool.submit(sessionId, (bridge) => {
+      inner = typeof bridge.runPooled === "function"
         ? bridge.runPooled(() => invoke(bridge))
-        : invoke(bridge),
-    );
+        : invoke(bridge);
+      return inner;
+    });
+    if (accepted?.accepted && inner && typeof inner === "object" && inner.accepted === false) {
+      return { ...inner, accepted: false, code: inner.code || "BUSY" };
+    }
+    return accepted;
+  };
   const resumeOperation = (sessionId, invoke) =>
     pool.resume(sessionId, (bridge) => {
       const start = () => invoke(bridge);

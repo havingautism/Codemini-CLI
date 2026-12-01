@@ -288,6 +288,11 @@ export class RuntimeBridge {
   #submitToken = 0;
   #operationSequence = 0;
   #activeStructuredOperationId = null;
+  // Settles when the runtime call of the current turn has returned.
+  #activeRun = null;
+  // Set by a stop: settles once the stopped turn has fully unwound in the
+  // runtime. Prompts sent before that wait for it instead of being dropped.
+  #abortUnwind = null;
   #sessionId = '';
   #sentLastSystemPrompt = null;
   #onEvent = null;
@@ -493,9 +498,9 @@ export class RuntimeBridge {
     this.#uiPendingSkillBadges = [];
     this.#uiPendingSkillSegments = [];
     const submitToken = this.#invalidateSubmit();
-    return this.#runtime.submit(text, (event) => {
+    return this.#trackRun(this.#runtime.submit(text, (event) => {
       this.#forwardRuntimeEvent(event, submitToken);
-    }, { crewWake: true }).then((result) => {
+    }, { crewWake: true })).then((result) => {
       this.#settleCrewWakeTurn(submitToken, result);
       return result;
     }).catch(async (err) => {
@@ -593,6 +598,50 @@ export class RuntimeBridge {
     if (this.#sessionTurnActive()) return false;
     this.#busy = true;
     return true;
+  }
+
+  /**
+   * Like #claimSessionTurn, but a prompt sent right after a stop (bridge idle,
+   * runtime still unwinding the stopped turn) claims the turn and waits for
+   * the unwind. Returns false when busy, true when it can start now, or a
+   * promise to await before starting.
+   */
+  #claimTurnAfterStop() {
+    if (this.#busy) return false;
+    if (this.#runtime.isTurnActive?.() === true) {
+      if (!this.#abortUnwind) return false;
+      this.#busy = true;
+      return this.#abortUnwind;
+    }
+    this.#busy = true;
+    return true;
+  }
+
+  #trackRun(run) {
+    const settled = Promise.resolve(run).then(() => {}, () => {});
+    this.#activeRun = settled;
+    return run;
+  }
+
+  #afterStop(wait, submitToken, start) {
+    return wait.then(() => {
+      if (!this.#isSubmitActive(submitToken)) {
+        return { type: 'aborted', aborted: true, text: 'Request released.' };
+      }
+      if (this.#runtime.isTurnActive?.() === true) {
+        throw new Error('A request is already in progress');
+      }
+      return start();
+    });
+  }
+
+  #publishSubmitRejected(fields = {}) {
+    this.#publish({
+      type: 'submit:rejected',
+      code: 'BUSY',
+      message: 'A request is already in progress',
+      ...fields
+    });
   }
 
   drainCrewPendingWakes() {
@@ -1319,7 +1368,11 @@ export class RuntimeBridge {
   }
 
   handleSubmit(line, options = {}) {
-    if (!this.#claimSessionTurn()) return { error: true, message: 'A request is already in progress' };
+    const claim = this.#claimTurnAfterStop();
+    if (!claim) {
+      this.#publishSubmitRejected({ text: String(line || '') });
+      return { accepted: false, error: true, code: 'BUSY', message: 'A request is already in progress' };
+    }
     this.#ensureUiTranscriptLoaded();
     this.#resetActiveAssistantTarget();
     const trimmed = String(line || '').trim();
@@ -1337,9 +1390,10 @@ export class RuntimeBridge {
     const submitToken = this.#invalidateSubmit();
     this.#activeSubmitLine = line;
     this.#runStatusRecorded = false;
-    this.#runtime.submit(line, (event) => {
+    const start = () => this.#runtime.submit(line, (event) => {
       this.#forwardRuntimeEvent(event, submitToken);
-    }, options).then(async (result) => {
+    }, options);
+    this.#trackRun(claim === true ? start() : this.#afterStop(claim, submitToken, start)).then(async (result) => {
       if (!this.#isSubmitActive(submitToken)) return;
       if (this.#uiActiveMsgId) {
         this.#updateUiMessage(this.#uiActiveMsgId, (message) =>
@@ -1403,7 +1457,11 @@ export class RuntimeBridge {
   }
 
   #handleStructuredRun(run, { userMessage = null, retryPrompt = '', selectedSkillNames = [] } = {}) {
-    if (!this.#claimSessionTurn()) {
+    const claim = this.#claimTurnAfterStop();
+    if (!claim) {
+      this.#publishSubmitRejected(userMessage
+        ? { messageId: userMessage.id, text: userMessage.text }
+        : { text: String(retryPrompt || '') });
       return { accepted: false, error: true, code: 'BUSY', message: 'A request is already in progress' };
     }
     this.#ensureUiTranscriptLoaded();
@@ -1441,7 +1499,10 @@ export class RuntimeBridge {
     const onAgentEvent = (event) => {
       this.#forwardRuntimeEvent(event, submitToken);
     };
-    Promise.resolve().then(() => run(onAgentEvent)).then((result) => {
+    const start = () => run(onAgentEvent);
+    this.#trackRun(claim === true
+      ? Promise.resolve().then(start)
+      : this.#afterStop(claim, submitToken, start)).then((result) => {
       if (!this.#isSubmitActive(submitToken)) return;
       if (this.#uiActiveMsgId) {
         this.#updateUiMessage(this.#uiActiveMsgId, (message) =>
@@ -1587,6 +1648,13 @@ export class RuntimeBridge {
     this.#approvalRequests.clear();
     if (wasBusy) this.#invalidateSubmit();
     const aborted = this.#runtime.abort(options);
+    if (wasBusy && this.#activeRun) {
+      const unwind = this.#activeRun;
+      this.#abortUnwind = unwind;
+      void unwind.then(() => {
+        if (this.#abortUnwind === unwind) this.#abortUnwind = null;
+      });
+    }
     if (wasBusy) {
       this.#settleIncompleteUiMessages('aborted');
       this.#resetActiveAssistantTarget();

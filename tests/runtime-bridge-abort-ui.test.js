@@ -183,3 +183,131 @@ test('manual abort keeps the settled partial reply in the same session UI transc
     await fs.rm(globalDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
   }
 });
+
+function unwindingRuntime(sessionId) {
+  // A runtime whose stopped turn keeps isTurnActive() true until `finish()`,
+  // like the real runtime while it unwinds a stopped request.
+  const calls = [];
+  let active = 0;
+  let finishFirst;
+  return {
+    calls,
+    finish: () => finishFirst?.(),
+    getCurrentSessionId: () => sessionId,
+    getRuntimeState: () => ({ sessionId }),
+    getLastSystemPrompt: () => '',
+    setRequestToolApproval() {},
+    setRequestUserInput() {},
+    setOnTitleUpdate() {},
+    setOnTitleStatus() {},
+    isTurnActive: () => active > 0,
+    abort: () => active > 0,
+    async submitMessage(message, onEvent) {
+      calls.push({ text: message.text, activeAtStart: active });
+      active += 1;
+      try {
+        if (calls.length === 1) {
+          await new Promise((resolve) => { finishFirst = resolve; });
+          return { type: 'assistant', aborted: true, text: '' };
+        }
+        onEvent({ type: 'assistant:start', messageId: `reply-${calls.length}` });
+        onEvent({ type: 'assistant:response', messageId: `reply-${calls.length}`, text: `reply:${message.text}` });
+        return { type: 'assistant', text: `reply:${message.text}` };
+      } finally {
+        active -= 1;
+      }
+    },
+  };
+}
+
+async function withBridgeDir(task) {
+  closeSqliteDatabasesForTests();
+  const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
+  const globalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-stop-send-'));
+  process.env.CODEMINI_GLOBAL_DIR = globalDir;
+  try {
+    return await task();
+  } finally {
+    closeSqliteDatabasesForTests();
+    if (previousGlobalDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousGlobalDir;
+    await fs.rm(globalDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
+  }
+}
+
+test('a prompt sent while the stopped turn unwinds waits for it and then runs', async () => {
+  await withBridgeDir(async () => {
+    const runtime = unwindingRuntime('stop-send');
+    const events = [];
+    const bridge = new RuntimeBridge(runtime, { sessionId: 'stop-send', onEvent: (event) => events.push(event) });
+    try {
+      assert.equal(bridge.handleSubmitMessage({ text: 'first', messageId: 'u1' }).accepted, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await bridge.handleAbort();
+      assert.equal(runtime.isTurnActive(), true, 'runtime is still unwinding the stopped turn');
+
+      const second = bridge.handleSubmitMessage({ text: 'second', messageId: 'u2' });
+      assert.equal(second.accepted, true);
+      assert.ok(!events.some((event) => event.type === 'submit:rejected'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(runtime.calls.length, 1, 'the follow-up waits for the unwind');
+
+      runtime.finish();
+      const deadline = Date.now() + 2000;
+      while (!events.some((event) => event.type === 'submit:done' && event.result?.text === 'reply:second')) {
+        assert.ok(Date.now() < deadline, 'follow-up finished');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.deepEqual(runtime.calls.map((call) => [call.text, call.activeAtStart]), [['first', 0], ['second', 0]]);
+      const ui = await bridge.getUiMessages();
+      assert.deepEqual(ui.filter((message) => message.role === 'you').map((message) => message.text), ['first', 'second']);
+    } finally {
+      await bridge.dispose();
+    }
+  });
+});
+
+test('stopping a follow-up that is still waiting releases it without running it', async () => {
+  await withBridgeDir(async () => {
+    const runtime = unwindingRuntime('stop-twice');
+    const bridge = new RuntimeBridge(runtime, { sessionId: 'stop-twice' });
+    try {
+      bridge.handleSubmitMessage({ text: 'first', messageId: 'u1' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await bridge.handleAbort();
+      assert.equal(bridge.handleSubmitMessage({ text: 'second', messageId: 'u2' }).accepted, true);
+      await bridge.handleAbort();
+      runtime.finish();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.deepEqual(runtime.calls.map((call) => call.text), ['first']);
+      assert.equal(bridge.isBusy(), false);
+      assert.equal(bridge.handleSubmitMessage({ text: 'third', messageId: 'u3' }).accepted, true);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.deepEqual(runtime.calls.map((call) => call.text), ['first', 'third']);
+    } finally {
+      await bridge.dispose();
+    }
+  });
+});
+
+test('a prompt sent during a live turn is rejected with BUSY instead of being dropped', async () => {
+  await withBridgeDir(async () => {
+    const runtime = unwindingRuntime('busy');
+    const events = [];
+    const bridge = new RuntimeBridge(runtime, { sessionId: 'busy', onEvent: (event) => events.push(event) });
+    try {
+      bridge.handleSubmitMessage({ text: 'first', messageId: 'u1' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const second = bridge.handleSubmitMessage({ text: 'second', messageId: 'u2' });
+      assert.equal(second.accepted, false);
+      assert.equal(second.code, 'BUSY');
+      const rejected = events.find((event) => event.type === 'submit:rejected');
+      assert.equal(rejected?.messageId, 'u2');
+      assert.equal(rejected?.sessionId, 'busy');
+      assert.deepEqual(runtime.calls.map((call) => call.text), ['first']);
+    } finally {
+      runtime.finish();
+      await bridge.dispose();
+    }
+  });
+});

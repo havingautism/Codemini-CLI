@@ -8822,6 +8822,20 @@ export async function createChatRuntime({
 
   // 当前的 AbortController 引用，用于中止正在进行的回答
   let activeAbortController = null;
+  // Submissions that entered the runtime but may not have created their
+  // AbortController yet (skill reload, prompt build). A stop in that window
+  // is remembered and applied as soon as the turn's controller exists.
+  let submissionsInFlight = 0;
+  let pendingAbortReason = null;
+  const trackSubmission = (task) => async (...args) => {
+    submissionsInFlight += 1;
+    try {
+      return await task(...args);
+    } finally {
+      submissionsInFlight -= 1;
+      if (submissionsInFlight === 0) pendingAbortReason = null;
+    }
+  };
   let activeSubSession = null;
   const restoreConfiguredExecutionMode = () => {
     executionMode = normalizeExecutionMode(config.execution?.mode || 'normal');
@@ -8843,10 +8857,18 @@ export async function createChatRuntime({
     if (getScheduledSessionInfo(currentSession.id)?.status === 'needs_attention') markScheduledSessionContinued(currentSession.id);
     const endMemoryActivity = beginSessionMemoryActivity(currentSession.id);
     activeTurnCount += 1;
+    let turnAbortController = null;
     try {
     // 每次提交创建新的 AbortController，替代旧的
     activeAbortController = new AbortController();
+    turnAbortController = activeAbortController;
     const { signal } = activeAbortController;
+    if (pendingAbortReason) {
+      const reason = pendingAbortReason;
+      pendingAbortReason = null;
+      if (reason.continueInPlace) activeAbortController.abort({ continueInPlace: true });
+      else activeAbortController.abort();
+    }
     const inputText = String(line || '');
     const activeReplySystemPrompt = await buildActiveSystemPrompt({
       includeSkillIndex: true,
@@ -9333,6 +9355,8 @@ export async function createChatRuntime({
     return { type: 'assistant', text: result.text, aborted: !!result.aborted };
     } finally {
       activeTurnCount -= 1;
+      // A finished turn's controller must not swallow a later stop.
+      if (activeAbortController === turnAbortController) activeAbortController = null;
       endMemoryActivity();
       if (config?.memory?.background_review?.after_turn !== false) {
         scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
@@ -9547,9 +9571,9 @@ export async function createChatRuntime({
   };
 
   return {
-    submit: withScopedPermissions(submit),
-    submitMessage: withScopedPermissions(submitMessage),
-    retryMessage: withScopedPermissions(async ({ userTurnIndex }, onAgentEvent) => {
+    submit: trackSubmission(withScopedPermissions(submit)),
+    submitMessage: trackSubmission(withScopedPermissions(submitMessage)),
+    retryMessage: trackSubmission(withScopedPermissions(async ({ userTurnIndex }, onAgentEvent) => {
       if (activeTurnCount > 0) throw new Error('A request is already in progress');
       const retry = prepareRetryTurn(currentSession.messages, userTurnIndex);
       currentSession.messages = retry.messages;
@@ -9562,8 +9586,8 @@ export async function createChatRuntime({
         modelImages: retry.user.model_images || [],
         selectedSkillNames: retry.user.selected_skill_names || [],
       });
-    }),
-    isTurnActive: () => activeTurnCount > 0,
+    })),
+    isTurnActive: () => activeTurnCount > 0 || submissionsInFlight > 0,
     drainCrewPendingWakes: () => crewCoordinator.drainPendingWakes(),
     refreshCrewProgress: () => refreshCrewProgress(),
     cancelCrewWorker: (args) => cancelCrewWorker(args),
@@ -9590,6 +9614,12 @@ export async function createChatRuntime({
         } else {
           activeAbortController.abort();
         }
+        return true;
+      }
+      if (submissionsInFlight > 0) {
+        // The submission has not created its controller yet; apply the stop
+        // as soon as it does instead of letting the turn run unseen.
+        pendingAbortReason = { continueInPlace: options?.continueInPlace === true };
         return true;
       }
       return false;

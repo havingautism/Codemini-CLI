@@ -2051,6 +2051,44 @@ export function AppProvider({ children }) {
         case "connected":
           break;
 
+        case "submit:rejected": {
+          // A prompt answered 202 while waiting for a pool slot, then found the
+          // session busy when it started. Put it back at the front of the
+          // composer queue so it is sent once the session is free. Prompts
+          // rejected synchronously get a 409 and are re-queued by submit().
+          const rejectedSessionId = String(event.sessionId || "").trim();
+          const rejectedId = String(event.messageId || "").trim();
+          if (!rejectedId || rejectedSessionId !== stateRef.current.currentSessionId) break;
+          const bubble = (stateRef.current.messages || []).find(
+            (message) => message.id === rejectedId && message.role === "you",
+          );
+          if (!bubble) break;
+          const queue = pendingQueueRef.current.get(rejectedSessionId) || [];
+          const nextQueue = [
+            {
+              message: {
+                text: String(bubble.text || event.text || ""),
+                skillNames: [],
+                attachmentIds: [],
+                dismissedAlwaysSkills: [],
+                fileReferences: Array.isArray(bubble.fileReferences) ? bubble.fileReferences : [],
+              },
+              options: { __queued: true, priority: false },
+            },
+            ...queue,
+          ];
+          pendingQueueRef.current.set(rejectedSessionId, nextQueue);
+          setState((prev) => ({
+            ...prev,
+            messages: prev.messages.filter((message) => message.id !== rejectedId),
+            pendingQueues: {
+              ...prev.pendingQueues,
+              [rejectedSessionId]: nextQueue.map((item) => String(item.message.text || "")),
+            },
+          }));
+          break;
+        }
+
         case "assistant:start": {
           if (Number.isFinite(event.resumedContextPct) && !event.parentToolCallId) {
             upsertRuntimeActivity({
