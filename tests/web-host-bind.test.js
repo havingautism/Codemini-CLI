@@ -14,20 +14,23 @@ import {
   isLoopbackBind,
   isWildcardBind,
   listPublicInterfaceAddresses,
+  parseAllowedHostList,
 } from '../codemini-web/lib/web-security.js';
 
 function firstLanIPv4() {
   return listPublicInterfaceAddresses().find((addr) => !addr.includes(':'));
 }
 
-async function requestSecurity(security, pathname, { host, origin, method = 'GET', body = '', accept } = {}) {
+async function requestSecurity(security, pathname, { host, origin, method = 'GET', body = '', accept, headers = {}, encrypted = false } = {}) {
   const req = Readable.from([body]);
   Object.assign(req, {
     method,
+    socket: { encrypted },
     headers: {
       host,
       ...(origin ? { origin } : {}),
       ...(accept ? { accept } : { accept: 'text/html' }),
+      ...headers,
     },
   });
   const res = {
@@ -170,4 +173,123 @@ test('a 0.0.0.0 server is reachable via the machine LAN IP and prints the bind w
   });
   assert.match(banner.text, /Warning: the Web UI is bound to 0\.0\.0\.0/);
   assert.doesNotMatch(banner.text, /http:\/\/0\.0\.0\.0/);
+});
+
+test('allowed-host accepts listed domains and ports but rejects unlisted names', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'web-allowed-host-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const security = await createWebSecurity({
+    directory,
+    host: '127.0.0.1',
+    port: 3210,
+    allowedHosts: ['box.local', 'app.example.com:8443', '.corp.example.com'],
+  });
+
+  assert.equal((await requestSecurity(security, '/login', { host: 'box.local' })).status, 200);
+  assert.equal((await requestSecurity(security, '/login', { host: 'box.local:3210' })).status, 200);
+  assert.equal((await requestSecurity(security, '/login', { host: 'app.example.com:8443' })).status, 200);
+  assert.equal((await requestSecurity(security, '/login', { host: 'api.corp.example.com' })).status, 200);
+  assert.equal((await requestSecurity(security, '/login', { host: 'corp.example.com' })).status, 200);
+  assert.equal((await requestSecurity(security, '/login', { host: 'evil.example' })).status, 403);
+  assert.equal((await requestSecurity(security, '/login', { host: 'app.example.com' })).status, 403);
+  assert.equal((await requestSecurity(security, '/login', { host: 'notcorp.example.com' })).status, 403);
+  assert.throws(() => parseAllowedHostList(['.com']), /Leading-dot allowed hosts/);
+});
+
+test('https Origins are accepted only for allowed hosts', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'web-allowed-origin-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const allowed = await createWebSecurity({
+    directory,
+    host: '127.0.0.1',
+    port: 3210,
+    allowedHosts: ['app.example.com'],
+  });
+  const token = await fs.readFile(allowed.tokenPath, 'utf8');
+  const ok = await requestSecurity(allowed, '/auth', {
+    host: 'app.example.com',
+    origin: 'https://app.example.com',
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  });
+  assert.equal(ok.status, 204);
+
+  const denied = await requestSecurity(allowed, '/auth', {
+    host: 'app.example.com',
+    origin: 'https://evil.example',
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  });
+  assert.equal(denied.status, 403);
+
+  const localDir = await fs.mkdtemp(path.join(os.tmpdir(), 'web-allowed-origin-local-'));
+  t.after(() => fs.rm(localDir, { recursive: true, force: true }));
+  const loopback = await createWebSecurity({ directory: localDir, host: '127.0.0.1', port: 3210 });
+  const localToken = await fs.readFile(loopback.tokenPath, 'utf8');
+  const httpsLoopback = await requestSecurity(loopback, '/auth', {
+    host: '127.0.0.1:3210',
+    origin: 'https://127.0.0.1:3210',
+    method: 'POST',
+    body: JSON.stringify({ token: localToken }),
+  });
+  assert.equal(httpsLoopback.status, 403);
+  const httpLoopback = await requestSecurity(loopback, '/auth', {
+    host: '127.0.0.1:3210',
+    origin: 'http://127.0.0.1:3210',
+    method: 'POST',
+    body: JSON.stringify({ token: localToken }),
+  });
+  assert.equal(httpLoopback.status, 204);
+});
+
+test('session cookie is Secure only for HTTPS or trusted forwarded proto', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'web-secure-cookie-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const security = await createWebSecurity({
+    directory,
+    host: '127.0.0.1',
+    port: 3210,
+    allowedHosts: ['app.example.com'],
+  });
+  const token = await fs.readFile(security.tokenPath, 'utf8');
+
+  const httpLan = await requestSecurity(security, '/auth', {
+    host: '127.0.0.1:3210',
+    origin: 'http://127.0.0.1:3210',
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  });
+  assert.equal(httpLan.status, 204);
+  assert.match(httpLan.headers['Set-Cookie'], /HttpOnly; SameSite=Strict; Path=\//);
+  assert.doesNotMatch(httpLan.headers['Set-Cookie'], /Secure/);
+
+  const spoofed = await requestSecurity(security, '/auth', {
+    host: '127.0.0.1:3210',
+    origin: 'http://127.0.0.1:3210',
+    method: 'POST',
+    body: JSON.stringify({ token }),
+    headers: { 'x-forwarded-proto': 'https' },
+  });
+  assert.equal(spoofed.status, 204);
+  assert.doesNotMatch(spoofed.headers['Set-Cookie'], /Secure/);
+
+  const forwarded = await requestSecurity(security, '/auth', {
+    host: 'app.example.com',
+    origin: 'https://app.example.com',
+    method: 'POST',
+    body: JSON.stringify({ token }),
+    headers: { 'x-forwarded-proto': 'https' },
+  });
+  assert.equal(forwarded.status, 204);
+  assert.match(forwarded.headers['Set-Cookie'], /HttpOnly; SameSite=Strict; Path=\/; Secure/);
+
+  const encrypted = await requestSecurity(security, '/auth', {
+    host: 'app.example.com',
+    origin: 'https://app.example.com',
+    method: 'POST',
+    body: JSON.stringify({ token }),
+    encrypted: true,
+  });
+  assert.equal(encrypted.status, 204);
+  assert.match(encrypted.headers['Set-Cookie'], /; Secure$/);
 });

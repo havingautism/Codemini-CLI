@@ -10,7 +10,7 @@ import { decodeSessionCursor, getSessionGroupPage, getSessionSidebarSnapshot, se
 import { modelConnectionChanged, validateModelConnection, validatePresetConnection, validateWebConfigValue } from './shared/web-config-policy.js';
 import gatewayCatalog from './shared/gateway-provider-catalog.json' with { type: 'json' };
 import { DOCUMENT_EXTENSIONS, SCRAPBOOK_TEXT_EXTENSIONS } from './shared/document-formats.js';
-import { createWebSecurity, publicConfig, isSecretConfigKey, assertConfigPath, assertWebConfigWritable, formatWebStartupBanner } from './lib/web-security.js';
+import { createWebSecurity, publicConfig, isSecretConfigKey, assertConfigPath, assertWebConfigWritable, formatWebStartupBanner, parseAllowedHostList } from './lib/web-security.js';
 import { createWindowsSandboxSetup } from './lib/windows-sandbox-setup.js';
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -658,7 +658,7 @@ function withDefaultHostValue(argv) {
   return args;
 }
 
-export function parseArgs(argv) {
+export function parseArgs(argv, env = process.env) {
   const { values } = parseNodeArgs({
     args: withDefaultHostValue(argv).slice(2),
     allowNegative: true,
@@ -669,8 +669,13 @@ export function parseArgs(argv) {
       project: { type: "string", short: "d" },
       open: { type: "boolean", default: true },
       host: { type: "string" },
+      "allowed-host": { type: "string", multiple: true },
     },
   });
+  const allowedHosts = parseAllowedHostList([
+    values["allowed-host"],
+    env?.CODEMINI_WEB_ALLOWED_HOSTS,
+  ]).map((entry) => entry.raw);
   return {
     port: Number.parseInt(values.port, 10) || 3210,
     session: values.session,
@@ -679,6 +684,7 @@ export function parseArgs(argv) {
     open: values.open,
     // Local-only by default; pass --host or --host 0.0.0.0 to expose on the LAN.
     host: String(values.host || "127.0.0.1").trim() || "127.0.0.1",
+    allowedHosts,
   };
 }
 
@@ -2735,7 +2741,7 @@ export async function buildRuntimeForSession({ sessionId, model, projectDir }) {
 async function main() {
   const args = parseArgs(process.argv);
   const startupConfig = await loadConfig();
-  const webSecurity = await createWebSecurity({ directory: getBaseConfigDir(), host: args.host, port: args.port, terminalEnabled: startupConfig.webui?.terminal_enabled === true, devOrigin: process.env.CODEMINI_DEV_ORIGIN || "" });
+  const webSecurity = await createWebSecurity({ directory: getBaseConfigDir(), host: args.host, port: args.port, terminalEnabled: startupConfig.webui?.terminal_enabled === true, devOrigin: process.env.CODEMINI_DEV_ORIGIN || "", allowedHosts: args.allowedHosts });
   const windowsSandboxSetup = createWindowsSandboxSetup({ host: args.host });
   const readGitInfoAsync = createGitInfoReader();
 
@@ -5718,6 +5724,7 @@ async function main() {
       tokenPath: webSecurity.tokenPath,
       token: "",
       skipLoginInstructions: true,
+      allowedHosts: args.allowedHosts,
     });
     console.log(startup.text);
     if (!process.env.CODEMINI_DEV_ORIGIN) {
