@@ -1630,6 +1630,18 @@ export const en = {
   deleteSoulConfirm: "Delete soul?",
   deleteSoulDescription: 'Delete soul "{{name}}"? This cannot be undone.',
   deleteSoulFailed: "Failed to delete soul",
+  saveSoulFailed: "Failed to save soul",
+  soulError_soul_name_empty: "Enter a soul name.",
+  soulError_soul_name_dots: "The name cannot be \".\" or \"..\".",
+  soulError_soul_name_invalid_chars: "The name cannot contain < > : \" / \\ | ? * or control characters.",
+  soulError_soul_name_edge: "The name cannot start or end with a space or a dot.",
+  soulError_soul_name_reserved: "This name is reserved on Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9). Pick another.",
+  soulError_soul_name_too_long: "The name is too long. Use at most 64 characters.",
+  soulError_soul_exists: "A custom soul with this name already exists (case and category are ignored). Pick another name.",
+  soulError_soul_builtin_conflict: "This name matches a built-in soul (case and category are ignored). Pick another name.",
+  soulError_soul_builtin_readonly: "Built-in souls cannot be edited or deleted.",
+  soulError_soul_not_found: "This soul no longer exists.",
+  soulError_soul_content_missing: "Enter the soul content.",
 
   // AboutDialog
   aboutTitle: "About Codemini",

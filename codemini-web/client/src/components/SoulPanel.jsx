@@ -36,6 +36,11 @@ import { cn } from "@/lib/utils";
 import * as api from "@/hooks/use-api";
 import { useApp } from "@/context/app-context.jsx";
 import { t } from "../../i18n/index.js";
+import { soulErrorMessage as describeSoulError, soulNameKey } from "@/lib/soul-errors.js";
+
+function soulErrorMessage(err, fallbackKey) {
+  return describeSoulError(err, t, fallbackKey);
+}
 
 const FILTERS = ["all", "builtin", "custom"];
 const SOUL_TABS = ["coding", "daily"];
@@ -50,16 +55,31 @@ function categoryLabel(category) {
     : t("skillContextCoding");
 }
 
+function SoulErrorNotice({ message }) {
+  if (!message) return null;
+  return (
+    <div
+      role="alert"
+      className="rounded-md border border-(--accent-red) bg-(--accent-red-bg) px-3 py-2 text-[12px] text-(--accent-red)"
+    >
+      {message}
+    </div>
+  );
+}
+
 function SoulEditor({ soul, onSave, onCancel, defaultCategory = "daily" }) {
   const [name, setName] = useState(soul?.name || "");
   const [category, setCategory] = useState(soul?.category || defaultCategory);
   const [content, setContent] = useState("");
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const isNew = !soul;
 
   useEffect(() => {
     setName(soul?.name || "");
     setCategory(soul?.category || defaultCategory);
+    setError("");
     if (!soul) {
       setContent("");
       return;
@@ -73,12 +93,25 @@ function SoulEditor({ soul, onSave, onCancel, defaultCategory = "daily" }) {
   }, [soul, defaultCategory]);
 
   const handleSave = async () => {
-    if (isNew) {
-      await api.createSoul({ name, content, category });
-    } else {
-      await api.updateSoulContent(soul.name, content);
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      if (isNew) {
+        const created = await api.createSoul({ name, content, category });
+        await onSave?.({
+          name: created?.name || name.trim(),
+          category: created?.category || category,
+        });
+      } else {
+        await api.updateSoulContent(soul.name, content);
+        await onSave?.();
+      }
+    } catch (err) {
+      setError(soulErrorMessage(err));
+    } finally {
+      setSaving(false);
     }
-    onSave();
   };
 
   return (
@@ -88,8 +121,11 @@ function SoulEditor({ soul, onSave, onCancel, defaultCategory = "daily" }) {
           <SettingsField id="soul-editor-name" label={t("name")}>
             <Input
               value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={!isNew}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              disabled={!isNew || saving}
               placeholder="my-soul"
             />
           </SettingsField>
@@ -127,17 +163,22 @@ function SoulEditor({ soul, onSave, onCancel, defaultCategory = "daily" }) {
         </SettingsSection>
       </div>
 
+      {error ? (
+        <div className="mt-3 shrink-0">
+          <SoulErrorNotice message={error} />
+        </div>
+      ) : null}
       <div className="mt-3 flex shrink-0 justify-end gap-2 border-t border-(--border-default) pt-4">
         {onCancel ? (
-          <Button variant="outline" onClick={onCancel}>
+          <Button variant="outline" onClick={onCancel} disabled={saving}>
             {t("cancel")}
           </Button>
         ) : null}
         <Button
           onClick={handleSave}
-          disabled={loading || !content.trim() || (isNew && !name.trim())}
+          disabled={saving || loading || !content.trim() || (isNew && !name.trim())}
         >
-          {isNew ? t("create") : t("save")}
+          {saving ? t("saving") : isNew ? t("create") : t("save")}
         </Button>
       </div>
     </div>
@@ -169,12 +210,14 @@ function SoulDetailPane({ soul, disabled = false, onSave }) {
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const soulName = soul?.name || "";
   const soulScope = soul?.scope || "";
   const soulCategory = soul?.category || "";
 
   useEffect(() => {
     setEditing(false);
+    setError("");
     if (!soulName) {
       setContent("");
       setDraftContent("");
@@ -214,13 +257,16 @@ function SoulDetailPane({ soul, disabled = false, onSave }) {
   const isCustom = soul.scope !== "builtin";
 
   const handleSave = async () => {
-    if (!isCustom || disabled) return;
+    if (!isCustom || disabled || saving) return;
     setSaving(true);
+    setError("");
     try {
       await api.updateSoulContent(soul.name, draftContent);
       setContent(draftContent);
       setEditing(false);
       await onSave?.();
+    } catch (err) {
+      setError(soulErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -275,9 +321,11 @@ function SoulDetailPane({ soul, disabled = false, onSave }) {
                 <>
                   <Button
                     variant="outline"
+                    disabled={saving}
                     onClick={() => {
                       setDraftContent(content);
                       setEditing(false);
+                      setError("");
                     }}
                   >
                     {t("cancel")}
@@ -286,7 +334,7 @@ function SoulDetailPane({ soul, disabled = false, onSave }) {
                     onClick={handleSave}
                     disabled={saving || loading || !draftContent.trim()}
                   >
-                    {saving ? t("loading") : t("save")}
+                    {saving ? t("saving") : t("save")}
                   </Button>
                 </>
               ) : (
@@ -304,6 +352,11 @@ function SoulDetailPane({ soul, disabled = false, onSave }) {
             </div>
           ) : null}
         </div>
+        {error ? (
+          <div className="mt-3">
+            <SoulErrorNotice message={error} />
+          </div>
+        ) : null}
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-5">
         {loading && !content ? (
@@ -462,11 +515,14 @@ export function SoulPanel({ disabled = false }) {
 
   const loadSouls = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
+    let next = null;
     try {
       const list = await api.fetchSouls();
-      setSouls(Array.isArray(list) ? list : []);
+      next = Array.isArray(list) ? list : [];
+      setSouls(next);
     } catch {}
     if (!silent) setLoading(false);
+    return next;
   }, []);
 
   useEffect(() => {
@@ -561,15 +617,31 @@ export function SoulPanel({ disabled = false }) {
       await loadSouls({ silent: true });
       actions.notifySoulsChanged();
     } catch (err) {
-      setDeleteError(err.message || t("deleteSoulFailed"));
+      setDeleteError(soulErrorMessage(err, "deleteSoulFailed"));
     } finally {
       setDeleting(false);
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async (created) => {
     setEditing(null);
-    loadSouls({ silent: true }).then(() => actions.notifySoulsChanged());
+    if (created?.category) {
+      // Show the new soul even when it was filed under the other tab or hidden by a filter.
+      setCategoryTab(created.category);
+      setFilter((current) => (current === "builtin" ? "all" : current));
+      setQuery("");
+    }
+    const list = await loadSouls({ silent: true });
+    if (created?.name && list) {
+      const match = list.find(
+        (item) =>
+          item.scope !== "builtin" &&
+          (item.category || "coding") === created.category &&
+          soulNameKey(item.name) === soulNameKey(created.name),
+      );
+      if (match) setSelectedSoul(match);
+    }
+    actions.notifySoulsChanged();
   };
 
   if (loading && souls.length === 0) {

@@ -1599,6 +1599,18 @@ export const zh = {
   deleteSoulConfirm: "删除灵魂？",
   deleteSoulDescription: '确定删除灵魂「{{name}}」？此操作不可撤销。',
   deleteSoulFailed: "删除灵魂失败",
+  saveSoulFailed: "保存灵魂失败",
+  soulError_soul_name_empty: "请填写灵魂名称。",
+  soulError_soul_name_dots: "名称不能是「.」或「..」。",
+  soulError_soul_name_invalid_chars: "名称不能包含 < > : \" / \\ | ? * 或控制字符。",
+  soulError_soul_name_edge: "名称首尾不能是空格或点。",
+  soulError_soul_name_reserved: "这个名称是 Windows 保留名（CON、PRN、AUX、NUL、COM1-9、LPT1-9），请换一个。",
+  soulError_soul_name_too_long: "名称太长，最多 64 个字符。",
+  soulError_soul_exists: "已有同名的自定义灵魂（不区分大小写和分类），请换一个名称。",
+  soulError_soul_builtin_conflict: "和内置灵魂重名（不区分大小写和分类），请换一个名称。",
+  soulError_soul_builtin_readonly: "内置灵魂不能修改或删除。",
+  soulError_soul_not_found: "找不到这个灵魂，可能已被删除。",
+  soulError_soul_content_missing: "请填写灵魂内容。",
 
   // AboutDialog
   aboutTitle: "关于 Codemini",
