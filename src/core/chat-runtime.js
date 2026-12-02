@@ -334,6 +334,7 @@ export function toOpenAIMessages(sessionMessages, options = {}) {
         ...(msg.tool_status ? { tool_status: msg.tool_status } : {}),
         ...(options.trackCompaction && msg.tool_file_change ? { tool_file_change: msg.tool_file_change } : {}),
         ...(options.trackCompaction && msg.tool_file_changes?.length ? { tool_file_changes: msg.tool_file_changes } : {}),
+        ...(Array.isArray(msg.model_images) && msg.model_images.length ? { model_images: msg.model_images } : {}),
         ...origin
       });
       continue;
@@ -6241,7 +6242,8 @@ async function askModelInSession({
           ...(meta.status ? { tool_status: meta.status } : {}),
           ...(meta.resultMeta ? { tool_result_meta: meta.resultMeta } : {}),
           ...(meta.fileChange ? { tool_file_change: meta.fileChange } : {}),
-          ...(Array.isArray(meta.fileChanges) && meta.fileChanges.length ? { tool_file_changes: meta.fileChanges } : {})
+          ...(Array.isArray(meta.fileChanges) && meta.fileChanges.length ? { tool_file_changes: meta.fileChanges } : {}),
+          ...(Array.isArray(event.modelImages) && event.modelImages.length ? { model_images: event.modelImages } : {})
         })
       );
       pendingToolMeta.delete(toolId);

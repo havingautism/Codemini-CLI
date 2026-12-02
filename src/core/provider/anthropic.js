@@ -132,10 +132,23 @@ function normalizeMessages(messages) {
       while (i < source.length) {
         const toolMessage = source[i];
         if (!toolMessage || typeof toolMessage !== 'object' || toolMessage.role !== 'tool') break;
+        // Messages API takes images inside tool_result content natively.
+        const toolImages = Array.isArray(toolMessage.model_images)
+          ? toolMessage.model_images.filter((image) => image?.data)
+          : [];
+        const toolText = extractTextContent(toolMessage.content);
         toolResults.push({
           type: 'tool_result',
           tool_use_id: String(toolMessage.tool_call_id || ''),
-          content: extractTextContent(toolMessage.content),
+          content: toolImages.length
+            ? [
+                { type: 'text', text: toolText },
+                ...toolImages.map((image) => ({
+                  type: 'image',
+                  source: { type: 'base64', media_type: image.mime || 'image/jpeg', data: image.data }
+                }))
+              ]
+            : toolText,
           ...(['error', 'blocked'].includes(String(toolMessage.tool_status || '').toLowerCase())
             ? { is_error: true }
             : {})

@@ -1544,6 +1544,8 @@ async function getFileState(root, relativePath, config = {}) {
   };
 }
 
+const READ_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+
 async function readFile(root, args, config = {}, unix = false) {
   const normalized = normalizeReadArgs(args);
   const options = readWindowOptions(normalized, config.context);
@@ -1553,6 +1555,15 @@ async function readFile(root, args, config = {}, unix = false) {
     return { ...await builtinList(root, { path: normalized.path }, config), phase: "directory_listing" };
   }
   if (!stat.isFile()) throw new Error(`cannot read "${normalized.path}": not a regular file`);
+  if (READ_IMAGE_EXTENSIONS.has(path.extname(target).toLowerCase())) {
+    const [{ readImageForModel }, { modelSupportsVision }] = await Promise.all([
+      import("./attachments.js"), import("./model-vision.js"),
+    ]);
+    return readImageForModel(target, {
+      displayPath: normalized.path, size: stat.size, model: config.model?.name || "",
+      vision: modelSupportsVision(config),
+    });
+  }
   const window = await readTextWindow(target, options);
   if (normalized.metadata_only === true || normalized.include_content === false) {
     return {
@@ -4196,7 +4207,7 @@ export function getBuiltinTools({
       type: "function",
       function: {
         name: "read",
-        description: "Read UTF-8 text or list a directory. Prefer one sufficient read; use search_code to locate unknown code. Up to 2000 lines or 50 KiB, then continue with offset. Line-number prefixes are not file content.",
+        description: "Read UTF-8 text or an image, or list a directory. Prefer one sufficient read; use search_code to locate unknown code. Up to 2000 lines or 50 KiB, then continue with offset. Line-number prefixes are not file content.",
         parameters: unixReadParameters,
       },
     },
@@ -5798,7 +5809,7 @@ export function getBuiltinTools({
 
       const result = await readFile(workspaceRoot, args, config, !isWin);
       const readPath = normalizePath(result?.path || args?.path || "").trim();
-      if (readPath && result?.phase !== "directory_listing" && result?.phase !== "metadata") {
+      if (readPath && !["directory_listing", "metadata", "image"].includes(result?.phase)) {
         const readTarget = await resolveInWorkspace(workspaceRoot, readPath, config);
         fileObservations.set(readTarget, result.observed_hash);
       }
@@ -5814,7 +5825,7 @@ export function getBuiltinTools({
             : null;
       }
       if (readPath && result && typeof result === "object" && !result.error
-        && result.phase !== "directory_listing" && result.phase !== "metadata") {
+        && !["directory_listing", "metadata", "image"].includes(result.phase)) {
         const nested = await collectNestedInstructions({
           workspaceRoot,
           filePath: readPath,
@@ -6868,6 +6879,7 @@ export function getBuiltinTools({
         }
         return `${header}\n${contextLines.length > 0 ? `${contextLines.join("\n")}\n` : ""}${result.content}`;
       }
+      if (result.phase === "image") return String(result.content || "");
       if (result.phase === "directory_listing") {
         if (!Array.isArray(result.items)) return JSON.stringify(result);
         const header = `[Directory: ${result.path || "?"}] (read received a directory path; listing contents)`;

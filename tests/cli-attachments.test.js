@@ -205,3 +205,52 @@ test('codemini run: images and files go through the same path, read in place', {
   assert.match(text, new RegExp(`Path: ${path.join(env.inbox, 'shot.png').replace(/[.\\]/g, '\\$&')}`));
   assert.match(text, /UNIQUE_TEXT_ATTACHMENT/);
 });
+
+test('read on png and jpg sends the image after the tool results; text reads are unchanged', { timeout: 120_000 }, async (t) => {
+  const env = await setup(t);
+  for (const file of ['shot.png', 'photo.jpg']) {
+    const result = await env.run(['feishu', 'run', `p2p:ou_read_${file}`, '--', `READ ${file}`]);
+    assert.equal(result.code, 0, result.stderr);
+    const body = env.gateway.requests.at(-1);
+    const toolIndex = body.messages.findIndex((message) => message.role === 'tool');
+    assert.ok(toolIndex > 0, JSON.stringify(body.messages.map((message) => message.role)));
+    const tool = body.messages[toolIndex];
+    assert.equal(typeof tool.content, 'string');
+    assert.match(tool.content, new RegExp(`Image attached after the tool results: ${file.replace('.', '\\.')}`));
+    assert.doesNotMatch(tool.content, /base64/);
+    const lifted = body.messages[toolIndex + 1];
+    assert.equal(lifted.role, 'user');
+    assert.equal(imagesOf(lifted.content).length, 1);
+    assert.match(textOf(lifted.content), new RegExp(`Images returned by tool calls: ${tool.tool_call_id}`));
+    assert.equal(body.messages.length, toolIndex + 2, 'nothing reordered: the image message is last');
+  }
+  // Persisted: the next turn replays the same tool message and image message.
+  // (tool_calls are compared by id/function only: per-call UI meta such as
+  // durationMs is attached after the in-turn request and is not about images.)
+  const shape = (messages) => messages.map(({ role, content, tool_call_id, tool_calls }) => ({
+    role, content, tool_call_id, tool_calls: tool_calls?.map(({ id, function: fn }) => ({ id, name: fn?.name, arguments: fn?.arguments })),
+  }));
+  const before = env.gateway.requests.at(-1).messages.slice(1);
+  const next = await env.run(['feishu', 'run', 'p2p:ou_read_photo.jpg', '--', 'thanks']);
+  assert.equal(next.code, 0, next.stderr);
+  const after = env.gateway.requests.at(-1).messages.slice(1);
+  assert.deepEqual(shape(after.slice(0, before.length)), shape(before));
+
+  const text = await env.run(['feishu', 'run', 'p2p:ou_read_txt', '--', 'READ notes.txt']);
+  assert.equal(text.code, 0, text.stderr);
+  const body = env.gateway.requests.at(-1);
+  const toolIndex = body.messages.findIndex((message) => message.role === 'tool');
+  assert.match(body.messages[toolIndex].content, /PLAIN_TEXT_FILE_BODY/);
+  assert.equal(body.messages.length, toolIndex + 1, 'no extra message for a text read');
+});
+
+test('read of an image on a non-vision model returns a clear text result and no image', { timeout: 60_000 }, async (t) => {
+  const env = await setup(t, { model: 'text-only-model', vision: false });
+  const result = await env.run(['feishu', 'run', 'p2p:ou_blind', '--', 'READ shot.png']);
+  assert.equal(result.code, 0, result.stderr);
+  const body = env.gateway.requests.at(-1);
+  const toolIndex = body.messages.findIndex((message) => message.role === 'tool');
+  assert.match(body.messages[toolIndex].content, /Image not shown: the current model \(text-only-model\) cannot view images\. File: shot\.png \(image\/png, 64x48/);
+  assert.equal(body.messages.length, toolIndex + 1);
+  assert.equal(body.messages.some((message) => imagesOf(message.content).length), false);
+});

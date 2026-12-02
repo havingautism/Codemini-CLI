@@ -337,3 +337,32 @@ export async function attachFilesToSubmission(sessionId, line, files = [], { vis
   });
 }
 
+/**
+ * `read` on an image: the same checks and encoding as an upload. Returns the
+ * tool result; `model_images` is lifted off by the agent loop and sent as
+ * image input after the tool results (see provider lowering).
+ */
+export async function readImageForModel(target, { displayPath, size, vision = true, model = '' } = {}) {
+  if (Number(size || 0) > MAX_ATTACHMENT_BYTES) {
+    throw new Error(`cannot read "${displayPath}": image is larger than 20 MB`);
+  }
+  const buffer = await fs.readFile(target);
+  const mime = await detectImageMime(buffer);
+  if (!mime) throw new Error(`cannot read "${displayPath}": not a valid PNG, JPEG, WebP, or GIF image`);
+  let width = 0;
+  let height = 0;
+  try { ({ width = 0, height = 0 } = await sharp(buffer, { animated: false }).metadata()); } catch {}
+  const facts = `${displayPath} (${mime}, ${width}x${height}, ${buffer.length} bytes)`;
+  if (!vision) {
+    return {
+      path: displayPath, phase: 'image', mime, width, height, size_bytes: buffer.length,
+      content: `Image not shown: the current model${model ? ` (${model})` : ''} cannot view images. File: ${facts}.`,
+    };
+  }
+  const image = await encodeModelImage({ path: target, mime, name: path.basename(target) });
+  return {
+    path: displayPath, phase: 'image', mime, width, height, size_bytes: buffer.length,
+    content: `Image attached after the tool results: ${facts}.`,
+    model_images: [{ mime: image.mime, data: image.data }],
+  };
+}

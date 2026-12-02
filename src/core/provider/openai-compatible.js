@@ -110,10 +110,43 @@ function extractUsageObject(data) {
     || null;
 }
 
+// Chat Completions (and most compatible gateways) only take images in user
+// content, so images a tool returned (`model_images` on tool messages) follow
+// the run of tool results as one user message, the way opencode lowers tool
+// attachments. Built from stored history only, so the prefix stays byte-stable.
+export function liftToolImages(messages) {
+  const out = [];
+  let pending = [];
+  const flush = () => {
+    if (!pending.length) return;
+    out.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: `[Images returned by tool calls: ${[...new Set(pending.map((item) => item.id))].join(', ')}]` },
+        ...pending.map(({ image }) => ({
+          type: 'image_url',
+          image_url: { url: `data:${image.mime || 'image/jpeg'};base64,${image.data}` }
+        }))
+      ]
+    });
+    pending = [];
+  };
+  for (const message of messages) {
+    if (message?.role !== 'tool') flush();
+    out.push(message);
+    if (message?.role === 'tool' && Array.isArray(message.model_images)) {
+      for (const image of message.model_images) {
+        if (image?.data) pending.push({ id: String(message.tool_call_id || ''), image });
+      }
+    }
+  }
+  flush();
+  return out;
+}
+
 function sanitizeGatewayMessages(messages) {
   const source = Array.isArray(messages) ? messages : [];
-  return source
-    .filter((message) => message && typeof message === 'object')
+  return liftToolImages(source.filter((message) => message && typeof message === 'object'))
     .map((message) => {
       if (message.role === 'tool') {
         return {
