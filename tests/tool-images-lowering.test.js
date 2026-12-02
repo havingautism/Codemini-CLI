@@ -4,6 +4,8 @@ import { createChatCompletion as anthropicCompletion } from '../src/core/provide
 import { liftToolImages } from '../src/core/provider/openai-compatible.js';
 import { microCompactMessages } from '../src/core/context-compact.js';
 import { modelSupportsVision } from '../src/core/model-vision.js';
+import { resolveAuxiliaryModel, resolveModelReasoningEffort } from '../src/core/model-settings.js';
+import { resolveOpenAICompatibleReasoning } from '../src/core/provider/reasoning-effort.js';
 
 const image = { mime: 'image/webp', data: 'QUJD' };
 const history = [
@@ -66,4 +68,27 @@ test('vision capability follows Web (on) unless model.vision is false', () => {
   assert.equal(modelSupportsVision({ model: { name: 'text-only', vision: false } }), false);
   assert.equal(modelSupportsVision({ model: { name: 'x', vision: 'false' } }), false);
   assert.equal(modelSupportsVision({}), true);
+  const config = { model: { vision: true, fast_enabled: true, fast_name: 'lite', fast_vision: false } };
+  assert.equal(modelSupportsVision(config), true);
+  assert.equal(modelSupportsVision({ ...config, runtime: { use_fast_model: true } }), false);
+});
+
+test('the main and Lite profiles independently control reasoning fields on the wire', () => {
+  const config = { model: {
+    name: 'qwen3.8-main', reasoning_enabled: false, reasoning_send_disabled: false,
+    fast_enabled: true, fast_name: 'qwen3.8-lite', fast_reasoning_enabled: false, fast_reasoning_send_disabled: true,
+  } };
+  const wire = (model, effort) => resolveOpenAICompatibleReasoning({ baseUrl: 'http://localhost/v1', model, effort });
+  assert.deepEqual(wire(config.model.name, resolveModelReasoningEffort(config)), {});
+  let lite = resolveAuxiliaryModel(config);
+  assert.equal(lite.model, 'qwen3.8-lite');
+  assert.deepEqual(wire(lite.model, lite.reasoningEffort), { enable_thinking: false });
+  config.model.fast_reasoning_enabled = true;
+  config.model.fast_reasoning_auto = false;
+  config.model.fast_reasoning_effort = 'medium';
+  lite = resolveAuxiliaryModel(config);
+  assert.equal(lite.reasoningEffort, 'medium');
+  assert.deepEqual(wire(lite.model, lite.reasoningEffort), { enable_thinking: true });
+  config.model.fast_enabled = false;
+  assert.deepEqual(resolveAuxiliaryModel(config), { model: config.model.name, reasoningEffort: 'auto' });
 });

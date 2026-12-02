@@ -129,6 +129,17 @@ test('feishu run: several images and files reach the model like a Web upload, an
   const replayed = secondBody.messages.find((message) => message.role === 'user' && imagesOf(message.content).length);
   assert.deepEqual(replayed, user);
   assert.equal(typeof lastUser(secondBody).content, 'string', 'a text-only turn stays a plain string');
+
+  const configPath = path.join(env.dir, 'config.json');
+  const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
+  config.model.vision = false;
+  await fs.writeFile(configPath, JSON.stringify(config));
+  const third = await env.run(['feishu', 'run', 'p2p:ou_a', '--', 'text-only follow-up']);
+  assert.equal(third.code, 0, third.stderr);
+  const textOnlyBody = env.gateway.requests.at(-1);
+  assert.equal(textOnlyBody.messages.some((message) => imagesOf(message.content).length), false);
+  assert.ok(textOnlyBody.messages.filter((message) => message.role === 'user').every((message) => typeof message.content === 'string'));
+  assert.ok(textOnlyBody.messages.some((message) => textOf(message.content).includes('UNIQUE_TEXT_ATTACHMENT')));
 });
 
 test('feishu run: --stdin task, attachments only, and text-only requests are unchanged', { timeout: 90_000 }, async (t) => {
@@ -256,4 +267,17 @@ test('read of an image on a non-vision model returns a clear text result and no 
   assert.match(body.messages[toolIndex].content, /Image not shown: the current model \(text-only-model\) cannot view images\. File: shot\.png \(image\/png, 64x48/);
   assert.equal(body.messages.length, toolIndex + 1);
   assert.equal(body.messages.some((message) => imagesOf(message.content).length), false);
+});
+
+test('read on an image can return metadata without image content', async (t) => {
+  const env = await setup(t);
+  const { getBuiltinTools } = await import('../src/core/tools.js');
+  const tools = getBuiltinTools({ workspaceRoot: env.project, config: { context: {}, execution: {}, runtime: {} } });
+  t.after(() => tools.dispose());
+  for (const flags of [{ metadata_only: true }, { include_content: false }]) {
+    const result = await tools.handlers.read({ path: 'shot.png', ...flags });
+    assert.equal(result.phase, 'metadata');
+    assert.ok(result.size_bytes > 0);
+    assert.equal(result.model_images, undefined);
+  }
 });

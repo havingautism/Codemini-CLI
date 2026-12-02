@@ -2,7 +2,7 @@ import { loadConfig } from '../core/config-store.js';
 import { buildDefaultSystemPrompt } from '../core/default-system-prompt.js';
 import { runAgentLoop } from '../core/agent-loop.js';
 import { createChatCompletion } from '../core/provider/index.js';
-import { resolveConfiguredReasoningEffort } from '../core/provider/reasoning-effort.js';
+import { getEnabledFastModel, resolveModelReasoningEffort } from '../core/model-settings.js';
 import { getBuiltinTools } from '../core/tools.js';
 import { toolNameAllowed } from '../core/shell-tool-name.js';
 import { createToolRuntime } from '../core/tool-runtime.js';
@@ -103,11 +103,7 @@ function makeCompletionFn(config) {
       maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
-      reasoningEffort: resolveConfiguredReasoningEffort({
-        enabled: config.model?.reasoning_enabled,
-        auto: config.model?.reasoning_auto,
-        effort: config.model?.reasoning_effort
-      }),
+      reasoningEffort: resolveModelReasoningEffort(config),
       timeoutMs: config.gateway.timeout_ms || 1800000,
       maxRetries: config.gateway.max_retries ?? 2
     });
@@ -233,6 +229,7 @@ async function planPipeline({ goal, config, systemPrompt, model }) {
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
     maxTokens: config.model?.max_output_tokens,
+    reasoningEffort: resolveModelReasoningEffort(config),
     messages: [
       { role: 'system', content: plannerSystemPrompt },
       { role: 'user', content: `Plan the following task:\n${goal}` }
@@ -371,7 +368,9 @@ export async function handleRun(args) {
   }
 
   const config = applyRunApprovalMode(await loadConfig(), parsed.approvalMode);
-  const selectedModel = parsed.fast ? (config.model?.fast_name || config.model?.name) : parsed.model;
+  const fastModel = parsed.fast ? getEnabledFastModel(config) : '';
+  config.runtime = { ...config.runtime, use_fast_model: Boolean(fastModel) };
+  const selectedModel = parsed.fast ? (fastModel || config.model?.name) : parsed.model;
   const workspaceRoot = process.cwd();
   const imageCount = files.filter((file) => file.kind === 'image').length;
   const vision = modelSupportsVision(config);
@@ -379,10 +378,10 @@ export async function handleRun(args) {
     throw new Error('--image works only in the default run mode (not --pipeline or --harness); use --file for text.');
   }
   if (imageCount && !vision) {
-    console.warn(`run: model ${selectedModel || config.model?.name} cannot view images; ${imageCount} image(s) passed as file paths only (model.vision=false in config).`);
+    console.warn(`run: model ${selectedModel || config.model?.name} cannot view images; ${imageCount} image(s) passed as file paths only (${fastModel ? 'model.fast_vision' : 'model.vision'}=false in config).`);
   }
   // Same block and image encoding as a Web upload; files are read in place.
-  const attached = await attachFilesToSubmission('', parsed.task, files, { vision, store: false });
+  const attached = await attachFilesToSubmission('', '', files, { vision, store: false });
   const systemPrompt = await buildSystemPrompt(config, workspaceRoot);
   let effectiveTask = parsed.task;
   if (parsed.skillNames.length > 0) {
@@ -399,7 +398,7 @@ export async function handleRun(args) {
     effectiveTask = composed.modelText;
   }
   if (attached.modelText) {
-    effectiveTask = `${effectiveTask}\n\n${attached.modelText.slice(attached.modelText.indexOf('<uploaded_attachments>'))}`;
+    effectiveTask = `${effectiveTask}\n\n${attached.modelText.trimStart()}`;
   }
 
   if (parsed.pipeline) {

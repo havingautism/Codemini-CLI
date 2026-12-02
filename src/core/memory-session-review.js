@@ -1,6 +1,7 @@
 import { createIdleMaintenanceScheduler } from './idle-maintenance.js';
 import { sha256 } from './crypto-utils.js';
 import { createChatCompletion } from './provider/index.js';
+import { resolveAuxiliaryModel } from './model-settings.js';
 import { listSessions, loadSession } from './session-store.js';
 import { isFeishuSessionInSqlite } from './session-sqlite-store.js';
 import { captureToInbox, listMemories, listInbox } from './memory-store.js';
@@ -186,7 +187,7 @@ export async function evaluateSessionMemory({ session, messages, config, maxInpu
     sdkProvider: config?.sdk?.provider,
     baseUrl: config?.gateway?.base_url,
     apiKey: config?.gateway?.api_key,
-    model: config?.model?.name,
+    ...resolveAuxiliaryModel(config),
     messages: [
       { role: 'system', content: systemPrompt },
       {

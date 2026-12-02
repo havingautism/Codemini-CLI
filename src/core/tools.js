@@ -1555,7 +1555,9 @@ async function readFile(root, args, config = {}, unix = false) {
     return { ...await builtinList(root, { path: normalized.path }, config), phase: "directory_listing" };
   }
   if (!stat.isFile()) throw new Error(`cannot read "${normalized.path}": not a regular file`);
-  if (READ_IMAGE_EXTENSIONS.has(path.extname(target).toLowerCase())) {
+  const image = READ_IMAGE_EXTENSIONS.has(path.extname(target).toLowerCase());
+  const metadataOnly = normalized.metadata_only === true || normalized.include_content === false;
+  if (image && !metadataOnly) {
     const [{ readImageForModel }, { modelSupportsVision }] = await Promise.all([
       import("./attachments.js"), import("./model-vision.js"),
     ]);
@@ -1564,12 +1566,15 @@ async function readFile(root, args, config = {}, unix = false) {
       vision: modelSupportsVision(config),
     });
   }
-  const window = await readTextWindow(target, options);
-  if (normalized.metadata_only === true || normalized.include_content === false) {
+  const window = image ? null : await readTextWindow(target, options);
+  if (metadataOnly) {
     return {
       path: normalized.path, phase: "metadata", size_bytes: stat.size,
-      modified_at: new Date(stat.mtimeMs).toISOString(), total_lines: window.total_lines,
-      suggested_start_line: window.start_line, suggested_end_line: window.end_line,
+      modified_at: new Date(stat.mtimeMs).toISOString(),
+      ...(window ? {
+        total_lines: window.total_lines,
+        suggested_start_line: window.start_line, suggested_end_line: window.end_line,
+      } : {}),
       read_token: sha256Hash(`${normalized.path}|${stat.size}|${stat.mtimeMs}`).slice(0, 16),
       next: "Call read with this path to retrieve content",
     };

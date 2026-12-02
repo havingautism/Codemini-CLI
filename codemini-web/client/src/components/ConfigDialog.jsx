@@ -85,13 +85,13 @@ function numberFieldValue(field, value) {
 }
 
 function normalizeDraftValue(path, value, fieldsByPath) {
-  if (path === "model.reasoning_enabled") {
+  if (path.endsWith("reasoning_enabled")) {
     return normalizeReasoningEnabled(value);
   }
-  if (path === "model.reasoning_auto") {
+  if (path.endsWith("reasoning_auto")) {
     return normalizeReasoningAuto(value);
   }
-  if (path === "model.reasoning_effort") {
+  if (path.endsWith("reasoning_effort")) {
     return normalizeReasoningEffort(value);
   }
   const field = fieldsByPath.get(path);
@@ -109,14 +109,8 @@ function normalizeDraftValue(path, value, fieldsByPath) {
 
 function getBaselineValue(path, config, fieldsByPath) {
   if (!config) return undefined;
-  if (path === "model.reasoning_enabled") {
-    return normalizeReasoningEnabled(config?.model?.reasoning_enabled);
-  }
-  if (path === "model.reasoning_auto") {
-    return normalizeReasoningAuto(config?.model?.reasoning_auto);
-  }
-  if (path === "model.reasoning_effort") {
-    return normalizeReasoningEffort(config?.model?.reasoning_effort);
+  if (/^model\.(?:fast_)?reasoning_(?:enabled|auto|effort)$/.test(path)) {
+    return normalizeDraftValue(path, getNestedValue(config, path), fieldsByPath);
   }
   const field = fieldsByPath.get(path);
   const raw = getNestedValue(config, path);
@@ -309,27 +303,6 @@ export function ConfigDialog({
     hasApiKey: hasJevKey,
   });
 
-  const getReasoningEnabled = () => {
-    if ("model.reasoning_enabled" in changes) {
-      return normalizeReasoningEnabled(changes["model.reasoning_enabled"]);
-    }
-    return normalizeReasoningEnabled(config?.model?.reasoning_enabled);
-  };
-
-  const getReasoningAuto = () => {
-    if ("model.reasoning_auto" in changes) {
-      return normalizeReasoningAuto(changes["model.reasoning_auto"]);
-    }
-    return normalizeReasoningAuto(config?.model?.reasoning_auto);
-  };
-
-  const getReasoningEffort = () => {
-    if ("model.reasoning_effort" in changes) {
-      return normalizeReasoningEffort(changes["model.reasoning_effort"]);
-    }
-    return normalizeReasoningEffort(config?.model?.reasoning_effort);
-  };
-
   const hasConfigChanges = Object.keys(changes).length > 0;
   const hasAppearanceChanges = Object.keys(appearanceDraft).some(
     (key) => appearanceDraft[key] !== appearanceBaseline[key],
@@ -350,9 +323,7 @@ export function ConfigDialog({
         field.path in changes,
     ) ||
     (tabId === "model" &&
-      ("model.reasoning_enabled" in changes ||
-        "model.reasoning_auto" in changes ||
-        "model.reasoning_effort" in changes));
+      Object.keys(changes).some((path) => /^model\.(?:fast_)?reasoning_/.test(path)));
 
   const handleSave = async () => {
     if (saving) return;
@@ -363,6 +334,10 @@ export function ConfigDialog({
       const pendingChanges = hasConfigChanges && !decisionProviderStatus.ready && getBooleanValue("harness.enabled")
         ? { ...changes, "harness.enabled": false }
         : changes;
+      if (("model.fast_enabled" in pendingChanges || "model.fast_name" in pendingChanges)
+        && getBooleanValue("model.fast_enabled") && !String(getValue("model.fast_name")).trim()) {
+        throw new Error(t("liteModelIdRequired"));
+      }
       const connection = {};
       for (const path of MODEL_CONNECTION_KEYS) {
         if (!(path in pendingChanges)) continue;
@@ -384,11 +359,11 @@ export function ConfigDialog({
       for (const [path, value] of Object.entries(pendingChanges)) {
         if (MODEL_CONNECTION_KEYS.includes(path)) continue;
         let normalizedValue = value;
-        if (path === "model.reasoning_enabled") {
+        if (path.endsWith("reasoning_enabled")) {
           normalizedValue = value === true || value === "true";
-        } else if (path === "model.reasoning_auto") {
+        } else if (path.endsWith("reasoning_auto")) {
           normalizedValue = normalizeReasoningAuto(value);
-        } else if (path === "model.reasoning_effort") {
+        } else if (path.endsWith("reasoning_effort")) {
           normalizedValue = normalizeReasoningEffort(value);
         } else {
           const field = fieldsByPath.get(path);
@@ -642,6 +617,38 @@ export function ConfigDialog({
       );
     }
 
+    if (tabId === "model") {
+      const renderReasoning = (prefix) => (
+        <SettingsField id={`${prefix}reasoning`} label={t("reasoningControls")}>
+          <ReasoningControlsPanel
+            idPrefix={`settings-${prefix}reasoning`}
+            enabled={getValue(`${prefix}reasoning_enabled`)}
+            auto={getValue(`${prefix}reasoning_auto`)}
+            effort={getValue(`${prefix}reasoning_effort`)}
+            onEnabledChange={(value) => handleChange(`${prefix}reasoning_enabled`, value)}
+            onAutoChange={(value) => handleChange(`${prefix}reasoning_auto`, value)}
+            onEffortChange={(value) => handleChange(`${prefix}reasoning_effort`, value)}
+            disabled={saving || !config}
+            showHelp
+          />
+        </SettingsField>
+      );
+      return (
+        <div className="flex flex-col gap-8">
+          <SettingsSection title={t("mainModelSettings")}>
+            {fields.filter(({ path }) => !path.startsWith("model.fast_") && path !== "model.reasoning_send_disabled").map(renderField)}
+            {renderReasoning("model.")}
+            {fields.filter(({ path }) => path === "model.reasoning_send_disabled").map(renderField)}
+          </SettingsSection>
+          <SettingsSection title={t("liteModelSettings")}>
+            {fields.filter(({ path }) => path.startsWith("model.fast_") && path !== "model.fast_reasoning_send_disabled").map(renderField)}
+            {getBooleanValue("model.fast_enabled") && renderReasoning("model.fast_")}
+            {fields.filter(({ path }) => path === "model.fast_reasoning_send_disabled").map(renderField)}
+          </SettingsSection>
+        </div>
+      );
+    }
+
     return (
       <SettingsSection>
         {tabId === "connection" && (
@@ -651,31 +658,6 @@ export function ConfigDialog({
         )}
         {fields.map(renderField)}
         {tabId === "shell" && <WindowsSandboxSetup availability={availability} disabled={saving} />}
-
-        {tabId === "model" && (
-          <SettingsField
-            id="model-reasoning"
-            label={t("reasoningControls")}
-            help={t("reasoningEnabledHelp")}
-          >
-            <ReasoningControlsPanel
-              idPrefix="settings-reasoning"
-              enabled={getReasoningEnabled()}
-              auto={getReasoningAuto()}
-              effort={getReasoningEffort()}
-              onEnabledChange={(checked) =>
-                handleChange("model.reasoning_enabled", checked)
-              }
-              onAutoChange={(checked) =>
-                handleChange("model.reasoning_auto", checked)
-              }
-              onEffortChange={(level) =>
-                handleChange("model.reasoning_effort", level)
-              }
-              showHelp
-            />
-          </SettingsField>
-        )}
 
       </SettingsSection>
     );

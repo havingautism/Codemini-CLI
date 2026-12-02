@@ -43,6 +43,8 @@ import { withTokenUsageSession, getTokenUsageSession } from './token-usage-conte
 import { resolveJevReviewConnection } from './jev-command-review.js';
 import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
+import { modelSupportsVision, omitModelImages } from './model-vision.js';
+import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningEffort } from './model-settings.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
 import fs from 'node:fs/promises';
@@ -195,7 +197,7 @@ import { resolveSandboxAvailability } from './sandbox-policy.js';
 import {
   normalizeToolPolicy,
 } from './provider/search-tool-registry.js';
-import { normalizeReasoningAuto, normalizeReasoningEffort, resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js';
+import { normalizeReasoningAuto, normalizeReasoningEffort } from './provider/reasoning-effort.js';
 import { getActiveSoulName, listSouls, normalizeSoulCategory, soulContextFromExecutionMode, soulNameEquals } from './soul.js';
 import { appendAttachmentContext, composeSelectedSkills, normalizeChatSubmission } from './chat-message.js';
 import { CHAT_ACTIONS, validateChatAction } from './chat-action-dispatcher.js';
@@ -4039,7 +4041,7 @@ export function buildRuntimeStateSnapshot({ currentSession, config, model, execu
     agentRole: 'general',
     model: model || config.model?.name || '',
     mainModel: config.model?.name || '',
-    fastModel: config.model?.fast_name || config.model?.name || '',
+    fastModel: getEnabledFastModel(config) || config.model?.name || '',
     jevReviewEnabled: config.jev?.enabled === true,
     jevReviewHasKey: Boolean(String(resolveJevReviewConnection(config).apiKey || '').trim()),
     maxContextTokens,
@@ -4112,10 +4114,6 @@ function resolveDefaultModel(config) {
   return String(config?.model?.name || '').trim();
 }
 
-function resolveFastModel(config) {
-  return String(config?.model?.fast_name || config?.model?.lite_name || config?.model?.name || '').trim();
-}
-
 const ROUTE_TRACE_EDIT_TOOLS = new Set(['edit', 'write', 'apply_patch', 'delete']);
 
 /**
@@ -4143,8 +4141,7 @@ export function buildPreviousTurnToolTrace(session, { maxTools = 8 } = {}) {
 
 export function resolveSubAgentModel(config, fallbackModel = '') {
   return String(
-    config?.model?.fast_name
-      || config?.model?.lite_name
+    getEnabledFastModel(config)
       || fallbackModel
       || config?.model?.name
       || ''
@@ -4152,28 +4149,22 @@ export function resolveSubAgentModel(config, fallbackModel = '') {
 }
 
 export async function generateSessionTitle({ userText, assistantText = '', config, signal }) {
-  // Some reasoning-capable Anthropic-compatible models consume ~100 output
-  // tokens before emitting the short final label. A 64-token cap can therefore
-  // produce an empty assistant response and silently fall back to raw user text.
-  const TITLE_MAX_OUTPUT_TOKENS = 256;
+  // Leave room for gateways that include their default reasoning in the output budget.
+  const TITLE_MAX_OUTPUT_TOKENS = 1024;
   const fallback = normalizeGeneratedSessionTitle(deriveSessionTitle([{ role: 'user', content: userText }]));
   const latestConfig = await loadConfig().catch(() => config);
   const effectiveConfig = latestConfig || config;
-  const fastModel = resolveFastModel(effectiveConfig);
-  if (!fastModel) return fallback;
+  const modelOptions = resolveAuxiliaryModel(effectiveConfig);
+  if (!modelOptions.model) return fallback;
   try {
     const result = await retrySessionTitleRequest(() => createChatCompletion({
       sdkProvider: effectiveConfig.sdk?.provider,
       baseUrl: effectiveConfig.gateway.base_url,
       apiKey: effectiveConfig.gateway.api_key,
-      model: fastModel,
+      ...modelOptions,
       messages: buildSessionTitleMessages({ userText, assistantText }, effectiveConfig),
       tools: [],
       temperature: 0.1,
-      // Keep this completion in "label generation" mode across providers:
-      // reasoning or a large output budget makes short prompts prone to get a
-      // normal assistant acknowledgement instead of a topic label.
-      reasoningEffort: 'off',
       maxTokens: TITLE_MAX_OUTPUT_TOKENS,
       payloadExtras: { max_tokens: TITLE_MAX_OUTPUT_TOKENS },
       timeoutMs: Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 30000),
@@ -4284,8 +4275,8 @@ function createCompactSummaryGenerator(config, signal) {
   return async (olderMessages) => {
     const latestConfig = await loadConfig().catch(() => config);
     const effectiveConfig = latestConfig || config;
-    const fastModel = resolveFastModel(effectiveConfig);
-    if (!fastModel) throw new Error('No fast model');
+    const modelOptions = resolveAuxiliaryModel(effectiveConfig);
+    if (!modelOptions.model) throw new Error('No model for context summarization');
     const { window, ceiling } = resolveCompactBudget(effectiveConfig);
     const prompt = appendStructuredOutputLanguageRule(COMPACT_SUMMARY_PROMPT, effectiveConfig, {
       fields: 'the entire summary',
@@ -4313,7 +4304,7 @@ function createCompactSummaryGenerator(config, signal) {
           sdkProvider: effectiveConfig.sdk?.provider,
           baseUrl: effectiveConfig.gateway.base_url,
           apiKey: effectiveConfig.gateway.api_key,
-          model: fastModel,
+          ...modelOptions,
           messages,
           tools: [],
           maxTokens: outputBudget,
@@ -6478,13 +6469,9 @@ async function askModelInSession({
             apiKey: config.gateway.api_key,
             model: selectedModel,
             maxTokens: config.model?.max_output_tokens,
-            messages,
+            messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
             tools,
-            reasoningEffort: resolveConfiguredReasoningEffort({
-              enabled: config.model?.reasoning_enabled,
-              auto: config.model?.reasoning_auto,
-              effort: config.model?.reasoning_effort
-            }),
+            reasoningEffort: resolveModelReasoningEffort(config),
             timeoutMs: config.gateway.timeout_ms || 1800000,
             maxRetries: config.gateway.max_retries ?? 2,
             onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
@@ -6794,6 +6781,7 @@ export async function runSubAgentTask({
       runtime: {
         ...(config.runtime || {}),
         agentTerminalSessionId: config.runtime?.agentTerminalSessionId || parentSession?.id,
+        use_fast_model: Boolean(getEnabledFastModel(config)),
         crew_session: crewSessionActive || Boolean(config?.runtime?.crew_session),
         crew_project_root: resolveCrewProjectRoot(workspaceRoot),
         crew_parent_shell: false,
@@ -7889,6 +7877,7 @@ export async function createChatRuntime({
   session,
   config: initialConfig,
   model,
+  preferFastModel = false,
   systemPrompt,
   systemPromptFactory,
   requestToolApproval,
@@ -7983,7 +7972,9 @@ export async function createChatRuntime({
   let config = initialConfig;
   const scheduledRun = getScheduledSessionInfo(currentSession?.id);
   if (scheduledRun) config = { ...config, execution: { ...config.execution, approval_mode: scheduledRun.task.approvalMode || config.execution?.approval_mode || 'auto' } };
-  model = model || currentSession?.model || resolveDefaultModel(config);
+  model = preferFastModel
+    ? getEnabledFastModel(config) || resolveDefaultModel(config)
+    : model || currentSession?.model || resolveDefaultModel(config);
   scheduleMemoryReviewBacklog({ config, currentSessionId: currentSession?.id });
   if (currentSession && typeof currentSession === 'object') {
     currentSession.model = model;
@@ -8366,7 +8357,9 @@ export async function createChatRuntime({
     executionMode = resolveRuntimeExecutionMode(config.execution?.mode || 'normal', config, currentSession);
     if (normalizeExecutionMode(executionMode) !== 'crew') await deactivateCrew();
 
-    const resolvedModel = String(nextModel || '').trim();
+    const resolvedModel = preferFastModel
+      ? getEnabledFastModel(config) || resolveDefaultModel(config)
+      : String(nextModel || '').trim();
     if (resolvedModel) {
       model = resolvedModel;
       if (currentSession && typeof currentSession === 'object') {
@@ -8607,6 +8600,7 @@ export async function createChatRuntime({
     nextConfig.runtime = {
       ...(nextConfig.runtime || {}),
       project_is_git: workspaceIsGit,
+      use_fast_model: preferFastModel && Boolean(getEnabledFastModel(nextConfig)),
       fileObservations,
     };
     return nextConfig;

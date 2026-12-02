@@ -166,6 +166,15 @@ test('Web daily/coding requests preserve uploaded content, category and history'
   assert.deepEqual(restored.messages.find(message => message.role === 'user').content, user.content);
   const restoredUi = (await api('/api/session/ui-messages' + sessionQuery)).data;
   assert.equal(restoredUi.find(message => message.role === 'you').attachments.length, 2);
+  assert.equal((await api('/api/config/set', { key: 'model.vision', value: 'false' })).status, 400);
+  const visionDisabled = await api('/api/config/set', { key: 'model.vision', value: false });
+  assert.equal(visionDisabled.status, 200);
+  assert.equal(visionDisabled.data.config.model.vision, false);
+  const textOnlyUi = await submit('QA_TEXT_ONLY_IMAGE', [attachments[0].id]);
+  const textOnly = requests.find(body => JSON.stringify(body.messages).includes('QA_TEXT_ONLY_IMAGE'));
+  assert.doesNotMatch(JSON.stringify(textOnly.messages), /"type":"image_url"/);
+  assert.match(JSON.stringify(textOnly.messages), /图片\.png/);
+  assert.equal(textOnlyUi.find(message => message.text === 'QA_TEXT_ONLY_IMAGE').attachments.length, 1);
   const wrongSession = await api('/api/sessions/new', { projectDir: project });
   const invalid = await api('/api/chat/message', { sessionId: wrongSession.data.sessionId, text: 'QA_WRONG_SESSION', attachmentIds: [attachments[0].id] });
   assert.equal(invalid.status, 400, 'Attachments from another session must not silently disappear');

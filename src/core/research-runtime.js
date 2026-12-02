@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { runResearchAgentLoop } from './research-agent-loop.js';
 import { createChatCompletionStream } from './provider/index.js';
-import { resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js';
+import { resolveModelReasoningEffort } from './model-settings.js';
 import { runResearchInvestigation } from './research-investigation.js';
 import {
   appendResearchTimeline,
@@ -50,13 +50,9 @@ function makeCompletionFn(config, onEvent, { reasoningOff = false } = {}) {
       tools,
       toolChoice,
       signal,
-      reasoningEffort: reasoningOff
-        ? 'off'
-        : resolveConfiguredReasoningEffort({
-          enabled: config.model?.reasoning_enabled,
-          auto: config.model?.reasoning_auto,
-          effort: config.model?.reasoning_effort,
-        }),
+      reasoningEffort: resolveModelReasoningEffort(reasoningOff
+        ? { ...config, model: { ...config.model, reasoning_enabled: false } }
+        : config, false),
       timeoutMs: config.gateway.timeout_ms || 1800000,
       maxRetries: config.gateway.max_retries ?? 2,
       onTextDelta: (delta) => {

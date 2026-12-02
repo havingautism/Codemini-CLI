@@ -2,6 +2,7 @@ import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { parseArgs } from 'node:util';
 import { loadConfig } from '../core/config-store.js';
+import { getEnabledFastModel } from '../core/model-settings.js';
 import { createChatRuntime } from '../core/chat-runtime.js';
 import { buildDefaultSystemPrompt } from '../core/default-system-prompt.js';
 import { createSession, resolveSession } from '../core/session-store.js';
@@ -128,12 +129,13 @@ export async function handleChat(args) {
   let session = await resolveSession(parsed.sessionId);
   while (session) {
     const config = await loadConfig();
-    const selectedModel = parsed.fast ? (config.model?.fast_name || config.model?.name) : parsed.model;
+    const selectedModel = parsed.fast ? (getEnabledFastModel(config) || config.model?.name) : parsed.model;
     const workspaceRoot = session?.projectDir || process.cwd();
     const runtime = await createChatRuntime({
       session,
       config,
       model: selectedModel,
+      preferFastModel: parsed.fast,
       systemPrompt: parsed.system || buildDefaultSystemPrompt(config, { workspaceRoot }),
       systemPromptFactory: parsed.system
         ? null

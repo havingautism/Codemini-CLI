@@ -251,7 +251,7 @@ codemini feishu run p2p:ou_x --image /tmp/a.png --image /tmp/b.jpg --file /tmp/�
 - **文件会被复制**到 `<配置目录>/web-ui-uploads/<会话 id>/`，所以 `run` 结束后可以马上删掉你的临时文件，之后的对话里模型仍能用工具读到副本。
 - 图片压到最长边 1568 像素的 WebP，作为图片输入交给模型，并存进会话历史。后续轮次原样重放，前缀不变，缓存照常命中。
 - 路径不存在、类型不支持、超过大小，或者传的是 data URL：stderr 输出 `codemini error: --image xxx: ...`，退出码 1，不会调模型。
-- **模型不支持看图时**：和 Web 端一样，默认认为模型能看图，图片照常发。网关后面是纯文本模型时，在配置里设 `"model": { "vision": false }`：图片不再作为图片输入发出去，只把文件路径写进上下文，并在 stderr 打一行 `feishu: 模型 xxx 不支持看图，N 张图片只以文件路径交给模型……`，退出码仍然是 0。（实测 `api.deepseek.com` 的 `deepseek-chat` 目前能看图。）
+- **模型不支持看图时**：在「设置 → 模型 → 主模型」关闭「多模态模型」，或在配置里设置 `"model": { "vision": false }`。新附件仍会把路径写进上下文，发给模型的请求会省略新附件和会话历史中的图片内容。收到新图片时，CLI 会在 stderr 提示，并照常完成任务。
 
 飞书消息里的图片和文件要先用飞书接口下载到临时文件：「获取消息中的资源文件」`GET /open-apis/im/v1/messages/{message_id}/resources/{file_key}?type=image|file`（[官方文档](https://open.feishu.cn/document/server-docs/im-v1/message/get-2)，Bearer 用 `tenant_access_token`，单个资源最大 100 MB）。图片消息的 `content` 里是 `image_key`，文件消息里是 `file_key` 和 `file_name`。
 
