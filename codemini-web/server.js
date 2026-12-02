@@ -16,13 +16,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { parseArgs as parseNodeArgs } from "node:util";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { Readable } from "node:stream";
-import sharp from "sharp";
 import fg from "fast-glob";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
@@ -111,7 +109,16 @@ import {
   parseScrapbookAttachmentFromModelContent,
   pickScrapbookAttachments,
 } from "./lib/message-context-parsers.js";
-import { extractDocumentText } from "./lib/document-text.js";
+import {
+  attachmentMetaPath,
+  extractAttachmentText,
+  getAttachmentUploadDir,
+  preflightAttachment,
+  publicAttachment,
+  resolveAttachmentSubmission,
+  safeUploadFileName,
+  saveAttachment,
+} from "../src/core/attachments.js";
 import {
   addScrapbookSource,
   buildScrapbookAskPayload,
@@ -604,23 +611,8 @@ const MIME_TYPES = {
 };
 
 const DEFAULT_GATEWAY_BASE_URL = "http://127.0.0.1:8000/v1";
-const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-const MAX_ATTACHMENT_TEXT_CHARS = 80_000;
-const MODEL_IMAGE_MAX_DIMENSION = 1568;
-const MODEL_IMAGE_WEBP_QUALITY = 80;
-const ATTACHMENT_UPLOAD_DIR = path.join(getBaseConfigDir(), "web-ui-uploads");
-const IMAGE_ATTACHMENT_EXTENSIONS = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".webp",
-  ".gif",
-]);
+const ATTACHMENT_UPLOAD_DIR = getAttachmentUploadDir();
 const DOCUMENT_ATTACHMENT_EXTENSIONS = new Set(DOCUMENT_EXTENSIONS);
-const SUPPORTED_ATTACHMENT_EXTENSIONS = new Set([
-  ...IMAGE_ATTACHMENT_EXTENSIONS,
-  ...DOCUMENT_ATTACHMENT_EXTENSIONS,
-]);
 const scrapbookTextExtensions = new Set(SCRAPBOOK_TEXT_EXTENSIONS);
 const SCRAPBOOK_SOURCE_EXTENSIONS = new Set([
   ...DOCUMENT_ATTACHMENT_EXTENSIONS,
@@ -2093,47 +2085,6 @@ export async function handleStructuredChatRequest(req, res, bridge) {
   return false;
 }
 
-function safeUploadFileName(name = "") {
-  const ext = path.extname(String(name || "")).toLowerCase();
-  const base = path
-    .basename(String(name || "attachment"), ext)
-    .replace(/[^A-Za-z0-9._\-\u4e00-\u9fa5]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
-  return `${base || "attachment"}${ext}`;
-}
-
-function attachmentSessionDir(sessionId = "") {
-  const safeSession = String(sessionId || "unknown").replace(
-    /[^A-Za-z0-9._-]+/g,
-    "-",
-  );
-  return path.join(ATTACHMENT_UPLOAD_DIR, safeSession || "unknown");
-}
-
-function attachmentMetaPath(sessionId, id) {
-  return path.join(
-    attachmentSessionDir(sessionId),
-    `${String(id || "").replace(/[^A-Za-z0-9._-]+/g, "")}.json`,
-  );
-}
-
-function attachmentPublicUrl(sessionId, id) {
-  return `/api/attachments/${encodeURIComponent(String(sessionId || ""))}/${encodeURIComponent(String(id || ""))}/file`;
-}
-
-function clipAttachmentText(text = "") {
-  const value = String(text || "")
-    .replace(/\r\n/g, "\n")
-    .trim();
-  if (value.length <= MAX_ATTACHMENT_TEXT_CHARS)
-    return { text: value, truncated: false };
-  return {
-    text: `${value.slice(0, MAX_ATTACHMENT_TEXT_CHARS).trimEnd()}\n\n[Attachment text truncated at ${MAX_ATTACHMENT_TEXT_CHARS} characters.]`,
-    truncated: true,
-  };
-}
-
 async function readMultipartForm(req) {
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers || {})) {
@@ -2149,135 +2100,18 @@ async function readMultipartForm(req) {
   return request.formData();
 }
 
-async function extractAttachmentText(buffer, ext) {
-  if (DOCUMENT_ATTACHMENT_EXTENSIONS.has(ext))
-    return extractDocumentText(buffer);
-  return "";
-}
-
 async function saveUploadedAttachment({ file, sessionId }) {
-  const originalName = safeUploadFileName(file?.name || "attachment");
-  const ext = path.extname(originalName).toLowerCase();
-  if (!SUPPORTED_ATTACHMENT_EXTENSIONS.has(ext)) {
-    throw new Error("Unsupported attachment type. Use images, PDF, Word, PowerPoint, or Excel.");
-  }
-  if (Number(file?.size || 0) > MAX_ATTACHMENT_BYTES) {
-    throw new Error("Attachment is too large. Maximum size is 20 MB.");
-  }
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-  let imageMime = "";
-  if (IMAGE_ATTACHMENT_EXTENSIONS.has(ext)) {
-    try {
-      const metadata = await sharp(buffer, { animated: false }).metadata();
-      const imageTypes = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
-      imageMime = imageTypes[metadata.format] || "";
-      if (!imageMime) throw new Error("Unsupported image format");
-    } catch {
-      throw new Error("Invalid image attachment. Use a valid PNG, JPEG, WebP, or GIF image.");
-    }
-  }
-  const id = randomUUID();
-  const sessionDir = attachmentSessionDir(sessionId);
-  await fs.mkdir(sessionDir, { recursive: true });
-  const storedName = `${id}-${originalName}`;
-  const storedPath = path.join(sessionDir, storedName);
-  await fs.writeFile(storedPath, buffer);
-
-  const extractedRaw = IMAGE_ATTACHMENT_EXTENSIONS.has(ext)
-    ? ""
-    : await extractAttachmentText(buffer, ext);
-  const clipped = clipAttachmentText(extractedRaw);
-  const meta = {
-    id,
-    name: originalName,
-    mime: imageMime || file?.type || "",
-    extension: ext,
-    kind: IMAGE_ATTACHMENT_EXTENSIONS.has(ext) ? "image" : "document",
-    size: buffer.length,
-    path: storedPath,
-    text: clipped.text,
-    textChars: clipped.text.length,
-    truncated: clipped.truncated,
-    uploadedAt: new Date().toISOString(),
-  };
-  saveAttachmentMetadata(sessionId, meta);
-  return {
-    id,
-    name: meta.name,
-    mime: meta.mime,
-    kind: meta.kind,
-    size: meta.size,
-    path: meta.path,
-    url: attachmentPublicUrl(sessionId, id),
-    textChars: meta.textChars,
-    truncated: meta.truncated,
-    preview: meta.text ? meta.text.slice(0, 500) : "",
-  };
-}
-
-async function loadAttachmentMetas(sessionId, ids = []) {
-  if (!Array.isArray(ids) || ids.length > 8) {
-    throw new Error("Attachment IDs must be an array with at most 8 items.");
-  }
-  const cleanIds = [...new Set(ids
-    .map((id) => String(id || "").trim())
-    .filter(Boolean))];
-  const metas = [];
-  for (const id of cleanIds) {
-    const metaFile = attachmentMetaPath(sessionId, id);
-    try {
-      let parsed = loadAttachmentMetadata(sessionId, id);
-      if (!parsed) {
-        parsed = JSON.parse(await fs.readFile(metaFile, "utf8"));
-        if (parsed?.id === id && parsed?.path)
-          saveAttachmentMetadata(sessionId, parsed);
-      }
-      if (parsed?.id !== id || !parsed?.path) throw new Error("Invalid attachment metadata");
-      await fs.access(parsed.path);
-      metas.push(parsed);
-    } catch {
-      throw new Error("Attachment not found in this session. Please upload it again.");
-    }
-  }
-  return metas;
-}
-
-function buildAttachmentModelText(line, metas = []) {
-  const prompt = String(line || "").trim();
-  if (!metas.length) return "";
-  const blocks = metas.map((meta, index) => {
-    const header = [
-      `Attachment ${index + 1}: ${meta.name || meta.id}`,
-      `Type: ${meta.kind || "file"}${meta.mime ? ` (${meta.mime})` : ""}`,
-      `Path: ${meta.path || ""}`,
-      `Size: ${meta.size || 0} bytes`,
-    ];
-    if (meta.kind === "image") {
-      return [
-        ...header,
-        "Content: Image file uploaded by the Web UI. Use the path if local inspection is needed.",
-      ].join("\n");
-    }
-    return [
-      ...header,
-      meta.truncated
-        ? "Note: Extracted text was truncated for context size."
-        : "",
-      "",
-      "Extracted text:",
-      meta.text || "[No extractable text found.]",
-    ]
-      .filter(Boolean)
-      .join("\n");
+  // Name and size are checked before the upload is read into memory.
+  preflightAttachment({ name: file?.name, size: file?.size });
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const meta = await saveAttachment({
+    name: file?.name || "attachment",
+    buffer,
+    size: Number(file?.size || 0),
+    type: file?.type || "",
+    sessionId,
   });
-  return [
-    prompt,
-    "",
-    "<uploaded_attachments>",
-    blocks.join("\n\n---\n\n"),
-    "</uploaded_attachments>",
-  ].join("\n");
+  return publicAttachment(sessionId, meta);
 }
 
 function mergeExtraModelText(line, values = []) {
@@ -2314,48 +2148,7 @@ function mergeExtraModelText(line, values = []) {
   ].join("\n");
 }
 
-async function encodeModelImage(meta) {
-  try {
-    const data = await sharp(meta.path, { animated: false })
-      .rotate()
-      .resize({
-        width: MODEL_IMAGE_MAX_DIMENSION,
-        height: MODEL_IMAGE_MAX_DIMENSION,
-        fit: "inside",
-        withoutEnlargement: true,
-      })
-      .webp({ quality: MODEL_IMAGE_WEBP_QUALITY, effort: 4 })
-      .toBuffer();
-    return { mime: "image/webp", data: data.toString("base64"), filename: meta.path, name: meta.name };
-  } catch {
-    const data = await fs.readFile(meta.path);
-    return { mime: meta.mime || "image/jpeg", data: data.toString("base64"), filename: meta.path, name: meta.name };
-  }
-}
-
-export async function resolveAttachmentSubmission(
-  sessionId,
-  line,
-  attachmentIds = [],
-) {
-  const metas = await loadAttachmentMetas(sessionId, attachmentIds);
-  const modelText = buildAttachmentModelText(line, metas);
-  const modelImages = await Promise.all(
-    metas.filter((meta) => meta.kind === "image").map(encodeModelImage),
-  );
-  return {
-    attachments: metas.map((meta) => ({
-      id: meta.id,
-      name: meta.name,
-      mime: meta.mime,
-      kind: meta.kind,
-      size: meta.size,
-      url: attachmentPublicUrl(sessionId, meta.id),
-    })),
-    ...(modelImages.length ? { modelImages } : {}),
-    ...(modelText ? { modelText } : {}),
-  };
-}
+export { resolveAttachmentSubmission };
 
 export async function serveStatic(res, filePath, req) {
   const ext = path.extname(filePath).toLowerCase();

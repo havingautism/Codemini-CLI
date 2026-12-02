@@ -673,6 +673,7 @@ export function formatToolResult(toolResult, toolName, args, toolRuntime, toolRe
 export async function runAgentLoop({
   systemPrompt,
   userPrompt,
+  userImages = [],
   model,
   requestCompletion,
   evaluateCommand = null,
@@ -745,7 +746,17 @@ export async function runAgentLoop({
     messages.push(...initialMessages);
   }
   if (userPrompt) {
-    messages.push({ role: 'user', content: userPrompt });
+    // Same wire shape as a session user message with model_images.
+    const images = Array.isArray(userImages) ? userImages.filter((image) => image?.data) : [];
+    messages.push({
+      role: 'user',
+      content: images.length
+        ? [{ type: 'text', text: String(userPrompt) }, ...images.map((image) => ({
+          type: 'image_url',
+          image_url: { url: `data:${image.mime || 'image/jpeg'};base64,${image.data}` },
+        }))]
+        : userPrompt,
+    });
   }
   const appendModelContextMessage = (content, {
     source = 'runtime',

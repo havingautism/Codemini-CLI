@@ -14,7 +14,7 @@ function printHelp() {
 Usage:
   codemini [prompt] [--plain] [--model <name>] [--fast]
   codemini chat [prompt] [--plain] [--model <name>] [--fast]
-  codemini run <task> [--model <name>] [--fast] [--approval review|auto|full-access]
+  codemini run <task> [--model <name>] [--fast] [--approval review|auto|full-access] [--image <path>]... [--file <path>]... [--stdin]
   codemini run --harness <role> <task> [--model <name>] [--fast]
   codemini run --pipeline <task> [--model <name>] [--fast]
   codemini web [--port <port>] [--project <path>] [--session <id>] [--model <name>] [--no-open] [--host [addr]] [--allowed-host <name>]
@@ -24,7 +24,7 @@ Usage:
   codemini harness metrics [--limit <n>]
   codemini doctor
   codemini schedule start|status
-  codemini feishu run <key> <task>|sessions [--all]|reset <key>
+  codemini feishu run <key> <task> [--image <path>]... [--file <path>]... [--stdin]|sessions [--all]|reset <key>
   codemini skill list|install|enable|disable|inspect|reindex
   codemini --version
   codemini --help`);

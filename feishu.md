@@ -9,7 +9,8 @@ Codemini 不内置任何飞书 SDK，也不自己连飞书。接法只有一种�
 ## 1. 命令
 
 ```bash
-codemini feishu run <key> [--project <dir>] [--approval review|auto|full-access] [--output ndjson] [--cancel-on-stdin] -- <task...>
+codemini feishu run <key> [--project <dir>] [--approval review|auto|full-access] [--output ndjson]
+                         [--image <路径>]... [--file <路径>]... [--stdin | --cancel-on-stdin] -- <task...>
 codemini feishu sessions          # 打印 key → 当前会话的映射（JSON）
 codemini feishu sessions --all    # 列出所有飞书会话，包括轮换掉的旧会话
 codemini feishu reset <key>       # 解绑 key，下次消息开新会话
@@ -23,6 +24,8 @@ codemini feishu run p2p:ou_xxx "帮我看下 src/cli.js 的入口逻辑" --proje
 
 - `run` 不连飞书，也不发消息：回复全部写到 stdout，由你的进程自己发。
 - `<task...>` 是剩余的所有参数，用空格拼起来。用 `spawn` 传参数数组时，整段任务文本作为一个参数传即可，不需要做 shell 转义。
+- 图片和文件用 `--image` / `--file` 传本地文件路径，可以各传多个（见第 10.1 节）。不要把 base64 或 data URL 拼进参数。
+- `--stdin`：任务文本从 stdin 读，适合很长的文本。不能和 `--cancel-on-stdin` 同时用。
 
 ## 2. key 格式
 
@@ -231,6 +234,74 @@ export function enqueue(key, task) {
 - 飞书要求事件在 3 秒内 ACK。收消息的回调里先 ACK 或立即返回，再异步 `await enqueue(...)`，不要让 SDK 等任务跑完。
 - 去重（同一个 `message_id` 推两次）也由你的进程负责，`run` 不做去重。
 - 在 Windows 上将 `CODEMINI_ENTRY` 指向实际安装的 `bin/coder.js`。直接启动 Node 可以把消息内容原样传成一个参数。
+
+
+## 10.1 图片和文件
+
+`run` 收图片和文件，走的是和 Web 端粘贴 / 上传**同一套**逻辑（`src/core/attachments.js`）：类型和大小检查、文本提取、图片压缩、以及写进会话历史的方式都一样。
+
+```bash
+codemini feishu run p2p:ou_x --image /tmp/a.png --image /tmp/b.jpg --file /tmp/需求.docx --file /tmp/log.txt -- "看下这几张截图和日志"
+```
+
+- `--image <路径>`：PNG、JPEG、WebP、GIF。扩展名要是这几种之一，实际格式按文件内容判断（扩展名写错也能用）；内容不是有效图片时报错。
+- `--file <路径>`：图片、PDF / Word / PowerPoint / Excel（提取文字），或 UTF-8 文本和代码文件（原样放进上下文）。文字最多 80,000 字，超出截断并注明。其它二进制文件（zip、exe 等）直接报错。
+- 两个参数都可以重复，合计最多 8 个，每个最多 20 MB。路径相对当前工作目录。
+- 只有附件、没有文字时，任务文本默认为「请查看附件。」。
+- **文件会被复制**到 `<配置目录>/web-ui-uploads/<会话 id>/`，所以 `run` 结束后可以马上删掉你的临时文件，之后的对话里模型仍能用工具读到副本。
+- 图片压到最长边 1568 像素的 WebP，作为图片输入交给模型，并存进会话历史。后续轮次原样重放，前缀不变，缓存照常命中。
+- 路径不存在、类型不支持、超过大小，或者传的是 data URL：stderr 输出 `codemini error: --image xxx: ...`，退出码 1，不会调模型。
+- **模型不支持看图时**：和 Web 端一样，默认认为模型能看图，图片照常发。网关后面是纯文本模型时，在配置里设 `"model": { "vision": false }`：图片不再作为图片输入发出去，只把文件路径写进上下文，并在 stderr 打一行 `feishu: 模型 xxx 不支持看图，N 张图片只以文件路径交给模型……`，退出码仍然是 0。（实测 `api.deepseek.com` 的 `deepseek-chat` 目前能看图。）
+
+飞书消息里的图片和文件要先用飞书接口下载到临时文件：「获取消息中的资源文件」`GET /open-apis/im/v1/messages/{message_id}/resources/{file_key}?type=image|file`（[官方文档](https://open.feishu.cn/document/server-docs/im-v1/message/get-2)，Bearer 用 `tenant_access_token`，单个资源最大 100 MB）。图片消息的 `content` 里是 `image_key`，文件消息里是 `file_key` 和 `file_name`。
+
+```js
+// attachments.mjs：下载 → 执行 → 清理。execFile 传参数数组，不经过 shell。
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const CODEMINI = process.env.CODEMINI_ENTRY || 'codemini';
+
+async function downloadResource(token, messageId, fileKey, type, fileName) {
+  const url = `https://open.feishu.cn/open-apis/im/v1/messages/${messageId}/resources/${fileKey}?type=${type}`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`飞书资源下载失败：${res.status}`);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'feishu-'));
+  // 图片消息没有文件名：按 Content-Type 补扩展名（codemini 按扩展名分类，再按内容校验格式）。
+  const imageExt = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' };
+  const ext = type === 'image' ? (imageExt[(res.headers.get('content-type') || '').split(';')[0]] || '.png') : '';
+  const file = path.join(dir, path.basename(fileName || `${fileKey}${ext}`));
+  await fs.writeFile(file, Buffer.from(await res.arrayBuffer()));
+  return file;
+}
+
+/** resources: [{ messageId, key, type: 'image' | 'file', name }] */
+export async function runWithAttachments({ key, text, resources = [], token }) {
+  const files = [];
+  try {
+    const args = ['feishu', 'run', key];
+    for (const item of resources) {
+      const file = await downloadResource(token, item.messageId, item.key, item.type, item.name);
+      files.push(file);
+      args.push(item.type === 'image' ? '--image' : '--file', file);
+    }
+    args.push('--', text || '');
+    return await new Promise((resolve) => {
+      const isJs = CODEMINI.endsWith('.js');
+      execFile(isJs ? process.execPath : CODEMINI, isJs ? [CODEMINI, ...args] : args,
+        { timeout: 30 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 },
+        (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr }));
+    });
+  } finally {
+    // codemini 已经把文件复制进会话目录，这里可以直接删临时文件。
+    await Promise.all(files.map((file) => fs.rm(path.dirname(file), { recursive: true, force: true })));
+  }
+}
+```
+
+和第 10 节一样，同一个 key 仍然要串行调用（把 `runWithAttachments` 放进 `enqueue`）。
 
 ---
 
