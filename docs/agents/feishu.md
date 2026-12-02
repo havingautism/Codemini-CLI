@@ -5,13 +5,14 @@ Codemini does not connect to Feishu (Lark) itself. Your own bot process receives
 ## Commands
 
 ```
-codemini feishu run <key> [--project <dir>] [--approval review|auto|full-access] [--output text|ndjson] [--cancel-on-stdin] -- <task...>
+codemini feishu run <key> [--project <dir>] [--approval review|auto|full-access] [--output text|ndjson] [--image <path>]... [--file <path>]... [--stdin | --cancel-on-stdin] -- <task...>
 codemini feishu sessions          # key -> current session bindings (JSON)
 codemini feishu sessions --all    # every Feishu session, rotated ones included
 codemini feishu reset <key>       # forget the binding; next task starts a new session
 ```
 
 - `run` opens no connection. Chat output goes to stdout and diagnostics go to stderr. Exit code 0 means finished, 1 means a run or CLI error, and 130 means cancelled. With `--output ndjson`, each reply chunk is one JSON object with `type: "reply"` and `text`. Send `stop\n` to stdin when `--cancel-on-stdin` is set.
+- `--image` / `--file` (repeatable, up to 8, 20 MB each, paths relative to cwd) go through `src/core/attachments.js`, the same code as a Web paste/upload: images become `model_images` (WebP, max 1568 px), documents and UTF-8 text are inlined in the `<uploaded_attachments>` block (80k chars max), other binaries are rejected. Files are copied into `<config>/web-ui-uploads/<session>/`, so callers can delete temp files. A bad path, type or size exits 1 before any model call. With `model.vision: false` (text-only model) images are passed as paths only and stderr says so; unset means images are sent, as on Web. `codemini run` takes the same flags (files are read in place there).
 - Escalated commands are denied, because nobody can answer an approval from a one-shot run.
 - `serve` and `run --post` were removed together with the built-in SDK; both now fail with exit code 1 and point here.
 

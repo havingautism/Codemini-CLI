@@ -35,8 +35,16 @@ const DEFAULT_CONFIG = {
   model: {
     name: 'gpt-4.1-mini',
     fast_name: '',
+    fast_enabled: null,
+    fast_vision: null,
+    fast_reasoning_enabled: true,
+    fast_reasoning_auto: true,
+    fast_reasoning_effort: 'low',
+    fast_reasoning_send_disabled: false,
+    vision: true,
     reasoning_enabled: true,
     reasoning_auto: false,
+    reasoning_send_disabled: true,
     reasoning_effort: 'high',
     max_context_tokens: 202752,
     max_output_tokens: null
@@ -392,11 +400,22 @@ function normalizePolicyLists(config) {
   next.shell.default = normalizeShellName(next.shell.default);
   next.execution = next.execution || {};
   next.model = next.model || {};
-  if (typeof next.model.fast_name !== 'string' && typeof next.model.lite_name === 'string') {
-    next.model.fast_name = next.model.lite_name;
+  if (typeof next.model.lite_name === 'string') {
+    if (!next.model.fast_name) next.model.fast_name = next.model.lite_name;
+    delete next.model.lite_name;
   }
   next.model.name = String(next.model.name || DEFAULT_CONFIG.model.name).trim() || DEFAULT_CONFIG.model.name;
   next.model.fast_name = String(next.model.fast_name || '').trim();
+  next.model.vision = next.model.vision !== false && next.model.vision !== 'false';
+  next.model.fast_enabled = next.model.fast_enabled == null ? Boolean(next.model.fast_name)
+    : next.model.fast_enabled === true || next.model.fast_enabled === 'true';
+  next.model.fast_vision = next.model.fast_vision == null ? next.model.vision
+    : next.model.fast_vision !== false && next.model.fast_vision !== 'false';
+  next.model.fast_reasoning_enabled = next.model.fast_reasoning_enabled !== false && next.model.fast_reasoning_enabled !== 'false';
+  next.model.fast_reasoning_auto = normalizeReasoningAuto(next.model.fast_reasoning_auto);
+  next.model.fast_reasoning_effort = normalizeReasoningEffort(next.model.fast_reasoning_effort);
+  next.model.fast_reasoning_send_disabled = next.model.fast_reasoning_send_disabled === true || next.model.fast_reasoning_send_disabled === 'true';
+  next.model.reasoning_send_disabled = next.model.reasoning_send_disabled !== false && next.model.reasoning_send_disabled !== 'false';
   const legacyReasoningOff = String(next.model.reasoning_effort || '').trim().toLowerCase() === 'off';
   next.model.reasoning_enabled = legacyReasoningOff
     ? false

@@ -3,6 +3,8 @@ import * as defaultStore from './store.js';
 import { parseFeishuKey } from './config.js';
 import { createKeyedQueue } from './keyed-queue.js';
 import { chunkText } from './output.js';
+import { attachFilesToSubmission } from '../attachments.js';
+import { modelSupportsVision } from '../model-vision.js';
 
 const HOUR = 3600 * 1000;
 const defaultSessions = { create: createSession, load: loadSession, save: saveSession };
@@ -135,9 +137,19 @@ export function createFeishuBridge({
         send(target, progress);
       }
     };
+      // Same path as a Web upload: copied into the session's upload dir (the
+      // caller may delete its temp file right after the run), then passed as
+      // model_content + model_images on the user message.
+      const files = Array.isArray(message.files) ? message.files : [];
+      const vision = modelSupportsVision(runner.config);
+      const attached = files.length
+        ? await attachFilesToSubmission(session.id, text, files, { vision, copy: true })
+        : {};
       result = await runner.run({
         session,
         text,
+        ...(attached.modelText ? { modelText: attached.modelText } : {}),
+        ...(attached.modelImages?.length ? { modelImages: attached.modelImages } : {}),
         signal,
         onEvent,
         sessionAllowStore: allowStores.get(session.id),
@@ -220,12 +232,12 @@ export function createFeishuBridge({
   };
 
   /** Entry for `codemini feishu run`: the caller is trusted, so no auth or dedupe. */
-  const submitLocal = ({ key, text, chatId = '' }) => {
+  const submitLocal = ({ key, text, chatId = '', files = [] }) => {
     const parsed = parseFeishuKey(key);
     if (!parsed) throw new Error(`Invalid Feishu key: ${key} (use p2p:<open_id> or group:<chat_id>[:thread:<id>])`);
     const boundChat = store.getFeishuBinding(key)?.chatId || '';
     const resolvedChat = chatId || boundChat || (parsed.kind === 'group' ? parsed.id : '');
-    const message = { chatId: resolvedChat, chatType: parsed.kind, senderId: 'local-cli', text: String(text || '').trim() };
+    const message = { chatId: resolvedChat, chatType: parsed.kind, senderId: 'local-cli', text: String(text || '').trim(), files };
     return dispatch({ key, message, target: { chatId: resolvedChat } });
   };
 

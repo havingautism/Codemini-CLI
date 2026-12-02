@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import {
   SESSION_TITLE_SYSTEM_PROMPT,
   buildSessionTitleInput,
@@ -11,12 +14,72 @@ import {
   shouldReplaceSessionTitle,
   stripInternalTitleContext
 } from '../src/core/session-title.js';
-import { createSessionTitleTaskCoordinator } from '../src/core/chat-runtime.js';
+import { createSessionTitleTaskCoordinator, generateSessionTitle } from '../src/core/chat-runtime.js';
+import { evaluateCommandWithLLM } from '../src/core/command-evaluator.js';
+import { evaluateSessionMemory } from '../src/core/memory-session-review.js';
+import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 import {
   deriveSessionTitle,
   resolveLatestTitleExchange,
   resolveTitleUserText
 } from '../src/core/session-store.js';
+
+test('title and review requests work with a Qwen gateway that rejects explicit thinking options', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-qwen-auxiliary-'));
+  const previousDir = process.env.CODEMINI_GLOBAL_DIR;
+  const previousFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = previousFetch;
+    if (previousDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousDir;
+    closeSqliteDatabasesForTests(dir);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  const config = {
+    sdk: { provider: 'openai-compatible' },
+    gateway: { base_url: 'http://localhost:8000/v1', api_key: 'test' },
+    model: { name: 'qwen3.8-27b', reasoning_enabled: true, reasoning_auto: true },
+  };
+  await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify(config));
+  const requests = [];
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    if (Object.hasOwn(body, 'enable_thinking') || Object.hasOwn(body, 'response_format')) {
+      return new Response('Unsupported parameter', { status: 400 });
+    }
+    const prompt = body.messages[0].content;
+    const content = prompt.includes('sidebar title') ? '🧪 网关兼容性'
+      : prompt.includes('durable memory') ? '{"candidates":[]}'
+      : '{"risk":"low","description":"lists files","sideEffects":"none","recommendation":"allow"}';
+    return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+  };
+
+  assert.equal(await generateSessionTitle({ userText: '测试标题请求', config }), '🧪 网关兼容性');
+  const review = await evaluateCommandWithLLM({ command: 'git status', config });
+  assert.equal(review.failed, false);
+  assert.equal(review.recommendation, 'allow');
+  assert.ok(requests.at(-1).max_tokens >= 1024);
+  assert.deepEqual(await evaluateSessionMemory({
+    session: { id: 'test' }, messages: [{ role: 'user', content: 'test' }], config, maxInputChars: 2000,
+    judge: { enabled: false, preflight: async () => ({ extract: true }) }
+  }), []);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every((request) => request.model === config.model.name));
+
+  config.model.fast_name = 'qwen3.8-lite';
+  config.model.fast_enabled = true;
+  config.model.fast_reasoning_enabled = false;
+  config.model.fast_reasoning_send_disabled = false;
+  await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify(config));
+  assert.equal(await generateSessionTitle({ userText: '测试 Lite 模型', config }), '🧪 网关兼容性');
+  assert.equal(requests.at(-1).model, config.model.fast_name);
+  assert.equal(Object.hasOwn(requests.at(-1), 'enable_thinking'), false);
+  config.model.fast_enabled = false;
+  assert.equal((await evaluateCommandWithLLM({ command: 'git status', config })).failed, false);
+  assert.equal(requests.at(-1).model, config.model.name);
+});
 
 test('shouldReplaceSessionTitle only replaces empty/default titles', () => {
   assert.equal(shouldReplaceSessionTitle(''), true);

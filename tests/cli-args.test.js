@@ -12,8 +12,12 @@ test('CLI parsers preserve aliases, repeated skills, and positionals', () => {
   });
   assert.deepEqual(parseRunArgs(['--skill', 'one', '--skill=two', '--pipeline', 'do', 'it']), {
     task: 'do it', model: undefined, fast: false, harness: null, pipeline: true, skillNames: ['one', 'two'], approvalMode: null,
+    attachments: [], stdin: false,
   });
   assert.equal(parseRunArgs(['--approval', 'auto', 'ls']).approvalMode, 'auto');
+  assert.deepEqual(parseRunArgs(['--image', 'a.png', '--file', 'b.md', '--image=c.jpg', '--stdin']).attachments, [
+    { kind: 'image', value: 'a.png' }, { kind: 'image', value: 'c.jpg' }, { kind: 'file', value: 'b.md' },
+  ]);
   assert.deepEqual(parseScopeArgs(['install', '--scope=all', '--force'], { allowAll: true }), {
     scope: 'all', rest: ['install', '--force'],
   });

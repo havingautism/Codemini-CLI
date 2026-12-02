@@ -19,6 +19,11 @@ test('Feishu options end at -- and preserve option-shaped task text', () => {
   assert.equal(flags.cancelOnStdin, true);
   assert.deepEqual(flags.rest, ['p2p:ou_test', '--post', '--all', '--approval']);
   assert.throws(() => parseFeishuFlags(['--output', 'unknown']), /--output must be/);
+  const attached = parseFeishuFlags(['p2p:ou_test', '--image', 'a.png', '--file', 'b.md', '--image', 'c.jpg', '--', '--image', 'x']);
+  assert.deepEqual(attached.attachments, [{ kind: 'image', value: 'a.png' }, { kind: 'file', value: 'b.md' }, { kind: 'image', value: 'c.jpg' }]);
+  assert.deepEqual(attached.rest, ['p2p:ou_test', '--image', 'x'], 'after -- it is task text');
+  assert.throws(() => parseFeishuFlags(['--image']), /--image needs a file path/);
+  assert.throws(() => parseFeishuFlags(['--stdin', '--cancel-on-stdin']), /both read stdin/);
 });
 
 test('Feishu CLI streams framed replies and stops from stdin', { timeout: 20000 }, async (t) => {

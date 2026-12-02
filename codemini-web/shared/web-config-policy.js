@@ -55,6 +55,13 @@ export function validateModelConnection(values) {
 }
 
 const WEB_CONFIG_SWITCHES = Object.freeze({
+  'model.vision': Object.freeze({ type: 'boolean' }),
+  'model.fast_enabled': Object.freeze({ type: 'boolean' }),
+  'model.fast_vision': Object.freeze({ type: 'boolean' }),
+  'model.fast_reasoning_enabled': Object.freeze({ type: 'boolean' }),
+  'model.fast_reasoning_auto': Object.freeze({ type: 'boolean' }),
+  'model.fast_reasoning_send_disabled': Object.freeze({ type: 'boolean' }),
+  'model.reasoning_send_disabled': Object.freeze({ type: 'boolean' }),
   'sandbox.network': Object.freeze({ values: Object.freeze(['none', 'allow-all']) }),
   'sandbox.powershell_version': Object.freeze({ values: Object.freeze(['auto', '7', '5.1']) }),
   'webui.terminal_enabled': Object.freeze({ type: 'boolean' }),

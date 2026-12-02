@@ -552,7 +552,9 @@ export function microCompactMessages(messages, {
     const content = replaceWith === 'summary'
       ? buildPrunedToolResultContent(text, { maxSummaryChars, summaryTailChars })
       : MICRO_CLEAR_MARKER;
-    return { ...msg, content };
+    // A pruned tool result drops its images too.
+    const { model_images: _images, ...rest } = msg;
+    return { ...rest, content };
   });
   const afterTokens = estimateMessagesTokens(result);
   const tokensSaved = beforeTokens - afterTokens;
@@ -913,7 +915,8 @@ export function pruneToolPayloads(messages, {
     if (message?.role === 'tool' && clearSet.has(index)) {
       changed = true;
       const toolName = toolCallNames.get(String(message.tool_call_id || '').trim());
-      return { ...message, content: prunedToolReceipt(message, toolName) };
+      const { model_images: _images, ...rest } = message;
+      return { ...rest, content: prunedToolReceipt(message, toolName) };
     }
     if (!clearToolInputs || message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) return message;
     let callChanged = false;

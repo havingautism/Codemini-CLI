@@ -2,7 +2,7 @@ import { loadConfig } from '../core/config-store.js';
 import { buildDefaultSystemPrompt } from '../core/default-system-prompt.js';
 import { runAgentLoop } from '../core/agent-loop.js';
 import { createChatCompletion } from '../core/provider/index.js';
-import { resolveConfiguredReasoningEffort } from '../core/provider/reasoning-effort.js';
+import { getEnabledFastModel, resolveModelReasoningEffort } from '../core/model-settings.js';
 import { getBuiltinTools } from '../core/tools.js';
 import { toolNameAllowed } from '../core/shell-tool-name.js';
 import { createToolRuntime } from '../core/tool-runtime.js';
@@ -13,6 +13,9 @@ import { composeSelectedSkills } from '../core/chat-message.js';
 import { loadCommandsAndSkills } from '../core/command-loader.js';
 import { skillIsEligible } from '../core/skill-contexts.js';
 import { parseModelJsonObject } from '../core/model-json.js';
+import { attachFilesToSubmission, readAttachmentArgs } from '../core/attachments.js';
+import { modelSupportsVision } from '../core/model-vision.js';
+import { readStdinText } from '../core/feishu/cli-io.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -39,6 +42,9 @@ export function parseRunArgs(args) {
       pipeline: { type: 'boolean' },
       skill: { type: 'string', multiple: true },
       approval: { type: 'string' },
+      image: { type: 'string', multiple: true },
+      file: { type: 'string', multiple: true },
+      stdin: { type: 'boolean' },
     },
   });
   const approvalMode = normalizeRunApprovalMode(values.approval);
@@ -50,6 +56,11 @@ export function parseRunArgs(args) {
     pipeline: values.pipeline === true,
     skillNames: (values.skill || []).map((value) => value.trim()).filter(Boolean),
     approvalMode,
+    attachments: [
+      ...(values.image || []).map((value) => ({ kind: 'image', value })),
+      ...(values.file || []).map((value) => ({ kind: 'file', value })),
+    ],
+    stdin: values.stdin === true,
   };
 }
 
@@ -92,11 +103,7 @@ function makeCompletionFn(config) {
       maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
-      reasoningEffort: resolveConfiguredReasoningEffort({
-        enabled: config.model?.reasoning_enabled,
-        auto: config.model?.reasoning_auto,
-        effort: config.model?.reasoning_effort
-      }),
+      reasoningEffort: resolveModelReasoningEffort(config),
       timeoutMs: config.gateway.timeout_ms || 1800000,
       maxRetries: config.gateway.max_retries ?? 2
     });
@@ -222,6 +229,7 @@ async function planPipeline({ goal, config, systemPrompt, model }) {
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
     maxTokens: config.model?.max_output_tokens,
+    reasoningEffort: resolveModelReasoningEffort(config),
     messages: [
       { role: 'system', content: plannerSystemPrompt },
       { role: 'user', content: `Plan the following task:\n${goal}` }
@@ -352,13 +360,28 @@ async function runPipeline({ task, config, systemPrompt, model }) {
 
 export async function handleRun(args) {
   const parsed = parseRunArgs(args);
+  if (parsed.stdin) parsed.task = await readStdinText();
+  const files = await readAttachmentArgs(parsed.attachments);
+  parsed.task = String(parsed.task || '').trim() || (files.length ? 'Look at the attached files.' : '');
   if (!parsed.task) {
     throw new Error('run requires <task>');
   }
 
   const config = applyRunApprovalMode(await loadConfig(), parsed.approvalMode);
-  const selectedModel = parsed.fast ? (config.model?.fast_name || config.model?.name) : parsed.model;
+  const fastModel = parsed.fast ? getEnabledFastModel(config) : '';
+  config.runtime = { ...config.runtime, use_fast_model: Boolean(fastModel) };
+  const selectedModel = parsed.fast ? (fastModel || config.model?.name) : parsed.model;
   const workspaceRoot = process.cwd();
+  const imageCount = files.filter((file) => file.kind === 'image').length;
+  const vision = modelSupportsVision(config);
+  if (imageCount && (parsed.pipeline || parsed.harness)) {
+    throw new Error('--image works only in the default run mode (not --pipeline or --harness); use --file for text.');
+  }
+  if (imageCount && !vision) {
+    console.warn(`run: model ${selectedModel || config.model?.name} cannot view images; ${imageCount} image(s) passed as file paths only (${fastModel ? 'model.fast_vision' : 'model.vision'}=false in config).`);
+  }
+  // Same block and image encoding as a Web upload; files are read in place.
+  const attached = await attachFilesToSubmission('', '', files, { vision, store: false });
   const systemPrompt = await buildSystemPrompt(config, workspaceRoot);
   let effectiveTask = parsed.task;
   if (parsed.skillNames.length > 0) {
@@ -373,6 +396,9 @@ export async function handleRun(args) {
     });
     if (composed.error) throw new Error(composed.error);
     effectiveTask = composed.modelText;
+  }
+  if (attached.modelText) {
+    effectiveTask = `${effectiveTask}\n\n${attached.modelText.trimStart()}`;
   }
 
   if (parsed.pipeline) {
@@ -411,6 +437,7 @@ export async function handleRun(args) {
     const result = await runAgentLoop({
       systemPrompt,
       userPrompt: effectiveTask,
+      userImages: attached.modelImages || [],
       model: selectedModel || config.model.name,
       toolRuntime: createToolRuntime({
         definitions,

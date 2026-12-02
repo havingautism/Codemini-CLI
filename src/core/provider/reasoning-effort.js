@@ -105,8 +105,8 @@ export function normalizeReasoningAuto(value) {
   return value === true || value === 'true' || value === 'on' || value === 'auto';
 }
 
-export function resolveConfiguredReasoningEffort({ enabled = true, auto = false, effort } = {}) {
-  if (enabled === false || enabled === 'false') return 'off';
+export function resolveConfiguredReasoningEffort({ enabled = true, auto = false, effort, sendDisabled = true } = {}) {
+  if (enabled === false || enabled === 'false') return sendDisabled === false || sendDisabled === 'false' ? 'auto' : 'off';
   if (normalizeReasoningAuto(auto)) return 'auto';
   return normalizeReasoningEffort(effort);
 }

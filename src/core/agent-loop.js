@@ -673,6 +673,7 @@ export function formatToolResult(toolResult, toolName, args, toolRuntime, toolRe
 export async function runAgentLoop({
   systemPrompt,
   userPrompt,
+  userImages = [],
   model,
   requestCompletion,
   evaluateCommand = null,
@@ -745,7 +746,17 @@ export async function runAgentLoop({
     messages.push(...initialMessages);
   }
   if (userPrompt) {
-    messages.push({ role: 'user', content: userPrompt });
+    // Same wire shape as a session user message with model_images.
+    const images = Array.isArray(userImages) ? userImages.filter((image) => image?.data) : [];
+    messages.push({
+      role: 'user',
+      content: images.length
+        ? [{ type: 'text', text: String(userPrompt) }, ...images.map((image) => ({
+          type: 'image_url',
+          image_url: { url: `data:${image.mime || 'image/jpeg'};base64,${image.data}` },
+        }))]
+        : userPrompt,
+    });
   }
   const appendModelContextMessage = (content, {
     source = 'runtime',
@@ -1890,6 +1901,14 @@ export async function runAgentLoop({
         };
       }
 
+      // Image bytes from a tool (read on a png/jpg) never go into the text
+      // result or hooks; they ride on the tool message as model_images.
+      let toolImages = [];
+      if (toolResult && typeof toolResult === 'object' && Array.isArray(toolResult.model_images)) {
+        toolImages = toolResult.model_images.filter((image) => image?.data);
+        const { model_images: _images, ...rest } = toolResult;
+        toolResult = rest;
+      }
       const durationMs = Date.now() - startedAt;
       const runFailureMessage = resolveRunToolFailure(toolName, toolResult);
       if (runFailureMessage) {
@@ -2056,6 +2075,7 @@ export async function runAgentLoop({
         fileChange,
         fileChanges,
         resultMeta,
+        ...(toolImages.length ? { modelImages: toolImages } : {}),
         toolWireName: toolResult?.toolWireName,
         memoryCandidates: toolResult?.ok !== false && Array.isArray(toolResult?.memoryCandidates)
           ? toolResult.memoryCandidates
@@ -2134,10 +2154,11 @@ export async function runAgentLoop({
         ...(entry.toolWireName ? { name: entry.toolWireName } : {}),
         ...(entry.resultMeta ? { tool_result_meta: entry.resultMeta } : {}),
         ...(entry.fileChange ? { tool_file_change: entry.fileChange } : {}),
-        ...(Array.isArray(entry.fileChanges) && entry.fileChanges.length > 0 ? { tool_file_changes: entry.fileChanges } : {})
+        ...(Array.isArray(entry.fileChanges) && entry.fileChanges.length > 0 ? { tool_file_changes: entry.fileChanges } : {}),
+        ...(entry.modelImages ? { model_images: entry.modelImages } : {})
       });
       if (onEvent) {
-        onEvent({ type: 'tool:result', name: toolName, displayName, id: call.id, arguments: args, content: entry.content });
+        onEvent({ type: 'tool:result', name: toolName, displayName, id: call.id, arguments: args, content: entry.content, ...(entry.modelImages ? { modelImages: entry.modelImages } : {}) });
       }
     }
 

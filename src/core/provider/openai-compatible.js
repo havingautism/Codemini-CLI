@@ -110,10 +110,59 @@ function extractUsageObject(data) {
     || null;
 }
 
-function sanitizeGatewayMessages(messages) {
+// Chat Completions (and most compatible gateways) only take images in user
+// content, so images a tool returned (`model_images` on tool messages) follow
+// the run of tool results as one user message, the way opencode lowers tool
+// attachments. Built from stored history only, so the prefix stays byte-stable.
+export function liftToolImages(messages) {
+  const out = [];
+  let pending = [];
+  const flush = () => {
+    if (!pending.length) return;
+    out.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: `[Images returned by tool calls: ${[...new Set(pending.map((item) => item.id))].join(', ')}]` },
+        ...pending.map(({ image }) => ({
+          type: 'image_url',
+          image_url: { url: `data:${image.mime || 'image/jpeg'};base64,${image.data}` }
+        }))
+      ]
+    });
+    pending = [];
+  };
+  for (const message of messages) {
+    if (message?.role !== 'tool') flush();
+    out.push(message);
+    if (message?.role === 'tool' && Array.isArray(message.model_images)) {
+      for (const image of message.model_images) {
+        if (image?.data) pending.push({ id: String(message.tool_call_id || ''), image });
+      }
+    }
+  }
+  flush();
+  return out;
+}
+
+// Only protocol fields go to the gateway. Session storage still keeps UI
+// metadata (durationMs, summary, model_context_source, file_changes, …) so
+// the UI can show it; spreading those onto the wire made the turn-2 prefix
+// differ from the in-turn follow-up (toOpenAIMessages drops some of them,
+// and a mid-turn attach of durationMs may not have been saved yet).
+function sanitizeToolCallForGateway(toolCall) {
+  return {
+    id: toolCall?.id,
+    type: toolCall?.type || 'function',
+    function: {
+      name: toolCall?.function?.name || toolCall?.name,
+      arguments: normalizeToolCallArguments(toolCall?.function?.arguments ?? toolCall?.arguments)
+    }
+  };
+}
+
+export function sanitizeGatewayMessages(messages) {
   const source = Array.isArray(messages) ? messages : [];
-  return source
-    .filter((message) => message && typeof message === 'object')
+  return liftToolImages(source.filter((message) => message && typeof message === 'object'))
     .map((message) => {
       if (message.role === 'tool') {
         return {
@@ -122,21 +171,22 @@ function sanitizeGatewayMessages(messages) {
           tool_call_id: message.tool_call_id
         };
       }
-      const { compaction: _compaction, model_context: _modelContext, anthropic_content: _anthropicContent, ...wireMessage } = message;
-      if (Array.isArray(_anthropicContent)) delete wireMessage.reasoning_details;
-      if (!Array.isArray(message.tool_calls) || message.tool_calls.length === 0) {
-        return wireMessage;
-      }
-      return {
-        ...wireMessage,
-        tool_calls: message.tool_calls.map((toolCall) => ({
-          ...toolCall,
-          function: {
-            ...toolCall?.function,
-            arguments: normalizeToolCallArguments(toolCall?.function?.arguments)
-          }
-        }))
+      const wireMessage = {
+        role: message.role,
+        content: message.content
       };
+      if (typeof message.reasoning_content === 'string' && message.reasoning_content) {
+        wireMessage.reasoning_content = message.reasoning_content;
+      }
+      // DeepSeek / OpenRouter need the structured list to keep a stable prefix.
+      if (Array.isArray(message.reasoning_details) && message.reasoning_details.length > 0
+        && !Array.isArray(message.anthropic_content)) {
+        wireMessage.reasoning_details = message.reasoning_details;
+      }
+      if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+        wireMessage.tool_calls = message.tool_calls.map(sanitizeToolCallForGateway);
+      }
+      return wireMessage;
     });
 }
 
