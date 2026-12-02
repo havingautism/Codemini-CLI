@@ -144,7 +144,23 @@ export function liftToolImages(messages) {
   return out;
 }
 
-function sanitizeGatewayMessages(messages) {
+// Only protocol fields go to the gateway. Session storage still keeps UI
+// metadata (durationMs, summary, model_context_source, file_changes, …) so
+// the UI can show it; spreading those onto the wire made the turn-2 prefix
+// differ from the in-turn follow-up (toOpenAIMessages drops some of them,
+// and a mid-turn attach of durationMs may not have been saved yet).
+function sanitizeToolCallForGateway(toolCall) {
+  return {
+    id: toolCall?.id,
+    type: toolCall?.type || 'function',
+    function: {
+      name: toolCall?.function?.name || toolCall?.name,
+      arguments: normalizeToolCallArguments(toolCall?.function?.arguments ?? toolCall?.arguments)
+    }
+  };
+}
+
+export function sanitizeGatewayMessages(messages) {
   const source = Array.isArray(messages) ? messages : [];
   return liftToolImages(source.filter((message) => message && typeof message === 'object'))
     .map((message) => {
@@ -155,21 +171,22 @@ function sanitizeGatewayMessages(messages) {
           tool_call_id: message.tool_call_id
         };
       }
-      const { compaction: _compaction, model_context: _modelContext, anthropic_content: _anthropicContent, ...wireMessage } = message;
-      if (Array.isArray(_anthropicContent)) delete wireMessage.reasoning_details;
-      if (!Array.isArray(message.tool_calls) || message.tool_calls.length === 0) {
-        return wireMessage;
-      }
-      return {
-        ...wireMessage,
-        tool_calls: message.tool_calls.map((toolCall) => ({
-          ...toolCall,
-          function: {
-            ...toolCall?.function,
-            arguments: normalizeToolCallArguments(toolCall?.function?.arguments)
-          }
-        }))
+      const wireMessage = {
+        role: message.role,
+        content: message.content
       };
+      if (typeof message.reasoning_content === 'string' && message.reasoning_content) {
+        wireMessage.reasoning_content = message.reasoning_content;
+      }
+      // DeepSeek / OpenRouter need the structured list to keep a stable prefix.
+      if (Array.isArray(message.reasoning_details) && message.reasoning_details.length > 0
+        && !Array.isArray(message.anthropic_content)) {
+        wireMessage.reasoning_details = message.reasoning_details;
+      }
+      if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+        wireMessage.tool_calls = message.tool_calls.map(sanitizeToolCallForGateway);
+      }
+      return wireMessage;
     });
 }
 

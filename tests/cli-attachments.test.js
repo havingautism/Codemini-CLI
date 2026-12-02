@@ -224,17 +224,20 @@ test('read on png and jpg sends the image after the tool results; text reads are
     assert.match(textOf(lifted.content), new RegExp(`Images returned by tool calls: ${tool.tool_call_id}`));
     assert.equal(body.messages.length, toolIndex + 2, 'nothing reordered: the image message is last');
   }
-  // Persisted: the next turn replays the same tool message and image message.
-  // (tool_calls are compared by id/function only: per-call UI meta such as
-  // durationMs is attached after the in-turn request and is not about images.)
-  const shape = (messages) => messages.map(({ role, content, tool_call_id, tool_calls }) => ({
-    role, content, tool_call_id, tool_calls: tool_calls?.map(({ id, function: fn }) => ({ id, name: fn?.name, arguments: fn?.arguments })),
-  }));
+  // Persisted: the next turn replays the same tool message, image message
+  // and tool_calls, byte-for-byte (UI fields such as durationMs stay off the wire).
   const before = env.gateway.requests.at(-1).messages.slice(1);
+  const calls = before.find((message) => message.tool_calls)?.tool_calls || [];
+  assert.ok(calls.length);
+  for (const call of calls) {
+    assert.deepEqual(Object.keys(call).sort(), ['function', 'id', 'type']);
+    assert.deepEqual(Object.keys(call.function).sort(), ['arguments', 'name']);
+  }
   const next = await env.run(['feishu', 'run', 'p2p:ou_read_photo.jpg', '--', 'thanks']);
   assert.equal(next.code, 0, next.stderr);
   const after = env.gateway.requests.at(-1).messages.slice(1);
-  assert.deepEqual(shape(after.slice(0, before.length)), shape(before));
+  assert.deepEqual(after.slice(0, before.length), before);
+  assert.equal(JSON.stringify(after.slice(0, before.length)), JSON.stringify(before));
 
   const text = await env.run(['feishu', 'run', 'p2p:ou_read_txt', '--', 'READ notes.txt']);
   assert.equal(text.code, 0, text.stderr);
