@@ -3,6 +3,7 @@ import { inferMemoryFamily, normalizeMemoryKind, normalizeMemoryScope, buildDrea
 import { appendStructuredOutputLanguageRule } from './reply-language.js';
 import { isMemoryStale } from './memory-lifecycle.js';
 import { retentionScore } from './memory-ranker.js';
+import { parseModelJsonObject } from './model-json.js';
 
 const EVAL_TIMEOUT_MS = 30000;
 
@@ -72,18 +73,22 @@ function buildMaintenanceSystemPrompt(config = {}) {
   });
 }
 
+// Returns null when the reply is not a results object (prose, refusal, cut-off
+// output): callers must retry, not discard. Fenced/repaired JSON is accepted,
+// since DeepSeek-style models often wrap JSON in ```json fences.
+// A missing scope stays '' so the caller keeps the entry's own scope.
 function parseResults(text) {
+  const json = parseModelJsonObject(text);
+  if (!json || !Array.isArray(json.results)) return null;
   try {
-    const json = JSON.parse(text);
-    if (!json?.results || !Array.isArray(json.results)) return [];
     return json.results.map((r) => ({
       id: String(r.id || ''),
       action: r.action === 'keep' ? 'keep' : r.action === 'retry' ? 'retry' : 'discard',
-      scope: normalizeMemoryScope(r.scope, { fallback: 'global' }),
+      scope: normalizeMemoryScope(r.scope, { fallback: '' }),
       kind: normalizeMemoryKind(r.kind, 'note'),
       family: inferMemoryFamily({
         family: r.family,
-        scope: normalizeMemoryScope(r.scope, { fallback: 'global' }),
+        scope: normalizeMemoryScope(r.scope, { fallback: 'project' }),
         kind: normalizeMemoryKind(r.kind, 'note'),
         content: String(r.content || ''),
         summary: String(r.summary || '')
@@ -94,7 +99,7 @@ function parseResults(text) {
       reason: String(r.reason || '')
     }));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -137,6 +142,7 @@ export async function evaluateInboxBatch({ entries, config, workspaceRoot }) {
 
     const text = result?.text || '';
     const parsed = parseResults(text);
+    if (!parsed) throw new Error('evaluator reply is not a results object');
     /* 确保每个 entry 都有结果，LLM 没返回的一律 discard */
     const covered = new Set(parsed.map((r) => r.id));
     for (const entry of entries) {
@@ -160,8 +166,10 @@ export async function evaluateInboxBatch({ entries, config, workspaceRoot }) {
 }
 
 export function parseMaintenanceResult(text) {
+  const json = parseModelJsonObject(text);
+  // Unparsable: report an error so the bucket is not marked maintained.
+  if (!json) return { promotions: [], staleness: [], consolidations: [], archives: [], error: 'unparsable maintenance reply' };
   try {
-    const json = JSON.parse(text);
     const promotions = Array.isArray(json?.promotions) ? json.promotions : [];
     const staleness = Array.isArray(json?.staleness) ? json.staleness : [];
     const consolidations = Array.isArray(json?.consolidations) ? json.consolidations : [];
