@@ -41,9 +41,10 @@ export const SQLITE_MEMORY_TOOL_DEFINITIONS = Object.freeze({
       summary: { type: 'string', description: 'Under 80 characters.' },
       scope: { type: 'string', enum: ['project', 'user'], description: 'Omit to auto-classify.' },
       kind: { type: 'string', enum: ['preference', 'decision', 'domain', 'experience'], description: 'Default preference.' },
-      pin: { type: 'boolean', description: 'Keep in core memory every session.' }
+      pin: { type: 'boolean', description: 'Keep in core memory every session.' },
+      replaces: { type: 'string', description: 'Fact id of a stored memory this corrects or updates. Keeps its history; do not forget_memory + save for a change.' }
     }, ['content']),
-  forget_memory: fn('forget_memory', 'Delete a stored memory by its fact id (from <core_memory>, <retrieved_memory> or memory_search) when the user asks to forget it. Takes effect on the next read and it is not re-learned.',
+  forget_memory: fn('forget_memory', 'Delete a stored memory by its fact id (from <core_memory>, <retrieved_memory> or memory_search) when the user asks to forget it. Takes effect on the next read and it is not re-learned. To change a memory use save_memory with replaces instead.',
     { id: { type: 'string' } }, ['id'])
 });
 
@@ -104,6 +105,15 @@ export function buildSqliteMemoryTools({ config, workspaceRoot }) {
     save_memory: async (args = {}) => {
       const current = engine();
       const content = String(args.content || '');
+      if (args.replaces) {
+        // A change is a new version of the same fact (bitemporal history), not delete + add.
+        const existing = current.access.read(String(args.replaces), { includeCandidates: true });
+        if (!existing) throw new Error(`memory ${args.replaces} not found or not accessible`);
+        const updated = current.writer.update({ factId: existing.factId, expectedRevision: existing.revision, content,
+          summary: args.summary ? String(args.summary) : undefined, source: { kind: 'user', ref: 'save_memory' } });
+        kickMemoryWorker(current);
+        return { ok: true, fact_id: updated.factId, version: updated.version, replaced: true, scope: existing.scope?.type };
+      }
       const classified = ['user', 'project'].includes(args.scope)
         ? { scope: args.scope, pending: false }
         : classifyScope({ content, summary: args.summary });

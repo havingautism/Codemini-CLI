@@ -288,3 +288,16 @@ test('sqlite engine: forget_memory is a directly visible tool', async (t) => {
   assert.ok(names.includes('forget_memory'));
   assert.ok(!Object.keys(tools.deferredDefinitions || {}).includes('forget_memory'));
 });
+
+test('save_memory with replaces updates the fact in place and keeps the old version in history', async (t) => {
+  const { project } = await withHome(t);
+  const tools = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
+  const first = await tools.handlers.save_memory({ content: 'Unit tests run with `pnpm test:unit` in this repo.', scope: 'project', kind: 'domain' });
+  const second = await tools.handlers.save_memory({ content: 'Unit tests run with `bun test` in this repo (migrated from pnpm).', replaces: first.fact_id });
+  assert.equal(second.fact_id, first.fact_id);
+  assert.equal(second.version, 2);
+  const read = await tools.handlers.memory_read({ fact_id: first.fact_id, history: true });
+  const text = JSON.stringify(read);
+  assert.match(text, /bun test/);
+  assert.match(text, /pnpm test:unit/, 'old version still in history');
+});
