@@ -63,6 +63,16 @@ export function scopeHasPurpose(store, scope, purpose) {
     .get({ type: scope.type, id: scope.id, purpose }));
 }
 
+/**
+ * Deleted content must not come back through extraction: check every scope
+ * the job may write to (admission can classify the same text differently),
+ * and the deleted fact's semantic key (catches paraphrases).
+ */
+export function isTombstonedAnywhere(store, scopes, hash, semanticKey = '') {
+  const keys = [hash, ...(semanticKey ? [`key:${semanticKey}`] : [])];
+  return scopes.some((scope) => keys.some((key) => isTombstonedContent(store, scope, key)));
+}
+
 export function isTombstonedContent(store, scope, hash) {
   return Boolean(sql(store, `SELECT 1 FROM mem_tombstone_hashes WHERE scope_type = :type AND scope_id = :id
     AND content_hash = :hash`).get({ type: scope.type, id: scope.id, hash }));
@@ -347,6 +357,10 @@ export function tombstoneFact(store, { factId, tx, reason, origin }) {
     if (isRoot) {
       sql(store, `INSERT OR IGNORE INTO mem_tombstones(fact_id, scope_type, scope_id, deleted_tx, reason)
         VALUES (:id, :type, :scopeId, :tx, :reason)`).run({ id, type: fact.scope_type, scopeId: fact.scope_id, tx, reason });
+    }
+    if (fact.semantic_key) {
+      sql(store, `INSERT OR IGNORE INTO mem_tombstone_hashes(scope_type, scope_id, content_hash, fact_id)
+        VALUES (:type, :scopeId, :hash, :id)`).run({ type: fact.scope_type, scopeId: fact.scope_id, hash: `key:${fact.semantic_key}`, id });
     }
     for (const row of sql(store, 'SELECT DISTINCT content_hash FROM mem_versions WHERE fact_id = :id').all({ id })) {
       sql(store, `INSERT OR IGNORE INTO mem_tombstone_hashes(scope_type, scope_id, content_hash, fact_id)

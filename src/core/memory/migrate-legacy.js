@@ -15,7 +15,7 @@ import path from 'node:path';
 import { isSensitiveMemoryContent, normalizeMemoryText } from '../memory-policy.js';
 import { sql, writeTx } from './db.js';
 import { contentHash } from './text.js';
-import { insertFact, isTombstonedContent } from './writer.js';
+import { insertFact, isTombstonedAnywhere } from './writer.js';
 
 const KIND_TO_CATEGORY = { preference: 'preference', convention: 'decision', lesson: 'experience', note: 'domain' };
 
@@ -54,7 +54,8 @@ export function planLegacyMigration(engine, sources) {
       const scope = targetScope(engine, row.scope);
       if (!scope) { skip('no_project_scope'); continue; }
       const hash = contentHash(content);
-      if (isTombstonedContent(store, scope, hash)) { skip('tombstoned'); continue; }
+      const semanticKey = normalizeMemoryText(row.semantic_key).toLowerCase().slice(0, 120);
+      if (isTombstonedAnywhere(store, Object.values(engine.scopes), hash, semanticKey)) { skip('tombstoned'); continue; }
       const existing = sql(store, `SELECT f.fact_id FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
         WHERE f.scope_type = :type AND f.scope_id = :id AND f.status IN ('active','candidate') AND v.content_hash = :hash LIMIT 1`)
         .get({ type: scope.type, id: scope.id, hash });

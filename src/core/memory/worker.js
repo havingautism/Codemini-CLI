@@ -10,7 +10,7 @@
 import { admitCandidates } from './admission.js';
 import { freshRead, sql, writeTx } from './db.js';
 import { contentHash } from './text.js';
-import { appendEvent, insertFact, isTombstonedContent, scopeHasPurpose } from './writer.js';
+import { appendEvent, insertFact, isTombstonedAnywhere, scopeHasPurpose } from './writer.js';
 
 const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect']);
 
@@ -173,7 +173,7 @@ export function createMemoryWorker(store, {
         for (const candidate of admitted) {
           const scope = candidate.scope;
           const hash = contentHash(candidate.content);
-          if (isTombstonedContent(store, scope, hash)) { dropped.push('tombstoned'); continue; }
+          if (isTombstonedAnywhere(store, Object.values(scopes), hash, candidate.semanticKey)) { dropped.push('tombstoned'); continue; }
           const sources = candidate.evidence.map((item) => item.factId).filter(Boolean);
           const liveSources = sources.filter((id) => sql(store, `SELECT 1 FROM mem_facts WHERE fact_id = :id
             AND status IN ('active','candidate')`).get({ id }));
