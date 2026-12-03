@@ -17,10 +17,12 @@ function normalizeText(value) {
   return String(value || '').trim().toLowerCase();
 }
 
-function memoryContainsSummary(memory, summaryKey) {
+// Exact (normalized) match only. A substring test treated "use pnpm" as known
+// when a memory said "never use pnpm in CI" and archived the new entry.
+function memoryMatchesEntry(memory, summaryKey, detailsKey) {
   const content = normalizeText(memory?.content);
   const summary = normalizeText(memory?.summary);
-  return content.includes(summaryKey) || summary.includes(summaryKey);
+  return summary === summaryKey || content === summaryKey || (Boolean(detailsKey) && content === detailsKey);
 }
 
 function maintenanceScopes(scopeFilter) {
@@ -260,7 +262,7 @@ export async function runDreamConsolidation({
 
     const knownMemories = await knownForEntry(entry);
     const alreadyKnown = knownMemories.some((memory) =>
-      (semanticKey && normalizeText(memory?.semanticKey) === semanticKey) || memoryContainsSummary(memory, summaryKey)
+      (semanticKey && normalizeText(memory?.semanticKey) === semanticKey) || memoryMatchesEntry(memory, summaryKey, normalizeText(entry.details))
     );
     if (alreadyKnown) {
       if (!dryRun) await archiveEntry(entry, 'already-known', 'Already present in memory');
@@ -295,7 +297,9 @@ export async function runDreamConsolidation({
         continue;
       }
 
-      const promoteScope = normalizeMemoryScope(evaluation.scope || 'global', { fallback: 'global' });
+      // No scope from the evaluator: keep the entry's own scope. Defaulting to
+      // global leaked project-only facts into every project.
+      const promoteScope = normalizeMemoryScope(evaluation.scope || entry.scope || 'project', { fallback: 'project' });
       const lifecycle = chooseMemoryLifecycle(evaluation.kind);
       const enrichedEntry = {
         ...entry,
