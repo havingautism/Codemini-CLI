@@ -489,6 +489,8 @@ function normalizePolicyLists(config) {
   next.memory.project_binding = ['path', 'alias', 'path-or-alias'].includes(String(next.memory.project_binding || ''))
     ? String(next.memory.project_binding)
     : 'path-or-alias';
+  // Prototype SQLite memory engine (src/core/memory/) stays opt-in.
+  next.memory.engine = next.memory.engine === 'sqlite' ? 'sqlite' : 'legacy';
   next.memory.retrieval = next.memory.retrieval || {};
   next.memory.retrieval.enabled = next.memory.retrieval.enabled !== false;
   next.memory.retrieval.adapter = ['fts5', 'fallback'].includes(String(next.memory.retrieval.adapter || ''))

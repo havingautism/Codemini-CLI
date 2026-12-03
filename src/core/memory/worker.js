@@ -1,0 +1,344 @@
+// Memory Worker (diagram blocks 3 and 5): persistent queue in SQLite,
+// incremental event cursor, transactional commit per job, retry with backoff,
+// provenance kept in mem_lineage, and no feedback loops (dreaming stages never
+// emit the add/update events that schedule dreaming).
+//
+// Every job is split into an async prepare (LLM/embedding, outside any
+// transaction) and a sync commit that re-verifies version, deletion and
+// authorization against the latest state before writing.
+
+import { admitCandidates } from './admission.js';
+import { freshRead, sql, writeTx } from './db.js';
+import { contentHash } from './text.js';
+import { encodeVector } from './vector.js';
+import { appendEvent, insertFact, isTombstonedContent, scopeHasPurpose } from './writer.js';
+
+const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect']);
+
+function scopeKey(scope) {
+  return `${scope.type}:${scope.id}`;
+}
+
+function enqueue(store, { kind, dedupeKey, factId = null, vid = null, payload = {}, origin, tx, maxAttempts = 5, runAt = 0 }) {
+  return Number(sql(store, `INSERT OR IGNORE INTO mem_jobs(kind, dedupe_key, fact_id, vid, payload_json, origin, status,
+      max_attempts, next_run_ms, created_tx)
+    VALUES (:kind, :dedupeKey, :factId, :vid, :payload, :origin, 'pending', :maxAttempts, :runAt, :tx)`)
+    .run({ kind, dedupeKey, factId, vid, payload: JSON.stringify(payload), origin, maxAttempts, runAt, tx }).changes || 0);
+}
+
+function enqueueScopeJob(store, { kind, scope, origin, tx, seq }) {
+  const pending = sql(store, `SELECT 1 FROM mem_jobs WHERE kind = :kind AND status = 'pending'
+    AND json_extract(payload_json, '$.scope') = :scope`).get({ kind, scope: scopeKey(scope) });
+  if (pending) return 0;
+  return enqueue(store, { kind, dedupeKey: `${kind}:${scopeKey(scope)}:${seq}`, payload: { scope: scopeKey(scope) }, origin, tx });
+}
+
+function parseScope(value) {
+  const index = String(value).indexOf(':');
+  return { type: value.slice(0, index), id: value.slice(index + 1) };
+}
+
+function currentVersionRow(store, vid) {
+  return sql(store, `SELECT v.*, f.status, f.scope_type, f.scope_id, f.layer FROM mem_versions v
+    JOIN mem_facts f ON f.fact_id = v.fact_id WHERE v.vid = :vid`).get({ vid });
+}
+
+function isLive(row) {
+  return row && row.tx_to == null && (row.status === 'active' || row.status === 'candidate');
+}
+
+function deindexVid(store, vid) {
+  const state = sql(store, 'SELECT fts, vec_model FROM mem_index_state WHERE vid = :vid').get({ vid });
+  if (!state) return false;
+  if (state.fts) {
+    const row = sql(store, 'SELECT search_text FROM mem_versions WHERE vid = :vid').get({ vid });
+    sql(store, "INSERT INTO mem_fts(mem_fts, rowid, search_text) VALUES ('delete', :vid, :text)")
+      .run({ vid, text: row?.search_text || '' });
+  }
+  sql(store, 'DELETE FROM mem_vectors WHERE vid = :vid').run({ vid });
+  sql(store, 'DELETE FROM mem_index_state WHERE vid = :vid').run({ vid });
+  return true;
+}
+
+export function createMemoryWorker(store, {
+  embedder = null,
+  extractor = null,
+  reviewer = null,
+  backoffMs = (attempt) => Math.min(60_000, 500 * 2 ** attempt),
+  leaseMs = 60_000,
+  coreLimit = 12,
+  promoteConfirmations = 2,
+  demoteBelow = 0.2,
+  halfLifeDays = 90,
+  cursorName = 'dream'
+} = {}) {
+  /** Turn new change events into jobs; cursor advance commits with the jobs. */
+  function pump({ batch = 500 } = {}) {
+    return writeTx(store, 'worker', ({ tx }) => {
+      const last = Number(sql(store, 'SELECT last_seq FROM mem_cursors WHERE name = :name').get({ name: cursorName })?.last_seq || 0);
+      const events = sql(store, `SELECT e.*, f.scope_type, f.scope_id, f.status AS fact_status FROM mem_events e
+        LEFT JOIN mem_facts f ON f.fact_id = e.fact_id WHERE e.seq > :last ORDER BY e.seq LIMIT :batch`)
+        .all({ last, batch });
+      let created = 0;
+      for (const event of events) {
+        const seq = Number(event.seq);
+        if ((event.kind === 'add' || event.kind === 'update') && event.vid != null) {
+          created += enqueue(store, { kind: 'index', dedupeKey: `index:${event.vid}`, factId: event.fact_id, vid: event.vid, origin: event.origin, tx });
+        }
+        if (['supersede', 'delete', 'invalidate'].includes(event.kind) && event.vid != null) {
+          created += enqueue(store, { kind: 'deindex', dedupeKey: `deindex:${event.vid}`, factId: event.fact_id, vid: event.vid, origin: event.origin, tx });
+        }
+        // Feedback-loop guard: only content events (add/update) wake the
+        // dreaming stages, and the dreaming stages themselves only ever emit
+        // invalidate/verify/promote/demote. Their output can't re-trigger them.
+        if (!event.fact_id || !event.scope_type) continue;
+        if (event.kind !== 'add' && event.kind !== 'update') continue;
+        const scope = { type: event.scope_type, id: event.scope_id };
+        created += enqueueScopeJob(store, { kind: 'consolidate', scope, origin: 'worker', tx, seq });
+        created += enqueueScopeJob(store, { kind: 'promote_demote', scope, origin: 'worker', tx, seq });
+        if (event.fact_status === 'candidate') {
+          created += enqueue(store, { kind: 'reflect', dedupeKey: `reflect:${event.vid}`, factId: event.fact_id, vid: event.vid, origin: 'worker', tx });
+        }
+      }
+      if (events.length) {
+        sql(store, `INSERT INTO mem_cursors(name, last_seq) VALUES (:name, :seq)
+          ON CONFLICT(name) DO UPDATE SET last_seq = excluded.last_seq`).run({ name: cursorName, seq: Number(events.at(-1).seq) });
+      }
+      return { events: events.length, jobs: created };
+    });
+  }
+
+  /** Session extraction: allowed only while the scope grants cross-session use. */
+  function enqueueExtraction({ sessionId, scope, records }) {
+    return writeTx(store, 'worker', ({ tx }) => {
+      if (!scopeHasPurpose(store, scope, 'cross_session')) return { queued: false, reason: 'not_authorized' };
+      const key = `extract:${sessionId}:${contentHash(JSON.stringify(records || []))}`;
+      const queued = enqueue(store, { kind: 'extract', dedupeKey: key, payload: { sessionId, scope: scopeKey(scope), records }, origin: 'worker', tx });
+      return { queued: queued > 0, dedupeKey: key };
+    });
+  }
+
+  function claim() {
+    return writeTx(store, 'worker', () => {
+      const now = store.now();
+      const job = sql(store, `SELECT * FROM mem_jobs WHERE (status = 'pending' AND next_run_ms <= :now)
+          OR (status = 'running' AND lease_until_ms < :now)
+        ORDER BY CASE kind WHEN 'deindex' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, job_id LIMIT 1`).get({ now });
+      if (!job) return null;
+      sql(store, `UPDATE mem_jobs SET status = 'running', attempts = attempts + 1, lease_until_ms = :lease WHERE job_id = :id`)
+        .run({ lease: now + leaseMs, id: job.job_id });
+      return { ...job, attempts: Number(job.attempts) + 1, payload: JSON.parse(job.payload_json || '{}') };
+    });
+  }
+
+  const handlers = {
+    index: {
+      async prepare(job) {
+        const row = freshRead(store, () => currentVersionRow(store, job.vid));
+        if (!isLive(row) || !embedder) return { vector: null };
+        return { vector: await embedder.embed(`${row.summary} ${row.content}`) };
+      },
+      commit(job, prepared) {
+        const row = currentVersionRow(store, job.vid);
+        if (!isLive(row)) { deindexVid(store, job.vid); return { skipped: 'stale' }; }
+        const state = sql(store, 'SELECT fts, vec_model FROM mem_index_state WHERE vid = :vid').get({ vid: job.vid });
+        if (!state?.fts) {
+          sql(store, 'INSERT INTO mem_fts(rowid, search_text) VALUES (:vid, :text)').run({ vid: job.vid, text: row.search_text });
+        }
+        let vecModel = state?.vec_model || null;
+        if (prepared.vector) {
+          sql(store, `INSERT INTO mem_vectors(vid, model, dim, embedding) VALUES (:vid, :model, :dim, :embedding)
+            ON CONFLICT(vid) DO UPDATE SET model = excluded.model, dim = excluded.dim, embedding = excluded.embedding`)
+            .run({ vid: job.vid, model: embedder.model, dim: prepared.vector.length, embedding: encodeVector(prepared.vector) });
+          vecModel = embedder.model;
+        }
+        sql(store, `INSERT INTO mem_index_state(vid, fts, vec_model) VALUES (:vid, 1, :model)
+          ON CONFLICT(vid) DO UPDATE SET fts = 1, vec_model = excluded.vec_model`).run({ vid: job.vid, model: vecModel });
+        return { indexed: true };
+      }
+    },
+    deindex: {
+      async prepare() { return {}; },
+      commit(job) { return { removed: deindexVid(store, job.vid) }; }
+    },
+    extract: {
+      async prepare(job) {
+        if (typeof extractor !== 'function') return { candidates: [] };
+        return { candidates: await extractor(job.payload) };
+      },
+      commit(job, prepared, { tx, at }) {
+        const scope = parseScope(job.payload.scope);
+        // Write-time authorization: a revoke between enqueue and now wins.
+        if (!scopeHasPurpose(store, scope, 'cross_session')) return { skipped: 'not_authorized' };
+        const { admitted, rejected } = admitCandidates(prepared.candidates, { allowedScopes: [scope] });
+        const written = [];
+        const dropped = rejected.map((item) => item.reason);
+        for (const candidate of admitted) {
+          const hash = contentHash(candidate.content);
+          if (isTombstonedContent(store, scope, hash)) { dropped.push('tombstoned'); continue; }
+          const sources = candidate.evidence.map((item) => item.factId).filter(Boolean);
+          const liveSources = sources.filter((id) => sql(store, `SELECT 1 FROM mem_facts WHERE fact_id = :id
+            AND status IN ('active','candidate')`).get({ id }));
+          if (liveSources.length !== sources.length) { dropped.push('source_deleted'); continue; }
+          const duplicate = sql(store, `SELECT f.fact_id FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id
+            AND v.tx_to IS NULL WHERE f.scope_type = :type AND f.scope_id = :id AND f.status IN ('active','candidate')
+            AND v.content_hash = :hash LIMIT 1`).get({ type: scope.type, id: scope.id, hash });
+          if (duplicate) {
+            sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 WHERE fact_id = :id').run({ id: duplicate.fact_id });
+            dropped.push('duplicate_confirmed');
+            continue;
+          }
+          const created = insertFact(store, { tx, at, actor: 'system:memory-worker', origin: 'worker', scope,
+            category: candidate.category, layer: 'L1', status: candidate.status, semanticKey: candidate.semanticKey,
+            content: candidate.content, summary: candidate.summary, epistemic: candidate.epistemic,
+            confidence: candidate.confidence, source: candidate.source, evidence: candidate.evidence });
+          for (const sourceId of liveSources) {
+            sql(store, `INSERT OR IGNORE INTO mem_lineage(derived_fact_id, source_fact_id, relation)
+              VALUES (:derived, :source, 'derived')`).run({ derived: created.factId, source: sourceId });
+          }
+          written.push(created.factId);
+        }
+        return { written, dropped };
+      }
+    },
+    reflect: {
+      async prepare(job) {
+        if (typeof reviewer !== 'function') return { verdict: null };
+        const row = freshRead(store, () => currentVersionRow(store, job.vid));
+        return { verdict: isLive(row) ? await reviewer(row) : null };
+      },
+      commit(job, prepared, { tx }) {
+        const row = currentVersionRow(store, job.vid);
+        if (!isLive(row) || row.status !== 'candidate') return { skipped: 'stale' };
+        if (!scopeHasPurpose(store, { type: row.scope_type, id: row.scope_id }, 'consolidation')) return { skipped: 'not_authorized' };
+        let evidence = [];
+        try { evidence = JSON.parse(row.evidence_json || '[]'); } catch { evidence = []; }
+        const refs = new Set(evidence.map((item) => item.ref));
+        const verdict = prepared.verdict
+          || (row.epistemic === 'fact' && refs.size >= 2 ? 'verify' : 'keep');
+        if (verdict === 'verify') {
+          sql(store, "UPDATE mem_facts SET status = 'active', updated_tx = :tx, revision = revision + 1 WHERE fact_id = :id")
+            .run({ tx, id: row.fact_id });
+          appendEvent(store, { kind: 'verify', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });
+        }
+        return { verdict };
+      }
+    },
+    consolidate: {
+      async prepare() { return {}; },
+      commit(job, _prepared, { tx }) {
+        const scope = parseScope(job.payload.scope);
+        if (!scopeHasPurpose(store, scope, 'consolidation')) return { skipped: 'not_authorized' };
+        const rows = sql(store, `SELECT f.fact_id, f.semantic_key, f.confirm_count, v.content_hash, v.vid FROM mem_facts f
+          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
+          WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer <> 'L2'
+            AND NOT EXISTS (SELECT 1 FROM mem_purpose_grants d WHERE d.fact_id = f.fact_id AND d.purpose = 'consolidation'
+              AND d.effect = 'deny' AND d.revoked_tx IS NULL)
+          ORDER BY f.created_tx, f.fact_id`).all({ type: scope.type, id: scope.id });
+        const survivors = new Map();
+        const merged = [];
+        for (const row of rows) {
+          const key = row.semantic_key ? `k:${row.semantic_key}` : `h:${row.content_hash}`;
+          const survivor = survivors.get(key);
+          if (!survivor) { survivors.set(key, row); continue; }
+          if (survivor.content_hash !== row.content_hash) continue; // same key, different claims: Reflection's job.
+          sql(store, "UPDATE mem_facts SET status = 'invalidated', updated_tx = :tx, revision = revision + 1 WHERE fact_id = :id")
+            .run({ tx, id: row.fact_id });
+          sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 + :n WHERE fact_id = :id')
+            .run({ n: Number(row.confirm_count), id: survivor.fact_id });
+          sql(store, `INSERT OR IGNORE INTO mem_lineage(derived_fact_id, source_fact_id, source_vid, relation)
+            VALUES (:survivor, :merged, :vid, 'merged')`).run({ survivor: survivor.fact_id, merged: row.fact_id, vid: row.vid });
+          appendEvent(store, { kind: 'invalidate', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });
+          merged.push(row.fact_id);
+        }
+        return { merged };
+      }
+    },
+    promote_demote: {
+      async prepare() { return {}; },
+      commit(job, _prepared, { tx, at }) {
+        const scope = parseScope(job.payload.scope);
+        if (!scopeHasPurpose(store, scope, 'consolidation')) return { skipped: 'not_authorized' };
+        const promoted = [];
+        const demoted = [];
+        const decayed = sql(store, `SELECT f.fact_id, v.vid, v.confidence, t.at_ms FROM mem_facts f
+          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL JOIN mem_tx t ON t.tx = f.updated_tx
+          WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer = 'L0' AND f.pinned = 0`)
+          .all({ type: scope.type, id: scope.id });
+        for (const row of decayed) {
+          const ageDays = Math.max(0, (at - Number(row.at_ms)) / 86_400_000);
+          const weight = Number(row.confidence) * 0.5 ** (ageDays / halfLifeDays);
+          if (weight >= demoteBelow) continue;
+          sql(store, "UPDATE mem_facts SET layer = 'L1', updated_tx = :tx WHERE fact_id = :id").run({ tx, id: row.fact_id });
+          appendEvent(store, { kind: 'demote', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });
+          demoted.push(row.fact_id);
+        }
+        let core = Number(sql(store, `SELECT COUNT(*) AS n FROM mem_facts WHERE scope_type = :type AND scope_id = :id
+          AND status = 'active' AND layer = 'L0'`).get({ type: scope.type, id: scope.id }).n);
+        const eligible = sql(store, `SELECT f.fact_id, v.vid FROM mem_facts f
+          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
+          WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer = 'L1'
+            AND f.category IN ('preference','decision') AND v.epistemic = 'fact' AND v.confidence >= 0.8
+            AND f.confirm_count >= :min
+          ORDER BY f.confirm_count DESC, f.created_tx, f.fact_id`).all({ type: scope.type, id: scope.id, min: promoteConfirmations });
+        for (const row of eligible) {
+          if (core >= coreLimit) break;
+          sql(store, "UPDATE mem_facts SET layer = 'L0', updated_tx = :tx WHERE fact_id = :id").run({ tx, id: row.fact_id });
+          appendEvent(store, { kind: 'promote', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });
+          promoted.push(row.fact_id);
+          core += 1;
+        }
+        return { promoted, demoted };
+      }
+    }
+  };
+
+  /** Run one due job. Returns null when the queue is idle. */
+  async function runOnce() {
+    const job = claim();
+    if (!job) return null;
+    const handler = handlers[job.kind];
+    try {
+      if (!handler) throw new Error(`unknown job kind ${job.kind}`);
+      const prepared = await handler.prepare(job);
+      const result = writeTx(store, 'worker', (ctx) => {
+        const state = sql(store, 'SELECT status FROM mem_jobs WHERE job_id = :id').get({ id: job.job_id });
+        // A delete may have cancelled this job while prepare was running.
+        if (state?.status !== 'running') return { skipped: state?.status || 'missing' };
+        const out = handler.commit(job, prepared, ctx);
+        sql(store, "UPDATE mem_jobs SET status = 'done', finished_tx = :tx, lease_until_ms = NULL, last_error = '' WHERE job_id = :id")
+          .run({ tx: ctx.tx, id: job.job_id });
+        return out;
+      });
+      return { job: job.kind, jobId: Number(job.job_id), ok: true, result };
+    } catch (error) {
+      writeTx(store, 'worker', ({ tx, at }) => {
+        const dead = job.attempts >= Number(job.max_attempts);
+        sql(store, `UPDATE mem_jobs SET status = :status, next_run_ms = :next, lease_until_ms = NULL, last_error = :error,
+            finished_tx = :finished WHERE job_id = :id AND status = 'running'`)
+          .run({ status: dead ? 'dead' : 'pending', next: at + backoffMs(job.attempts), error: String(error?.message || error),
+            finished: dead ? tx : null, id: job.job_id });
+      });
+      return { job: job.kind, jobId: Number(job.job_id), ok: false, error: String(error?.message || error) };
+    }
+  }
+
+  /** Pump events and run due jobs until idle (bounded). */
+  async function drain({ maxJobs = 1000 } = {}) {
+    const results = [];
+    for (let round = 0; round < 20; round += 1) {
+      const pumped = pump();
+      let ran = 0;
+      while (results.length < maxJobs) {
+        const result = await runOnce();
+        if (!result) break;
+        results.push(result);
+        ran += 1;
+      }
+      if (pumped.events === 0 && ran === 0) break;
+    }
+    return results;
+  }
+
+  return { pump, runOnce, drain, enqueueExtraction, isDreamKind: (kind) => DREAM_KINDS.has(kind) };
+}
