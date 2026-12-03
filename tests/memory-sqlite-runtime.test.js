@@ -262,3 +262,21 @@ test('session review only sends new messages (plus a little context) to the extr
   assert.equal(again.queued, false);
   assert.equal(prompts.length, 2);
 });
+
+test('memory migrate --dry-run leaves no memory.sqlite behind', async (t) => {
+  const { home, project } = await withHome(t);
+  const { handleMemory } = await import('../src/commands/memory.js');
+  const db = getGlobalDatabase();
+  upsertMemory(db, normalizePersistentMemory({ scope: 'global', kind: 'preference', content: 'Prefers concise answers', summary: 'concise answers' }));
+  const logs = [];
+  const log = console.log;
+  console.log = (line) => logs.push(line);
+  try {
+    await handleMemory(['migrate', '--dry-run', '--project', project]);
+  } finally {
+    console.log = log;
+  }
+  assert.equal(JSON.parse(logs.at(-1)).dryRun, true);
+  assert.ok(JSON.parse(logs.at(-1)).items >= 1, 'dry run still plans the legacy rows');
+  assert.equal(fsSync.existsSync(path.join(home, 'global', 'memory', 'memory.sqlite')), false);
+});

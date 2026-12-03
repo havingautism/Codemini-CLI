@@ -1,6 +1,8 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '../core/config-store.js';
 import { getRuntimeMemoryEngine } from '../core/memory/runtime.js';
+import { createSqliteMemoryEngine, defaultMemoryDatabasePath } from '../core/memory/index.js';
 import { migrateLegacyMemoryStore } from '../core/memory/migrate-legacy.js';
 
 function usage() {
@@ -22,10 +24,16 @@ export async function handleMemory(args = []) {
   // Migration targets the sqlite engine even before the flag is switched on.
   const sqliteConfig = { ...config, memory: { ...config.memory, engine: 'sqlite' } };
   const workspaceRoot = path.resolve(option(rest, '--project') || process.cwd());
-  const engine = getRuntimeMemoryEngine({ config: sqliteConfig, workspaceRoot });
+  const dryRun = rest.includes('--dry-run');
+  const target = path.resolve(config?.memory?.sqlite?.path || defaultMemoryDatabasePath());
+  // A dry run must not create the target database: plan against an
+  // in-memory engine when it does not exist yet.
+  const engine = dryRun && !fs.existsSync(target)
+    ? createSqliteMemoryEngine({ config: sqliteConfig, filePath: ':memory:', workspaceRoot })
+    : getRuntimeMemoryEngine({ config: sqliteConfig, workspaceRoot });
   const report = await migrateLegacyMemoryStore(engine, {
     workspaceRoot,
-    dryRun: rest.includes('--dry-run'),
+    dryRun,
     backupDir: option(rest, '--backup-dir')
   });
   console.log(JSON.stringify({ ...report, items: report.items.length }, null, 2));
