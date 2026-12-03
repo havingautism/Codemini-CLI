@@ -1,42 +1,73 @@
-# SQLite memory engine (prototype)
+# SQLite memory engine
 
-Status: prototype behind `memory.engine: 'sqlite'` (default `legacy`). Nothing in the
-runtime calls it yet. Code: `src/core/memory/`. Tests: `tests/memory-sqlite-engine.test.js`.
+Status: opt-in behind `memory.engine: 'sqlite'` (default `legacy`). Code: `src/core/memory/`.
+Tests: `tests/memory-sqlite-engine.test.js`, `tests/memory-sqlite-runtime.test.js`, and the
+sqlite case in `tests/memory-cache-prefix.test.js`.
 
 ## Invariants
 
-- One SQLite file (`<config>/memory/memory.sqlite`) is the authoritative store: facts,
-  bitemporal versions, ACL, purpose grants, tombstones, lineage, change events, job queue,
-  idempotency keys and effective Skill versions.
-- FTS5 (`mem_fts`), vectors (`mem_vectors`), the Markdown view and the L0 snapshot are
-  derived. Only the worker writes FTS/vector rows; they are eventually consistent.
+- One SQLite file (`<config>/memory/memory.sqlite`, override `memory.sqlite.path`) is the
+  authoritative store: facts, bitemporal versions, ACL, purpose grants, tombstones, lineage,
+  change events, job queue, idempotency keys, migration map and effective Skill versions.
+- Lexical retrieval only: FTS5 + BM25. No vectors, no embeddings, no extension loading.
+- FTS5 (`mem_fts`), the Markdown view and the L0 snapshot are derived. Only the worker
+  writes FTS rows; they are eventually consistent.
 - `access.js` is the only read path. Each call runs in its own short read transaction
-  (`freshRead`), refuses to run inside an open transaction, and joins every ranked list
-  back to the current version, tombstones, ACL and purpose grants. So deletes, revokes
-  and purpose changes apply to the next read even while derived rows are stale.
-- Authorization is a SQL predicate inside each ranked query (`... JOIN auth ... ORDER BY
-  bm25 / distance LIMIT k`), never a post-filter.
+  (`freshRead`), refuses to run inside an open transaction, and joins every BM25 hit back to
+  the current version, tombstones, ACL and purpose grants. Deletes, revokes and purpose
+  changes apply to the next read even while FTS rows are stale.
+- Authorization is a SQL predicate inside the ranked query (`... JOIN auth ... ORDER BY bm25
+  LIMIT k`), never a post-filter. Deny wins: the scope must grant the purpose and no per-item
+  deny may exist.
 - Permission and deletion are always judged on the latest state, including as-of reads.
 - Explicit user writes (`writer.js`) are synchronous: one `BEGIN IMMEDIATE` transaction,
   idempotency key, optimistic lock on `mem_facts.revision`.
-- The worker (`worker.js`) reads `mem_events` through a cursor, enqueues deduplicated
-  jobs, and runs each job as async `prepare` (LLM/embedding) + sync `commit` that
-  re-checks version, tombstones and grants. Retry with backoff, dead letter, lease
-  recovery. Dreaming stages never emit `add`/`update`, so they can't re-trigger themselves.
-- Deleted content hashes are kept per scope; extraction never writes them back.
-  Deleting a source invalidates facts derived from it (`mem_lineage`, relation `derived`).
+- The worker reads `mem_events` through a cursor, enqueues deduplicated jobs, and runs each
+  job as async `prepare` (LLM call) + sync `commit` that re-checks version, tombstones and
+  grants. Retry with backoff, dead letter, lease recovery. Dreaming stages never emit
+  `add`/`update`, so they cannot re-trigger themselves.
+- Deleted content hashes are kept per scope; extraction and migration never write them back.
+  Deleting a source invalidates facts derived from it (`mem_lineage`).
 
-## Search
+## Scopes
 
-BM25 over `mem_fts` (unicode61 over Intl.Segmenter words + CJK bigrams) and cosine
-distance over `mem_vectors`, fused with RRF (k=60). Vector distance runs as
-`vec_distance_cosine` when the optional `sqlite-vec` extension loads, else as a JS UDF
-with the same contract. Both run inside the authorized SQL, so filtering happens before
-Top-K. The default embedder is a deterministic local stub; an OpenAI-compatible
-`/embeddings` client is available but not wired.
+Active: `user` (personal, id `local`) and `project` (id = `getProjectMemoryKey(workspaceRoot)`).
+`agent` and `team` stay in the schema CHECKs but `writer.js` rejects them.
+Reads default to `[project, user]`; when a project and a user entry share a semantic key or
+content, the project entry wins (`preferProjectScope`). Admission (`admission.js`
+`classifyScope`) sends repo/file/architecture content to project, everything else to user;
+mixed or contradicting signals land in project as `candidate` with `scope_pending = 1`, which
+Reflection never activates. `writer.resolveScope` settles it.
+First use of a scope makes `user:local` owner and grants all four purposes once
+(`mem_meta bootstrap:*`), so a later revoke is never undone by a restart.
 
-## Not done yet
+## Runtime wiring (`memory/runtime.js`)
 
-LLM extraction/reflection prompts, runtime/tool wiring (`memory_search`, `memory_read`,
-`session_search`), migration from the legacy `memories` table, UI, Team scope roles
-beyond owner/editor/reader, and an ANN index (`vec0`) for large stores.
+- L0: `chat-runtime.js` freezes `<core_memory>` per session (`memoryBootstrapSnapshot` +
+  `memoryCoreFrozen`). Every turn `planSnapshotRefresh` re-reads the latest state: edits go to
+  `<memory_corrections>` in the turn's user prompt; a deleted or revoked frozen fact forces a
+  rebuild of the system prompt on that turn. `codemini run` and harness prompts get the
+  block through `buildMemorySnapshot`.
+- Tools (`memory/tools.js`): `memory_search`, `memory_read`, `session_search` are direct tools;
+  `save_memory` / `forget_memory` keep their names (deferred) and hit `writer.js`;
+  `list_memory`, `search_memory`, `dream_consolidate` are removed. Definitions are static.
+- Session review (`memory-session-review.js`): user/tool messages are stored as L2 raw records
+  in the project scope, one `extract` job is queued with both scopes offered, and the worker
+  drains in the background. Prompts: `memory/prompts.js`. Optional LLM reflection:
+  `memory.sqlite.llm_reflection`. Feishu sessions are still skipped. Legacy inbox capture
+  (compact summaries, prompt capture, plan lessons) is off under this engine.
+- Web, desktop, TUI, `codemini run` and `codemini feishu run` all go through these paths.
+
+## Migration (`memory/migrate-legacy.js`)
+
+`codemini memory migrate [--dry-run] [--project <dir>] [--backup-dir <dir>]`, and automatically
+on first use per project unless `memory.sqlite.auto_migrate` is false. Reads legacy
+`memories` rows (user/global from `codemini.sqlite`, project from `index.sqlite`); user and
+global both become `user`. Kinds map preference→preference, convention→decision,
+lesson→experience, note→domain; pinned → pinned L0, longterm preference → L0, rest L1.
+Archived, empty and sensitive rows are skipped. `mem_migrations` makes reruns no-ops; content
+tombstoned in the new engine is not re-imported; duplicates are linked. Before the first
+write the target file is copied with `VACUUM INTO` and the legacy rows are dumped as JSON
+in `<memory dir>/backups/`. Legacy rows are only read (the legacy JSON-to-SQLite import
+runs first, as legacy startup does). The Dream inbox
+(`memory_queue_entries`) is not migrated.
