@@ -4905,9 +4905,10 @@ async function askModelInSession({
     projectContextSnippet,
     projectContextGuidance,
     turnRoutingContext,
-    // sqlite engine: per-turn memory corrections must reach this request
-    // (the stored user message is replaced by this prompt below).
-    memoryText: isSqliteMemory(config) ? retrievedText : '',
+    // Per-turn memory (legacy recall or sqlite corrections) must be part of
+    // this prompt: it replaces the stored user message for the request, so
+    // anything only prepended to the stored content never reached the model.
+    memoryText: retrievedText,
     userText: modelInputText
   });
 

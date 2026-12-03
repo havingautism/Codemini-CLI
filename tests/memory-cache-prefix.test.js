@@ -368,3 +368,24 @@ test('sqlite memory engine: frozen L0 stays byte-identical; edits ride in the ta
     }
   }, 'normal', false, true);
 });
+
+test('legacy engine: turn-retrieved memory reaches the model request', async () => {
+  await withRuntime(async ({ dir, bodies, runtime, config }) => {
+    config.memory.retrieval = { enabled: true, turn_limit: 5, min_score: 0 };
+    await rememberMemory({
+      scope: 'global', kind: 'lesson', family: 'coding',
+      content: 'Use node instead of pnpm exec tsx in this repo', summary: 'node not tsx',
+      workspaceRoot: dir, config,
+    });
+    await runtime.submitMessage({ text: 'run the tsx migration' });
+    const userTurns = JSON.stringify(bodies.at(-1).messages.filter((message) => message.role === 'user'));
+    assert.match(userTurns, /retrieved_memory[\s\S]*node not tsx|node instead of pnpm exec tsx/);
+    // The system prefix stays free of per-turn recall.
+    const system = bodies.at(-1).messages.find((message) => message.role === 'system').content;
+    assert.doesNotMatch(system, /retrieved_memory/);
+    // History stays byte-identical on the next request (prompt cache).
+    const firstUser = JSON.stringify(bodies.at(-1).messages.filter((message) => message.role === 'user')[0]);
+    await runtime.submitMessage({ text: 'thanks, continue' });
+    assert.equal(JSON.stringify(bodies.at(-1).messages.filter((message) => message.role === 'user')[0]), firstUser);
+  });
+});
