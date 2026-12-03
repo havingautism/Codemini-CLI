@@ -280,3 +280,11 @@ test('memory migrate --dry-run leaves no memory.sqlite behind', async (t) => {
   assert.ok(JSON.parse(logs.at(-1)).items >= 1, 'dry run still plans the legacy rows');
   assert.equal(fsSync.existsSync(path.join(home, 'global', 'memory', 'memory.sqlite')), false);
 });
+
+test('sqlite engine: forget_memory is a directly visible tool', async (t) => {
+  const { project } = await withHome(t);
+  const tools = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
+  const names = tools.definitions.map((def) => def.function?.name);
+  assert.ok(names.includes('forget_memory'));
+  assert.ok(!Object.keys(tools.deferredDefinitions || {}).includes('forget_memory'));
+});

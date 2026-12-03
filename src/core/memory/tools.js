@@ -43,7 +43,7 @@ export const SQLITE_MEMORY_TOOL_DEFINITIONS = Object.freeze({
       kind: { type: 'string', enum: ['preference', 'decision', 'domain', 'experience'], description: 'Default preference.' },
       pin: { type: 'boolean', description: 'Keep in core memory every session.' }
     }, ['content']),
-  forget_memory: fn('forget_memory', 'Delete a memory by fact_id. Takes effect on the next read.',
+  forget_memory: fn('forget_memory', 'Delete a stored memory by its fact id (from <core_memory>, <retrieved_memory> or memory_search) when the user asks to forget it. Takes effect on the next read and it is not re-learned.',
     { id: { type: 'string' } }, ['id'])
 });
 

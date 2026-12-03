@@ -7585,6 +7585,12 @@ export function getBuiltinTools({
       if (deferredToolCatalog[name]) deferredToolCatalog[name] = sqliteMemory.definitions[name];
       definitions = definitions.map((def) => (def?.function?.name === name ? sqliteMemory.definitions[name] : def));
     }
+    // Deleting must not depend on the model discovering a deferred tool: in
+    // the DeepSeek e2e run it answered "I have no tool to delete memories".
+    if (!definitions.some((def) => def?.function?.name === "forget_memory")) {
+      definitions.push(sqliteMemory.definitions.forget_memory);
+      delete deferredToolCatalog.forget_memory;
+    }
     Object.assign(handlers, sqliteMemory.handlers);
     Object.assign(formatters, sqliteMemory.formatters);
   }

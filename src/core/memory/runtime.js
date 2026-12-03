@@ -24,7 +24,7 @@ export function getRuntimeMemoryEngine({ config, workspaceRoot, complete } = {})
 
 export const isSqliteMemory = (config) => config?.memory?.enabled !== false && resolveMemoryEngine(config) === 'sqlite';
 
-export const SQLITE_MEMORY_GUIDE = 'Memory: <core_memory> lists pinned facts by id. Use memory_search / memory_read for anything else and cite fact ids; session_search finds raw past-session evidence. Use save_memory only for explicit lasting preferences or stable project conventions; never secrets.';
+export const SQLITE_MEMORY_GUIDE = 'Memory: <core_memory> lists pinned facts by id. Use memory_search / memory_read for anything else and cite fact ids; session_search finds raw past-session evidence. Use save_memory only for explicit lasting preferences or stable project conventions; never secrets. When the user asks you to forget something, call forget_memory with its fact id.';
 
 const migrationRuns = new Map();
 
