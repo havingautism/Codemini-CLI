@@ -8,6 +8,7 @@ import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, reso
 import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snapshot.js';
 import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates } from './prompts.js';
 import { contentHash } from './text.js';
+import { redactSecretValues } from '../memory-policy.js';
 
 export { resolveMemoryEngine };
 
@@ -190,7 +191,8 @@ export async function reviewSessionIntoSqlite({ session, messages, config, compl
   let stored = 0;
   messages.forEach((message, index) => {
     const text = String(message?.content || '').trim();
-    const record = { index, role: message.role, text: text.slice(0, 2000) };
+    // Secret values never enter memory.sqlite (job payloads are kept) nor the extractor prompt.
+    const record = { index, role: message.role, text: redactSecretValues(text).slice(0, 2000) };
     if (message.role !== 'assistant' && text.length >= 12 && engine.scopes.project) {
       try {
         const saved = engine.writer.save({

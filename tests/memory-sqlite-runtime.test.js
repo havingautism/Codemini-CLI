@@ -301,3 +301,21 @@ test('save_memory with replaces updates the fact in place and keeps the old vers
   assert.match(text, /bun test/);
   assert.match(text, /pnpm test:unit/, 'old version still in history');
 });
+
+test('secrets in a reviewed session never reach the memory DB or the extractor prompt', async (t) => {
+  const { project } = await withHome(t);
+  const prompts = [];
+  const complete = async ({ messages }) => { prompts.push(messages.at(-1).content); return { text: '{"candidates":[]}' }; };
+  const token = 'ghp_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5';
+  const messages = [
+    { role: 'user', content: `Here is my deploy token ${token}, keep it handy.` },
+    { role: 'assistant', content: 'I will not store it.' }
+  ];
+  await reviewSessionIntoSqlite({ session: { id: 's-secret', projectDir: project }, messages, config: SQLITE, complete });
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  const dump = JSON.stringify(engine.store.db.prepare('SELECT payload_json FROM mem_jobs').all())
+    + JSON.stringify(engine.store.db.prepare('SELECT content FROM mem_versions').all());
+  assert.ok(!dump.includes(token), 'token persisted in memory.sqlite');
+  assert.ok(prompts.length === 1 && !prompts[0].includes(token), 'token sent to the extractor');
+  assert.match(prompts[0], /\[REDACTED\]/);
+});

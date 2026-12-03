@@ -75,6 +75,15 @@ export function isSensitiveMemoryContent(value) {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+/** Replace secret values (not bare keywords) so text can be kept or sent on without them. */
+export function redactSecretValues(value) {
+  let text = String(value ?? '');
+  for (const pattern of SECRET_PATTERNS.slice(1)) {
+    text = text.replace(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`), '[REDACTED]');
+  }
+  return text;
+}
+
 export function assertSafeMemoryContent(value) {
   if (isSensitiveMemoryContent(value)) {
     throw new Error('Refusing to store sensitive or secret-like memory content');
