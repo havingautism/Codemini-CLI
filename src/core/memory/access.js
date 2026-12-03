@@ -1,28 +1,33 @@
 // Controlled access layer: the only read path for memory and its derived
-// views (FTS, vectors, L0 snapshot, Markdown export, tools).
+// views (FTS index, L0 snapshot, Markdown export, tools).
 //
 // Invariants (Bruce t78u + diagram blocks 4, 6, 7, 9):
 // - Each call opens a fresh short read transaction (freshRead); nothing is
 //   cached across calls, so deletes/revokes are visible on the next read.
-// - Authorization (ACL + purpose grant + tombstone + status) is a SQL
-//   predicate applied BEFORE ORDER BY ... LIMIT k, never filtered afterwards.
-// - Derived rows (FTS/vec) are only used to rank vids; every returned field is
-//   re-read from the authoritative tables and joined to the current version,
-//   so a stale index row can never surface a deleted or superseded version.
+// - Authorization (ACL + scope purpose grant + per-item deny + tombstone +
+//   status) is a SQL predicate applied BEFORE ORDER BY bm25 LIMIT k.
+// - FTS rows only rank vids; every returned field is re-read from the
+//   authoritative tables and joined to the current version, so a stale index
+//   row can never surface a deleted or superseded version.
 // - Permission and deletion are always judged on the latest state, even for
 //   historical (as-of) version reads.
+// - Scope precedence: when a project memory and a user memory say the same
+//   thing (same semantic key or content), the project one wins.
 
 import { freshRead, sql, txAt } from './db.js';
 import { toFtsQuery } from './text.js';
-import { encodeVector } from './vector.js';
 
 export const PURPOSES = Object.freeze(['retrieval', 'context_injection', 'consolidation', 'cross_session']);
 const READ_ROLES = "('owner','editor','reader')";
-const RRF_K = 60;
 
-/** SQL predicate over alias f (mem_facts). Params: principal, purpose. */
+/**
+ * SQL predicate over alias f (mem_facts). Params: principal, purpose.
+ * Deny wins: the scope must grant the purpose, and no per-item deny may exist.
+ * Revoking the scope grant therefore hides every item in it.
+ */
 export const AUTHORIZED_FACT_SQL = `
   NOT EXISTS (SELECT 1 FROM mem_tombstones t WHERE t.fact_id = f.fact_id)
+  AND f.scope_type IN ('user','project')
   AND EXISTS (
     SELECT 1 FROM mem_acl a
     WHERE a.principal = :principal AND a.scope_type = f.scope_type AND a.scope_id = f.scope_id
@@ -31,7 +36,7 @@ export const AUTHORIZED_FACT_SQL = `
   AND EXISTS (
     SELECT 1 FROM mem_purpose_grants g
     WHERE g.revoked_tx IS NULL AND g.effect = 'allow' AND g.purpose = :purpose
-      AND (g.fact_id = f.fact_id OR (g.fact_id IS NULL AND g.scope_type = f.scope_type AND g.scope_id = f.scope_id))
+      AND g.fact_id IS NULL AND g.scope_type = f.scope_type AND g.scope_id = f.scope_id
   )
   AND NOT EXISTS (
     SELECT 1 FROM mem_purpose_grants d
@@ -48,7 +53,7 @@ function scopeFilter(scopes) {
   const params = {};
   const parts = scopes.map((scope, index) => {
     params[`st${index}`] = scope.type;
-    params[`si${index}`] = scope.id;
+    params[`si${index}`] = String(scope.id);
     return `(f.scope_type = :st${index} AND f.scope_id = :si${index})`;
   });
   return { clause: `(${parts.join(' OR ')})`, params };
@@ -84,6 +89,8 @@ function rowToResult(row, extra = {}) {
     category: row.category,
     layer: row.layer,
     status: row.status,
+    semanticKey: row.semantic_key || '',
+    contentHash: row.content_hash,
     content: row.content,
     summary: row.summary,
     epistemic: row.epistemic,
@@ -100,81 +107,50 @@ function rowToResult(row, extra = {}) {
 
 const RESULT_COLUMNS = `
   v.vid, v.version, v.content, v.summary, v.epistemic, v.confidence, v.source_kind, v.source_ref,
-  v.evidence_json, v.valid_from_ms, v.valid_to_ms, v.tx_from, v.tx_to,
-  f.fact_id, f.revision, f.scope_type, f.scope_id, f.category, f.layer, f.status, f.hit_count, f.confirm_count, f.updated_tx`;
+  v.evidence_json, v.valid_from_ms, v.valid_to_ms, v.tx_from, v.tx_to, v.content_hash,
+  f.fact_id, f.revision, f.scope_type, f.scope_id, f.category, f.layer, f.status, f.semantic_key,
+  f.hit_count, f.confirm_count, f.updated_tx`;
 
-/** Reciprocal Rank Fusion over ranked vid lists. */
-export function fuseRrf(lists, k = RRF_K) {
-  const scores = new Map();
-  for (const list of lists) {
-    list.forEach((vid, index) => {
-      scores.set(vid, (scores.get(vid) || 0) + 1 / (k + index + 1));
-    });
+/** Project beats user when both carry the same semantic key or content. Order is preserved. */
+export function preferProjectScope(items) {
+  const projectKeys = new Set();
+  for (const item of items) {
+    if (item.scope.type !== 'project') continue;
+    if (item.semanticKey) projectKeys.add(`k:${item.semanticKey}`);
+    projectKeys.add(`h:${item.contentHash}`);
   }
-  return [...scores.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  return items.filter((item) => item.scope.type === 'project'
+    || !((item.semanticKey && projectKeys.has(`k:${item.semanticKey}`)) || projectKeys.has(`h:${item.contentHash}`)));
 }
 
-export function createMemoryAccess(store, { principal, embedder = null } = {}) {
+/**
+ * @param {object} store
+ * @param {{ principal: string, defaultScopes?: {type:string,id:string}[] }} options
+ *   defaultScopes: what a call without explicit scopes may see (current project + user).
+ */
+export function createMemoryAccess(store, { principal, defaultScopes = [] } = {}) {
   if (!principal) throw new Error('memory access needs a principal');
-
   const base = (purpose) => ({ principal, purpose, now: store.now() });
+  const resolveScopes = (scopes) => (Array.isArray(scopes) && scopes.length ? scopes : defaultScopes);
 
-  /** Hybrid search (BM25 + vector, RRF). Authorization filters inside each ranked query. */
-  async function search(query, {
-    k = 5,
-    purpose = 'retrieval',
-    layers = ['L0', 'L1'],
-    scopes = [],
-    includeCandidates = false,
-    candidatePool = 50,
-    maxVectorDistance = 0.8
-  } = {}) {
+  /** BM25 over FTS5. Authorization filters inside the ranked query, before LIMIT. */
+  function search(query, { k = 5, purpose = 'retrieval', layers = ['L0', 'L1'], scopes, includeCandidates = false } = {}) {
     if (!PURPOSES.includes(purpose)) throw new Error(`unknown purpose: ${purpose}`);
     const limit = Math.max(1, Math.min(50, Number(k) || 5));
-    const pool = Math.max(limit, Number(candidatePool) || 50);
-    // Embedding is async and touches no DB state, so compute it before the read.
-    const queryVector = embedder && String(query || '').trim() ? await embedder.embed(String(query)) : null;
+    const match = toFtsQuery(query);
+    if (!match) return [];
     return freshRead(store, () => {
-      const cte = authorizedCte({ layers, includeCandidates, scopes });
-      const params = { ...base(purpose), ...cte.params, pool };
-      const lists = [];
-      const match = toFtsQuery(query);
-      if (match) {
-        lists.push(sql(store, `${cte.text}
-          SELECT auth.vid AS vid FROM mem_fts JOIN auth ON auth.vid = mem_fts.rowid
-          WHERE mem_fts MATCH :match ORDER BY bm25(mem_fts) LIMIT :pool`)
-          .all({ ...params, match }).map((row) => Number(row.vid)));
-      }
-      if (queryVector) {
-        lists.push(sql(store, `${cte.text}
-          SELECT auth.vid AS vid, ${store.vector.distanceSql}(mv.embedding, :qv) AS d
-          FROM auth JOIN mem_vectors mv ON mv.vid = auth.vid AND mv.model = :model
-          WHERE d <= :maxDistance
-          ORDER BY d ASC, auth.vid ASC LIMIT :pool`)
-          .all({ ...params, qv: encodeVector(queryVector), model: embedder.model, maxDistance: maxVectorDistance })
-          .map((row) => Number(row.vid)));
-      }
-      const fused = fuseRrf(lists);
-      if (fused.length === 0) return [];
-      // Final verification against the latest state, re-reading authoritative rows.
-      const ids = fused.map(([vid]) => vid);
-      const verified = sql(store, `${cte.text}
-        SELECT ${RESULT_COLUMNS} FROM auth
-        JOIN mem_versions v ON v.vid = auth.vid
-        JOIN mem_facts f ON f.fact_id = auth.fact_id
-        WHERE auth.vid IN (SELECT value FROM json_each(:ids))`)
-        .all({ ...params, ids: JSON.stringify(ids) });
-      const byVid = new Map(verified.map((row) => [Number(row.vid), row]));
-      const results = [];
-      for (const [vid, rrf] of fused) {
-        const row = byVid.get(vid);
-        if (!row) continue;
-        // Evidence quality nudges ties; it never overrides authorization.
-        const quality = Number(row.confidence) * (row.epistemic === 'fact' ? 1 : 0.8);
-        results.push(rowToResult(row, { score: rrf * (0.75 + 0.25 * quality), rrf, purpose }));
-      }
-      results.sort((a, b) => b.score - a.score || a.vid - b.vid);
-      return results.slice(0, limit);
+      const cte = authorizedCte({ layers, includeCandidates, scopes: resolveScopes(scopes) });
+      // Over-fetch a little so project-over-user dedupe can still return k.
+      const rows = sql(store, `${cte.text}
+        SELECT ${RESULT_COLUMNS}, bm25(mem_fts) AS rank
+        FROM mem_fts JOIN auth ON auth.vid = mem_fts.rowid
+        JOIN mem_versions v ON v.vid = auth.vid JOIN mem_facts f ON f.fact_id = auth.fact_id
+        WHERE mem_fts MATCH :match
+        ORDER BY rank, v.vid LIMIT :pool`)
+        .all({ ...base(purpose), ...cte.params, match, pool: limit * 2 });
+      const results = rows.map((row) => rowToResult(row, { score: -Number(row.rank), purpose }));
+      return preferProjectScope(results).slice(0, limit);
     });
   }
 
@@ -183,11 +159,13 @@ export function createMemoryAccess(store, { principal, embedder = null } = {}) {
    * believe at T"); validAtMs selects valid time ("what was true at T").
    * Authorization and deletion are judged on the LATEST state regardless.
    */
-  function read(factId, { purpose = 'retrieval', asOfMs = null, validAtMs = null, includeCandidates = true } = {}) {
+  function read(factId, { purpose = 'retrieval', asOfMs = null, validAtMs = null, includeCandidates = true, scopes } = {}) {
     return freshRead(store, () => {
-      const params = { ...base(purpose), factId: String(factId) };
+      const scope = scopeFilter(resolveScopes(scopes));
+      const params = { ...base(purpose), ...scope.params, factId: String(factId) };
       const auth = sql(store, `SELECT f.fact_id FROM mem_facts f
-        WHERE f.fact_id = :factId AND ${statusFilter(includeCandidates)} AND ${AUTHORIZED_FACT_SQL}`).get(params);
+        WHERE f.fact_id = :factId AND ${statusFilter(includeCandidates)} AND ${scope.clause}
+          AND ${AUTHORIZED_FACT_SQL}`).get(params);
       if (!auth) return null;
       const tx = asOfMs == null ? null : txAt(store, asOfMs);
       if (asOfMs != null && tx === 0) return null;
@@ -196,20 +174,21 @@ export function createMemoryAccess(store, { principal, embedder = null } = {}) {
         WHERE v.fact_id = :factId
           AND (:tx IS NULL AND v.tx_to IS NULL OR :tx IS NOT NULL AND v.tx_from <= :tx AND (v.tx_to IS NULL OR v.tx_to > :tx))
           AND v.valid_from_ms <= :validAt AND (v.valid_to_ms IS NULL OR v.valid_to_ms > :validAt)
-        ORDER BY v.vid DESC LIMIT 1`).get({ ...params, tx, validAt });
+        ORDER BY v.vid DESC LIMIT 1`).get({ factId: params.factId, tx, validAt });
       return row ? rowToResult(row, { purpose }) : null;
     });
   }
 
   /** All recorded versions (audit view), still gated by latest authorization. */
-  function history(factId, { purpose = 'retrieval' } = {}) {
+  function history(factId, { purpose = 'retrieval', scopes } = {}) {
     return freshRead(store, () => {
-      const params = { ...base(purpose), factId: String(factId) };
+      const scope = scopeFilter(resolveScopes(scopes));
+      const params = { ...base(purpose), ...scope.params, factId: String(factId) };
       const auth = sql(store, `SELECT 1 FROM mem_facts f WHERE f.fact_id = :factId
-        AND f.status IN ('active','candidate') AND ${AUTHORIZED_FACT_SQL}`).get(params);
+        AND f.status IN ('active','candidate') AND ${scope.clause} AND ${AUTHORIZED_FACT_SQL}`).get(params);
       if (!auth) return [];
       return sql(store, `SELECT ${RESULT_COLUMNS} FROM mem_versions v JOIN mem_facts f ON f.fact_id = v.fact_id
-        WHERE v.fact_id = :factId ORDER BY v.vid`).all(params).map((row) => rowToResult(row));
+        WHERE v.fact_id = :factId ORDER BY v.vid`).all({ factId: params.factId }).map((row) => rowToResult(row));
     });
   }
 
@@ -219,22 +198,23 @@ export function createMemoryAccess(store, { principal, embedder = null } = {}) {
   }
 
   /** L0 core memory for context injection, deterministic order for cache stability. */
-  function listCore({ scopes = [] } = {}) {
+  function listCore({ scopes } = {}) {
     return freshRead(store, () => {
-      const cte = authorizedCte({ layers: ['L0'], includeCandidates: false, scopes });
-      return sql(store, `${cte.text}
+      const cte = authorizedCte({ layers: ['L0'], includeCandidates: false, scopes: resolveScopes(scopes) });
+      const items = sql(store, `${cte.text}
         SELECT ${RESULT_COLUMNS} FROM auth
         JOIN mem_versions v ON v.vid = auth.vid JOIN mem_facts f ON f.fact_id = auth.fact_id
-        ORDER BY f.scope_type, f.scope_id, f.created_tx, f.fact_id`)
+        ORDER BY CASE f.scope_type WHEN 'project' THEN 0 ELSE 1 END, f.scope_id, f.created_tx, f.fact_id`)
         .all({ ...base('context_injection'), ...cte.params })
         .map((row) => rowToResult(row, { purpose: 'context_injection' }));
+      return preferProjectScope(items);
     });
   }
 
   /** Visible facts for derived exports (Markdown view). */
-  function list({ purpose = 'retrieval', layers = ['L0', 'L1'], scopes = [], includeCandidates = false } = {}) {
+  function list({ purpose = 'retrieval', layers = ['L0', 'L1'], scopes, includeCandidates = false } = {}) {
     return freshRead(store, () => {
-      const cte = authorizedCte({ layers, includeCandidates, scopes });
+      const cte = authorizedCte({ layers, includeCandidates, scopes: resolveScopes(scopes) });
       return sql(store, `${cte.text}
         SELECT ${RESULT_COLUMNS} FROM auth
         JOIN mem_versions v ON v.vid = auth.vid JOIN mem_facts f ON f.fact_id = auth.fact_id
@@ -244,5 +224,5 @@ export function createMemoryAccess(store, { principal, embedder = null } = {}) {
     });
   }
 
-  return { principal, search, read, history, sessionSearch, listCore, list };
+  return { principal, defaultScopes, search, read, history, sessionSearch, listCore, list };
 }

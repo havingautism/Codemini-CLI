@@ -1,8 +1,9 @@
 // Authoritative memory schema (design blocks 2, 3, 5, 6, 7, 8, 9).
-// Everything here lives in one SQLite file. FTS and vector rows are derived
-// views rebuilt by the worker; reads never trust them without joining back.
+// Everything here lives in one SQLite file. FTS rows are a derived view
+// rebuilt by the worker; reads never trust them without joining back.
+// Scope types agent/team exist in the schema but are disabled (see writer.js).
 
-export const MEMORY_SCHEMA_VERSION = 1;
+export const MEMORY_SCHEMA_VERSION = 2;
 
 export const MEMORY_DDL = `
   -- Transaction time: one row per write transaction (monotonic).
@@ -38,6 +39,8 @@ export const MEMORY_DDL = `
     created_by TEXT NOT NULL,
     origin TEXT NOT NULL CHECK(origin IN ('user','worker','import')),
     pinned INTEGER NOT NULL DEFAULT 0,
+    -- 1 = admission could not tell user vs project; waits for a human decision.
+    scope_pending INTEGER NOT NULL DEFAULT 0,
     hit_count INTEGER NOT NULL DEFAULT 0,
     confirm_count INTEGER NOT NULL DEFAULT 0,
     created_tx INTEGER NOT NULL,
@@ -163,19 +166,19 @@ export const MEMORY_DDL = `
     tokenize = 'unicode61 remove_diacritics 2'
   );
 
-  -- Which derived rows exist for a version (so index jobs are idempotent).
+  -- Which versions have FTS rows (so index jobs are idempotent).
   CREATE TABLE IF NOT EXISTS mem_index_state (
     vid INTEGER PRIMARY KEY,
-    fts INTEGER NOT NULL DEFAULT 0,
-    vec_model TEXT
+    fts INTEGER NOT NULL DEFAULT 0
   ) STRICT;
 
-  -- Derived: embeddings (float32 LE blobs). Maintained only by the worker.
-  CREATE TABLE IF NOT EXISTS mem_vectors (
-    vid INTEGER PRIMARY KEY,
-    model TEXT NOT NULL,
-    dim INTEGER NOT NULL,
-    embedding BLOB NOT NULL
+  -- Legacy memory ids already migrated (idempotent migration).
+  CREATE TABLE IF NOT EXISTS mem_migrations (
+    source TEXT NOT NULL,
+    legacy_id TEXT NOT NULL,
+    fact_id TEXT NOT NULL,
+    tx INTEGER NOT NULL,
+    PRIMARY KEY (source, legacy_id)
   ) STRICT;
 
   -- Procedural memory: Git holds SKILL.md history; SQLite holds what is effective.

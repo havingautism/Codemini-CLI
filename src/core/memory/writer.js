@@ -9,7 +9,9 @@ import { sql, writeTx } from './db.js';
 import { contentHash, toSearchText } from './text.js';
 
 export const CATEGORIES = Object.freeze(['preference', 'decision', 'domain', 'experience', 'candidate', 'raw']);
+// Schema accepts all four; only user (personal) and project are enabled.
 export const SCOPE_TYPES = Object.freeze(['user', 'agent', 'project', 'team']);
+export const ACTIVE_SCOPE_TYPES = Object.freeze(['user', 'project']);
 const WRITE_ROLES = new Set(['owner', 'editor']);
 
 export class MemoryConflictError extends Error {
@@ -32,6 +34,9 @@ export class MemoryPermissionError extends Error {
 function assertScope(scope) {
   if (!scope || !SCOPE_TYPES.includes(scope.type) || !String(scope.id || '')) {
     throw new Error(`invalid memory scope: ${JSON.stringify(scope)}`);
+  }
+  if (!ACTIVE_SCOPE_TYPES.includes(scope.type)) {
+    throw new Error(`memory scope type disabled: ${scope.type}`);
   }
 }
 
@@ -103,13 +108,14 @@ export function insertVersion(store, { factId, version, content, summary, episte
 
 /** Core insert used by both user saves and worker admissions (inside a tx). */
 export function insertFact(store, { tx, at, actor, origin, scope, category, layer, status = 'active', semanticKey = '',
-  content, summary, epistemic = 'fact', confidence, source, evidence, validFromMs, purposes = [], factId }) {
+  content, summary, epistemic = 'fact', confidence, source, evidence, validFromMs, purposes = [], factId,
+  pinned, scopePending = false }) {
   const id = factId || `m_${randomUUID()}`;
   sql(store, `INSERT INTO mem_facts(fact_id, scope_type, scope_id, category, layer, status, semantic_key, created_by,
-      origin, pinned, created_tx, updated_tx)
-    VALUES (:id, :type, :scopeId, :category, :layer, :status, :key, :actor, :origin, :pinned, :tx, :tx)`)
+      origin, pinned, scope_pending, created_tx, updated_tx)
+    VALUES (:id, :type, :scopeId, :category, :layer, :status, :key, :actor, :origin, :pinned, :pending, :tx, :tx)`)
     .run({ id, type: scope.type, scopeId: scope.id, category, layer, status, key: semanticKey, actor, origin,
-      pinned: origin === 'user' && layer === 'L0' ? 1 : 0, tx });
+      pinned: (pinned ?? (origin === 'user' && layer === 'L0')) ? 1 : 0, pending: scopePending ? 1 : 0, tx });
   const vid = insertVersion(store, { factId: id, version: 1, content, summary, epistemic, confidence, source, evidence,
     validFromMs: validFromMs ?? at, tx });
   for (const purpose of purposes) {
@@ -294,7 +300,28 @@ export function createMemoryWriter(store, { principal } = {}) {
     }));
   }
 
-  return { principal, ensureOwner, grantRole, revokeRole, grantPurpose, revokePurpose, save, update, remove };
+  /**
+   * Settle a scope-pending candidate: move it to user or project and activate it.
+   * The caller must be able to write both the current and the target scope.
+   */
+  function resolveScope({ factId, scope, idempotencyKey }) {
+    assertScope(scope);
+    return writeTx(store, 'user', ({ tx }) => withIdempotency(store, idempotencyKey, 'resolve_scope', tx, () => {
+      const fact = loadFact(store, factId);
+      if (!fact || fact.status === 'deleted') throw new MemoryConflictError('fact not found', { factId });
+      if (!fact.scope_pending) throw new MemoryConflictError('fact scope is not pending', { factId });
+      requireWrite({ type: fact.scope_type, id: fact.scope_id });
+      requireWrite(scope);
+      sql(store, `UPDATE mem_facts SET scope_type = :type, scope_id = :scopeId, scope_pending = 0, status = 'active',
+        revision = revision + 1, updated_tx = :tx WHERE fact_id = :id`).run({ type: scope.type, scopeId: scope.id, tx, id: fact.fact_id });
+      const vid = Number(sql(store, 'SELECT vid FROM mem_versions WHERE fact_id = :id AND tx_to IS NULL ORDER BY vid DESC LIMIT 1')
+        .get({ id: fact.fact_id })?.vid || 0) || null;
+      appendEvent(store, { kind: 'verify', factId: fact.fact_id, vid, origin: 'user', tx });
+      return { factId: fact.fact_id, scope, revision: Number(fact.revision) + 1 };
+    }));
+  }
+
+  return { principal, ensureOwner, grantRole, revokeRole, grantPurpose, revokePurpose, save, update, remove, resolveScope };
 }
 
 /**

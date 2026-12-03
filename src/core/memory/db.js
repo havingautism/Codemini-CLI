@@ -2,26 +2,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MEMORY_DDL, MEMORY_SCHEMA_VERSION } from './schema.js';
-import { installVectorFunctions } from './vector.js';
 
 /**
  * Open the memory database. One file is the single authoritative source.
  * `now` is injectable so tests can drive valid/transaction time.
  */
-export function openMemoryDatabase(filePath = ':memory:', { now = () => Date.now(), vectorExtension = 'auto', vectorExtensionPath = '' } = {}) {
+export function openMemoryDatabase(filePath = ':memory:', { now = () => Date.now() } = {}) {
   if (filePath !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true });
-  const db = new DatabaseSync(filePath, { allowExtension: true });
+  const db = new DatabaseSync(filePath);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
   `);
-  const vector = installVectorFunctions(db, { mode: vectorExtension, extensionPath: vectorExtensionPath });
   db.exec(MEMORY_DDL);
+  upgradeSchema(db);
   db.prepare(`INSERT INTO mem_meta(key, value) VALUES ('schema_version', ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(MEMORY_SCHEMA_VERSION));
-  return { db, now, vector, filePath };
+  return { db, now, filePath };
+}
+
+/** In-place upgrades for files created by earlier prototype builds. */
+function upgradeSchema(db) {
+  const factColumns = new Set(db.prepare('PRAGMA table_info(mem_facts)').all().map((column) => column.name));
+  if (!factColumns.has('scope_pending')) db.exec('ALTER TABLE mem_facts ADD COLUMN scope_pending INTEGER NOT NULL DEFAULT 0');
+  const indexColumns = new Set(db.prepare('PRAGMA table_info(mem_index_state)').all().map((column) => column.name));
+  if (indexColumns.has('vec_model')) db.exec('ALTER TABLE mem_index_state DROP COLUMN vec_model');
+  db.exec('DROP TABLE IF EXISTS mem_vectors');
 }
 
 /** Serialized write transaction that also allocates a transaction-time id. */

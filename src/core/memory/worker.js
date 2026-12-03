@@ -3,14 +3,13 @@
 // provenance kept in mem_lineage, and no feedback loops (dreaming stages never
 // emit the add/update events that schedule dreaming).
 //
-// Every job is split into an async prepare (LLM/embedding, outside any
+// Every job is split into an async prepare (LLM calls, outside any
 // transaction) and a sync commit that re-verifies version, deletion and
 // authorization against the latest state before writing.
 
 import { admitCandidates } from './admission.js';
 import { freshRead, sql, writeTx } from './db.js';
 import { contentHash } from './text.js';
-import { encodeVector } from './vector.js';
 import { appendEvent, insertFact, isTombstonedContent, scopeHasPurpose } from './writer.js';
 
 const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect']);
@@ -39,7 +38,7 @@ function parseScope(value) {
 }
 
 function currentVersionRow(store, vid) {
-  return sql(store, `SELECT v.*, f.status, f.scope_type, f.scope_id, f.layer FROM mem_versions v
+  return sql(store, `SELECT v.*, f.status, f.scope_type, f.scope_id, f.layer, f.scope_pending FROM mem_versions v
     JOIN mem_facts f ON f.fact_id = v.fact_id WHERE v.vid = :vid`).get({ vid });
 }
 
@@ -48,20 +47,18 @@ function isLive(row) {
 }
 
 function deindexVid(store, vid) {
-  const state = sql(store, 'SELECT fts, vec_model FROM mem_index_state WHERE vid = :vid').get({ vid });
+  const state = sql(store, 'SELECT fts FROM mem_index_state WHERE vid = :vid').get({ vid });
   if (!state) return false;
   if (state.fts) {
     const row = sql(store, 'SELECT search_text FROM mem_versions WHERE vid = :vid').get({ vid });
     sql(store, "INSERT INTO mem_fts(mem_fts, rowid, search_text) VALUES ('delete', :vid, :text)")
       .run({ vid, text: row?.search_text || '' });
   }
-  sql(store, 'DELETE FROM mem_vectors WHERE vid = :vid').run({ vid });
   sql(store, 'DELETE FROM mem_index_state WHERE vid = :vid').run({ vid });
   return true;
 }
 
 export function createMemoryWorker(store, {
-  embedder = null,
   extractor = null,
   reviewer = null,
   backoffMs = (attempt) => Math.min(60_000, 500 * 2 ** attempt),
@@ -108,12 +105,20 @@ export function createMemoryWorker(store, {
     });
   }
 
-  /** Session extraction: allowed only while the scope grants cross-session use. */
-  function enqueueExtraction({ sessionId, scope, records }) {
+  /**
+   * Session extraction into the user and/or project scope. Admission picks the
+   * scope per candidate; a scope that does not grant cross_session use is
+   * simply not offered.
+   */
+  function enqueueExtraction({ sessionId, scopes = {}, records }) {
     return writeTx(store, 'worker', ({ tx }) => {
-      if (!scopeHasPurpose(store, scope, 'cross_session')) return { queued: false, reason: 'not_authorized' };
+      const offered = {};
+      for (const name of ['user', 'project']) {
+        if (scopes[name] && scopeHasPurpose(store, scopes[name], 'cross_session')) offered[name] = scopeKey(scopes[name]);
+      }
+      if (!Object.keys(offered).length) return { queued: false, reason: 'not_authorized' };
       const key = `extract:${sessionId}:${contentHash(JSON.stringify(records || []))}`;
-      const queued = enqueue(store, { kind: 'extract', dedupeKey: key, payload: { sessionId, scope: scopeKey(scope), records }, origin: 'worker', tx });
+      const queued = enqueue(store, { kind: 'extract', dedupeKey: key, payload: { sessionId, scopes: offered, records }, origin: 'worker', tx });
       return { queued: queued > 0, dedupeKey: key };
     });
   }
@@ -133,27 +138,15 @@ export function createMemoryWorker(store, {
 
   const handlers = {
     index: {
-      async prepare(job) {
-        const row = freshRead(store, () => currentVersionRow(store, job.vid));
-        if (!isLive(row) || !embedder) return { vector: null };
-        return { vector: await embedder.embed(`${row.summary} ${row.content}`) };
-      },
-      commit(job, prepared) {
+      async prepare() { return {}; },
+      commit(job) {
         const row = currentVersionRow(store, job.vid);
         if (!isLive(row)) { deindexVid(store, job.vid); return { skipped: 'stale' }; }
-        const state = sql(store, 'SELECT fts, vec_model FROM mem_index_state WHERE vid = :vid').get({ vid: job.vid });
-        if (!state?.fts) {
-          sql(store, 'INSERT INTO mem_fts(rowid, search_text) VALUES (:vid, :text)').run({ vid: job.vid, text: row.search_text });
-        }
-        let vecModel = state?.vec_model || null;
-        if (prepared.vector) {
-          sql(store, `INSERT INTO mem_vectors(vid, model, dim, embedding) VALUES (:vid, :model, :dim, :embedding)
-            ON CONFLICT(vid) DO UPDATE SET model = excluded.model, dim = excluded.dim, embedding = excluded.embedding`)
-            .run({ vid: job.vid, model: embedder.model, dim: prepared.vector.length, embedding: encodeVector(prepared.vector) });
-          vecModel = embedder.model;
-        }
-        sql(store, `INSERT INTO mem_index_state(vid, fts, vec_model) VALUES (:vid, 1, :model)
-          ON CONFLICT(vid) DO UPDATE SET fts = 1, vec_model = excluded.vec_model`).run({ vid: job.vid, model: vecModel });
+        const state = sql(store, 'SELECT fts FROM mem_index_state WHERE vid = :vid').get({ vid: job.vid });
+        if (state?.fts) return { indexed: false, already: true };
+        sql(store, 'INSERT INTO mem_fts(rowid, search_text) VALUES (:vid, :text)').run({ vid: job.vid, text: row.search_text });
+        sql(store, `INSERT INTO mem_index_state(vid, fts) VALUES (:vid, 1)
+          ON CONFLICT(vid) DO UPDATE SET fts = 1`).run({ vid: job.vid });
         return { indexed: true };
       }
     },
@@ -167,13 +160,18 @@ export function createMemoryWorker(store, {
         return { candidates: await extractor(job.payload) };
       },
       commit(job, prepared, { tx, at }) {
-        const scope = parseScope(job.payload.scope);
         // Write-time authorization: a revoke between enqueue and now wins.
-        if (!scopeHasPurpose(store, scope, 'cross_session')) return { skipped: 'not_authorized' };
-        const { admitted, rejected } = admitCandidates(prepared.candidates, { allowedScopes: [scope] });
+        const scopes = {};
+        for (const [name, value] of Object.entries(job.payload.scopes || {})) {
+          const scope = parseScope(value);
+          if (scopeHasPurpose(store, scope, 'cross_session')) scopes[name] = scope;
+        }
+        if (!Object.keys(scopes).length) return { skipped: 'not_authorized' };
+        const { admitted, rejected } = admitCandidates(prepared.candidates, { scopes });
         const written = [];
         const dropped = rejected.map((item) => item.reason);
         for (const candidate of admitted) {
+          const scope = candidate.scope;
           const hash = contentHash(candidate.content);
           if (isTombstonedContent(store, scope, hash)) { dropped.push('tombstoned'); continue; }
           const sources = candidate.evidence.map((item) => item.factId).filter(Boolean);
@@ -191,7 +189,8 @@ export function createMemoryWorker(store, {
           const created = insertFact(store, { tx, at, actor: 'system:memory-worker', origin: 'worker', scope,
             category: candidate.category, layer: 'L1', status: candidate.status, semanticKey: candidate.semanticKey,
             content: candidate.content, summary: candidate.summary, epistemic: candidate.epistemic,
-            confidence: candidate.confidence, source: candidate.source, evidence: candidate.evidence });
+            confidence: candidate.confidence, source: candidate.source, evidence: candidate.evidence,
+            scopePending: candidate.scopePending });
           for (const sourceId of liveSources) {
             sql(store, `INSERT OR IGNORE INTO mem_lineage(derived_fact_id, source_fact_id, relation)
               VALUES (:derived, :source, 'derived')`).run({ derived: created.factId, source: sourceId });
@@ -210,6 +209,8 @@ export function createMemoryWorker(store, {
       commit(job, prepared, { tx }) {
         const row = currentVersionRow(store, job.vid);
         if (!isLive(row) || row.status !== 'candidate') return { skipped: 'stale' };
+        // Unsettled scope: never auto-activate; a human picks user vs project.
+        if (row.scope_pending) return { skipped: 'scope_pending' };
         if (!scopeHasPurpose(store, { type: row.scope_type, id: row.scope_id }, 'consolidation')) return { skipped: 'not_authorized' };
         let evidence = [];
         try { evidence = JSON.parse(row.evidence_json || '[]'); } catch { evidence = []; }

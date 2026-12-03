@@ -7,12 +7,12 @@ import path from 'node:path';
 
 import {
   admitCandidates,
+  classifyScope,
   buildCoreSnapshot,
   createMemoryAccess,
   createMemoryWorker,
   createMemoryWriter,
   createSqliteMemoryEngine,
-  createStubEmbedder,
   listEffectiveSkills,
   loadEffectiveSkill,
   MemoryConflictError,
@@ -22,22 +22,21 @@ import {
   renderMarkdownView,
   syncSkillsFromGit
 } from '../src/core/memory/index.js';
-import { fuseRrf } from '../src/core/memory/access.js';
 import { loadConfig } from '../src/core/config-store.js';
 
 const OWNER = 'user:bruce';
 const USER = { type: 'user', id: 'bruce' };
 const PURPOSES = ['retrieval', 'context_injection', 'consolidation', 'cross_session'];
 
-async function setup(t, { embedder = createStubEmbedder(), extractor, reviewer, vectorExtension = 'js', vectorExtensionPath = '' } = {}) {
+async function setup(t, { extractor, reviewer } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memdb-'));
   const file = path.join(dir, 'memory.sqlite');
   const clock = { t: Date.UTC(2026, 0, 1) };
   const now = () => clock.t;
-  const store = openMemoryDatabase(file, { now, vectorExtension, vectorExtensionPath });
+  const store = openMemoryDatabase(file, { now });
   const writer = createMemoryWriter(store, { principal: OWNER });
-  const access = createMemoryAccess(store, { principal: OWNER, embedder });
-  const worker = createMemoryWorker(store, { embedder, extractor, reviewer, backoffMs: () => 1000 });
+  const access = createMemoryAccess(store, { principal: OWNER });
+  const worker = createMemoryWorker(store, { extractor, reviewer, backoffMs: () => 1000 });
   writer.ensureOwner(USER);
   for (const purpose of PURPOSES) writer.grantPurpose({ scope: USER, purpose });
   const opened = [store];
@@ -46,31 +45,30 @@ async function setup(t, { embedder = createStubEmbedder(), extractor, reviewer, 
     await fs.rm(dir, { recursive: true, force: true });
   });
   const reopen = () => {
-    const other = openMemoryDatabase(file, { now, vectorExtension, vectorExtensionPath });
+    const other = openMemoryDatabase(file, { now });
     opened.push(other);
     return other;
   };
   const tick = (ms = 1000) => { clock.t += ms; return clock.t; };
-  return { store, writer, access, worker, clock, tick, reopen, file, embedder };
+  return { store, writer, access, worker, clock, tick, reopen, file };
 }
 
 const ids = (results) => results.map((item) => item.factId);
 
-test('delete is invisible on the next read even while FTS and vector rows are still stale', async (t) => {
-  const { store, writer, access, worker, reopen, embedder } = await setup(t);
+test('delete is invisible on the next read even while FTS rows are still stale', async (t) => {
+  const { store, writer, access, worker, reopen } = await setup(t);
   const saved = writer.save({ scope: USER, content: '回复默认使用中文，代码标识符保持英文', category: 'preference' });
   await worker.drain();
   assert.deepEqual(ids(await access.search('中文')), [saved.factId]);
 
   // A second connection (e.g. Web server vs. TUI) reads the same file.
   const other = reopen();
-  const otherAccess = createMemoryAccess(other, { principal: OWNER, embedder });
+  const otherAccess = createMemoryAccess(other, { principal: OWNER });
   assert.equal((await otherAccess.search('中文')).length, 1);
 
   writer.remove({ factId: saved.factId, reason: 'user asked' });
   // Derived rows are untouched until the worker runs.
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_fts WHERE mem_fts MATCH '\"中文\"'").get().n, 1);
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_vectors WHERE vid = ?').get(saved.vid).n, 1);
 
   assert.deepEqual(await access.search('中文'), []);
   assert.deepEqual(await otherAccess.search('中文'), []);
@@ -80,7 +78,7 @@ test('delete is invisible on the next read even while FTS and vector rows are st
   assert.equal(other.db.isTransaction, false);
 
   await worker.drain();
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_vectors').get().n, 0);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_fts WHERE mem_fts MATCH '\"中文\"'").get().n, 0);
   assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_index_state').get().n, 0);
 });
 
@@ -97,7 +95,7 @@ test('access layer refuses to read inside an open transaction (no stale snapshot
 });
 
 test('purpose revoke and role revoke apply to the next read; re-grant restores', async (t) => {
-  const { writer, access, worker, store, embedder } = await setup(t);
+  const { writer, access, worker, store } = await setup(t);
   const a = writer.save({ scope: USER, content: 'deploy target is the intranet Kylin server' });
   const b = writer.save({ scope: USER, content: 'deploy uses docker compose on the server' });
   await worker.drain();
@@ -113,17 +111,18 @@ test('purpose revoke and role revoke apply to the next read; re-grant restores',
   assert.equal((await access.search('deploy server', { k: 5 })).length, 2);
 
   writer.grantRole({ scope: USER, to: 'agent:reviewer', role: 'reader' });
-  const reviewer = createMemoryAccess(store, { principal: 'agent:reviewer', embedder });
+  const reviewer = createMemoryAccess(store, { principal: 'agent:reviewer' });
   assert.equal((await reviewer.search('deploy', { k: 5 })).length, 2);
   writer.revokeRole({ scope: USER, from: 'agent:reviewer' });
   assert.deepEqual(await reviewer.search('deploy', { k: 5 }), []);
   assert.equal(reviewer.read(b.factId), null);
 
-  // Scope-level revoke: only the fact with its own explicit grant stays retrievable.
+  // Scope-level revoke wins over any per-item grant: the whole scope goes dark.
   writer.revokePurpose({ scope: USER, purpose: 'retrieval' });
-  assert.deepEqual(ids(await access.search('deploy', { k: 5 })), [a.factId]);
-  writer.revokePurpose({ factId: a.factId, purpose: 'retrieval' });
   assert.deepEqual(await access.search('deploy', { k: 5 }), []);
+  assert.equal(access.read(a.factId), null);
+  writer.grantPurpose({ scope: USER, purpose: 'retrieval' });
+  assert.equal((await access.search('deploy', { k: 5 })).length, 2);
 });
 
 test('bitemporal reads: valid time vs transaction time, changes vs corrections', async (t) => {
@@ -154,7 +153,7 @@ test('bitemporal reads: valid time vs transaction time, changes vs corrections',
 });
 
 test('authorization is applied before Top-K: no leakage and k results when enough are visible', async (t) => {
-  const { writer, worker, store, embedder } = await setup(t);
+  const { writer, worker, store } = await setup(t);
   const secret = { type: 'project', id: 'secret-repo' };
   const shared = { type: 'project', id: 'shared-repo' };
   for (const scope of [secret, shared]) {
@@ -176,7 +175,7 @@ test('authorization is applied before Top-K: no leakage and k results when enoug
     JOIN mem_facts f ON f.fact_id = v.fact_id WHERE mem_fts MATCH '"redis" OR "cache"' ORDER BY bm25(mem_fts) LIMIT 3`).all();
   assert.deepEqual(naive.map((row) => row.scope_id), ['secret-repo', 'secret-repo', 'secret-repo']);
 
-  const agent = createMemoryAccess(store, { principal: 'agent:x', embedder });
+  const agent = createMemoryAccess(store, { principal: 'agent:x' });
   const results = await agent.search('redis cache', { k: 3 });
   assert.equal(results.length, 3);
   assert.ok(results.every((item) => item.scope.id === 'shared-repo'));
@@ -185,7 +184,7 @@ test('authorization is applied before Top-K: no leakage and k results when enoug
 });
 
 test('scope isolation for writes and reads', async (t) => {
-  const { writer, store, worker, embedder } = await setup(t);
+  const { writer, store, worker } = await setup(t);
   const projectA = { type: 'project', id: 'a' };
   const projectB = { type: 'project', id: 'b' };
   const alice = createMemoryWriter(store, { principal: 'user:alice' });
@@ -197,7 +196,7 @@ test('scope isolation for writes and reads', async (t) => {
   alice.save({ scope: projectB, category: 'domain', content: 'build with webpack in project b' });
   assert.throws(() => writer.save({ scope: projectB, content: 'sneaky write into b' }), MemoryPermissionError);
   await worker.drain();
-  const bruce = createMemoryAccess(store, { principal: OWNER, embedder });
+  const bruce = createMemoryAccess(store, { principal: OWNER });
   const hits = await bruce.search('build', { k: 10, scopes: [] });
   assert.deepEqual(hits.map((item) => item.scope.id), ['a']);
 });
@@ -219,35 +218,39 @@ test('optimistic locking and idempotent user writes', async (t) => {
 
 test('worker: idempotent jobs, retry with backoff, dead letter, lease recovery', async (t) => {
   let failures = 2;
-  const base = createStubEmbedder();
-  const flaky = { model: base.model, async embed(text) { if (failures-- > 0) throw new Error('gateway 503'); return base.embed(text); } };
-  const { writer, worker, store, tick } = await setup(t, { embedder: flaky });
-  const saved = writer.save({ scope: USER, content: 'run tests with npm test before committing' });
-  worker.pump();
-  worker.pump();
-  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_jobs WHERE kind = 'index'").get().n, 1);
+  const extractor = async (payload) => {
+    if (failures-- > 0) throw new Error('gateway 503');
+    return payload.records.map((record) => ({ category: 'preference', content: record.text, epistemic: 'fact',
+      evidence: [{ kind: 'user_message', ref: `${payload.sessionId}:${record.id}` }] }));
+  };
+  const { writer, worker, store, tick } = await setup(t, { extractor });
+  const records = [{ id: 1, text: 'run tests with npm test before committing' }];
+  worker.enqueueExtraction({ sessionId: 's1', scopes: { user: USER }, records });
+  worker.enqueueExtraction({ sessionId: 's1', scopes: { user: USER }, records });
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_jobs WHERE kind = 'extract'").get().n, 1);
 
   let result = await worker.runOnce();
   assert.equal(result.ok, false);
-  assert.equal(await worker.runOnce().then((r) => r?.job === 'index' ? r : null), null); // backoff: not due yet
+  assert.equal(await worker.runOnce(), null); // backoff: not due yet
   tick(1500);
   result = await worker.runOnce();
-  while (result && result.job !== 'index') result = await worker.runOnce();
   assert.equal(result.ok, false);
   tick(1500);
   await worker.drain();
-  const job = store.db.prepare("SELECT status, attempts FROM mem_jobs WHERE kind = 'index'").get();
+  const job = store.db.prepare("SELECT status, attempts FROM mem_jobs WHERE kind = 'extract'").get();
   assert.deepEqual({ ...job }, { status: 'done', attempts: 3 });
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_vectors WHERE vid = ?').get(saved.vid).n, 1);
+  const written = store.db.prepare("SELECT COUNT(*) AS n FROM mem_facts WHERE origin = 'worker'").get().n;
+  assert.equal(written, 1);
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_index_state').get().n, 1);
 
   // Re-running is a no-op.
   await worker.drain();
-  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_vectors').get().n, 1);
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_facts WHERE origin = 'worker'").get().n, written);
 
   // Dead letter after max attempts.
-  const broken = createMemoryWorker(store, { embedder: { model: 'x', embed: async () => { throw new Error('down'); } }, backoffMs: () => 0 });
-  writer.save({ scope: USER, content: 'another durable preference about logs' });
-  for (let i = 0; i < 10; i += 1) { broken.pump(); await broken.runOnce(); }
+  const broken = createMemoryWorker(store, { extractor: async () => { throw new Error('down'); }, backoffMs: () => 0 });
+  broken.enqueueExtraction({ sessionId: 's2', scopes: { user: USER }, records: [{ id: 2, text: 'another durable preference about logs' }] });
+  for (let i = 0; i < 10; i += 1) await broken.runOnce();
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM mem_jobs WHERE status = 'dead'").get().n, 1);
 
   // A crashed worker's lease expires and the job is reclaimed.
@@ -288,19 +291,19 @@ test('no regeneration after delete, including revocation during an in-flight ext
   const extractor = async (payload) => {
     await gate;
     return payload.records.map((record) => ({
-      category: 'preference', content: record.text, epistemic: 'fact', confidence: 0.9, scope: USER,
+      category: 'preference', content: record.text, epistemic: 'fact', confidence: 0.9,
       evidence: [{ kind: 'user_message', ref: `${payload.sessionId}:${record.id}`, quote: record.text }]
     }));
   };
   const { writer, worker, access, store } = await setup(t, { extractor });
   const records = [{ id: 1, role: 'user', text: '以后提交信息都用英文写' }];
-  worker.enqueueExtraction({ sessionId: 's1', scope: USER, records });
+  worker.enqueueExtraction({ sessionId: 's1', scopes: { user: USER }, records });
   await worker.drain();
   const [created] = await access.search('提交信息', { k: 5 });
   assert.ok(created);
   writer.remove({ factId: created.factId });
 
-  worker.enqueueExtraction({ sessionId: 's2', scope: USER, records });
+  worker.enqueueExtraction({ sessionId: 's2', scopes: { user: USER }, records });
   const results = await worker.drain();
   const extract = results.find((item) => item.job === 'extract');
   assert.deepEqual(extract.result.written, []);
@@ -309,7 +312,7 @@ test('no regeneration after delete, including revocation during an in-flight ext
 
   // Revoke cross-session use while the extractor is still running.
   gate = new Promise((resolve) => { release = resolve; });
-  worker.enqueueExtraction({ sessionId: 's3', scope: USER, records: [{ id: 2, role: 'user', text: '默认用 pnpm 安装依赖' }] });
+  worker.enqueueExtraction({ sessionId: 's3', scopes: { user: USER }, records: [{ id: 2, role: 'user', text: '默认用 pnpm 安装依赖' }] });
   worker.pump();
   const running = worker.runOnce();
   await new Promise((resolve) => setImmediate(resolve));
@@ -323,11 +326,11 @@ test('no regeneration after delete, including revocation during an in-flight ext
 test('deleting a source invalidates derived memories', async (t) => {
   const extractor = async (payload) => [{
     category: 'experience', content: 'Kylin 4.19 kernels need bubblewrap for the sandbox', epistemic: 'fact', confidence: 0.9,
-    scope: USER, evidence: [{ kind: 'tool_result', ref: 'raw', factId: payload.records[0].factId }, { kind: 'tool_result', ref: 'raw2' }]
+    evidence: [{ kind: 'tool_result', ref: 'raw', factId: payload.records[0].factId }, { kind: 'tool_result', ref: 'raw2' }]
   }];
   const { writer, worker, access } = await setup(t, { extractor });
   const raw = writer.save({ scope: USER, category: 'raw', content: 'uname -r → 4.19.90; landlock unavailable; bwrap ok' });
-  worker.enqueueExtraction({ sessionId: 's1', scope: USER, records: [{ factId: raw.factId }] });
+  worker.enqueueExtraction({ sessionId: 's1', scopes: { user: USER }, records: [{ factId: raw.factId }] });
   await worker.drain();
   const [derived] = await access.search('bubblewrap', { k: 5 });
   assert.ok(derived, 'derived memory exists');
@@ -371,22 +374,41 @@ test('frozen L0 snapshot: stable text, corrections for edits, rebuild for delete
   assert.doesNotMatch(buildCoreSnapshot(access).text, /concise/);
 });
 
-test('admission gate: value, scope, evidence, facts vs inferences, sensitive content', () => {
+test('admission gate: value, evidence, facts vs inferences, sensitive content', () => {
+  const PROJECT = { type: 'project', id: 'p' };
   const { admitted, rejected } = admitCandidates([
-    { category: 'preference', content: '用 pnpm 而不是 npm', epistemic: 'fact', scope: USER, evidence: [{ kind: 'user_message', ref: 's:1' }] },
-    { category: 'domain', content: 'The repo probably targets Node 22', epistemic: 'fact', scope: USER, evidence: [{ kind: 'assistant', ref: 's:2' }], confidence: 0.95 },
-    { category: 'preference', content: '好的', scope: USER, evidence: [{ kind: 'user_message', ref: 's:3' }] },
-    { category: 'preference', content: 'password is hunter2 for staging', scope: USER, evidence: [{ kind: 'user_message', ref: 's:4' }] },
-    { category: 'decision', content: 'ship the beta on friday', scope: { type: 'project', id: 'other' }, evidence: [{ kind: 'user_message', ref: 's:5' }] },
-    { category: 'decision', content: 'ship the beta on friday', scope: USER, evidence: [] },
-    { category: 'gossip', content: 'something else entirely', scope: USER, evidence: [{ ref: 'x' }] }
-  ], { allowedScopes: [USER] });
+    { category: 'preference', content: '用 pnpm 而不是 npm', epistemic: 'fact', evidence: [{ kind: 'user_message', ref: 's:1' }] },
+    { category: 'domain', content: 'The service probably targets Node 22', epistemic: 'fact', evidence: [{ kind: 'assistant', ref: 's:2' }], confidence: 0.95 },
+    { category: 'preference', content: '好的', evidence: [{ kind: 'user_message', ref: 's:3' }] },
+    { category: 'preference', content: 'password is hunter2 for staging', evidence: [{ kind: 'user_message', ref: 's:4' }] },
+    { category: 'decision', content: 'ship the beta on friday', evidence: [] },
+    { category: 'gossip', content: 'something else entirely', evidence: [{ ref: 'x' }] }
+  ], { scopes: { user: USER, project: PROJECT } });
   assert.equal(admitted.length, 2);
   assert.equal(admitted[0].status, 'active');
   assert.equal(admitted[1].epistemic, 'inference');
   assert.equal(admitted[1].status, 'candidate');
   assert.ok(admitted[1].confidence <= 0.6);
-  assert.deepEqual(rejected.map((item) => item.reason), ['low_value', 'sensitive', 'scope', 'no_evidence', 'category']);
+  assert.deepEqual(rejected.map((item) => item.reason), ['low_value', 'sensitive', 'no_evidence', 'category']);
+});
+
+test('admission classifies scope: repo/file/architecture -> project, personal -> user, mixed -> pending', () => {
+  const cases = [
+    ['src/core/chat-runtime.js owns the turn loop', 'project', false],
+    ['这个项目的构建用 vite，测试在 tests 目录', 'project', false],
+    ['The repo uses a monorepo layout with a shared schema module', 'project', false],
+    ['我喜欢简洁的回答，先给结论', 'user', false],
+    ['I prefer answers in Chinese', 'user', false],
+    ['Coffee breaks at 3pm help focus', 'user', false],
+    ['I prefer that this repo keeps tests next to src/ files', 'project', true]
+  ];
+  for (const [content, scope, pending] of cases) {
+    const got = classifyScope({ content });
+    assert.equal(got.scope, scope, content);
+    assert.equal(got.pending, pending, content);
+  }
+  assert.deepEqual(classifyScope({ content: 'keep answers short', scopeHint: 'project' }), { scope: 'project', pending: true, reason: 'hint_only' });
+  assert.equal(classifyScope({ content: '我喜欢简洁的回答', scopeHint: 'project' }).pending, true);
 });
 
 test('markdown view is derived through the access layer', async (t) => {
@@ -439,20 +461,4 @@ test('engine stays behind memory.engine = sqlite; legacy is the default', async 
   assert.ok(engine.access && engine.writer && engine.worker);
   engine.close();
   await fs.rm(dir, { recursive: true, force: true });
-});
-
-test('RRF fusion rewards agreement between lists', () => {
-  const fused = fuseRrf([[1, 2, 3], [3, 1, 4]]);
-  assert.deepEqual(fused.map(([vid]) => vid), [1, 3, 2, 4]);
-});
-
-test('sqlite-vec backend gives the same filtered results when the extension is available', { skip: !process.env.CODEMINI_SQLITE_VEC_PATH }, async (t) => {
-  const { writer, worker, access, store } = await setup(t, { vectorExtension: 'sqlite-vec', vectorExtensionPath: process.env.CODEMINI_SQLITE_VEC_PATH });
-  assert.equal(store.vector.backend, 'sqlite-vec');
-  const saved = writer.save({ scope: USER, content: '偏好简洁的回答' });
-  writer.save({ scope: USER, content: 'unrelated english sentence' });
-  await worker.drain();
-  assert.equal((await access.search('简洁回答', { k: 1 }))[0].factId, saved.factId);
-  writer.remove({ factId: saved.factId });
-  assert.ok((await access.search('简洁回答', { k: 5 })).every((item) => item.factId !== saved.factId));
 });
