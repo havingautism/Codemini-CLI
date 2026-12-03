@@ -4,6 +4,7 @@ import {
   listMemories,
   listInbox,
   archiveEntry,
+  isForgottenMemory,
   promoteMemory
 } from './memory-store.js';
 import { writeDreamAuditReport } from './dream-audit.js';
@@ -219,6 +220,20 @@ export async function runDreamConsolidation({
     listMemories({ scope: 'project', workspaceRoot })
   ]);
   const projectMemoryCache = new Map([[String(workspaceRoot), projectMemories]]);
+  const isForgottenEntry = (entry, scope) => {
+    const normalized = normalizeMemoryScope(scope || 'project', { fallback: 'project' });
+    try {
+      return isForgottenMemory({
+        scope: normalized,
+        workspaceRoot: normalized === 'project' ? String(entry.projectDir || workspaceRoot) : workspaceRoot,
+        content: entry.details,
+        summary: entry.summary,
+        semanticKey: entry.semanticKey
+      });
+    } catch {
+      return false;
+    }
+  };
   const knownForEntry = async (entry) => {
     const entryScope = normalizeMemoryScope(entry?.scope, { fallback: 'project' });
     if (entryScope === 'user') return userMemories;
@@ -270,6 +285,12 @@ export async function runDreamConsolidation({
       continue;
     }
 
+    if (isForgottenEntry(entry, entry.scope)) {
+      if (!dryRun) await archiveEntry(entry, 'previously-forgotten', 'The user forgot this memory');
+      rejections.push({ summary: entry.summary, reason: 'previously-forgotten' });
+      continue;
+    }
+
     candidates.push(entry);
   }
 
@@ -309,6 +330,12 @@ export async function runDreamConsolidation({
         type: evaluation.kind || entry.type || 'observation',
         family: evaluation.family || entry.family
       };
+
+      if (isForgottenEntry(enrichedEntry, promoteScope)) {
+        if (!dryRun) await archiveEntry(entry, 'previously-forgotten', 'The user forgot this memory');
+        rejections.push({ summary: entry.summary, reason: 'previously-forgotten' });
+        continue;
+      }
 
       if (!dryRun) {
         try {

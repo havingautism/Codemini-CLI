@@ -441,11 +441,43 @@ export function rememberMemory(args = {}) {
   ));
 }
 
+// Forgetting leaves a tombstone so Dream does not re-promote the same fact
+// from a pending inbox entry or a later capture of the same conversation.
+function forgottenKeys({ content, details, summary, semanticKey } = {}) {
+  const norm = (value) => normalizeMemoryText(value).toLowerCase();
+  const keys = [];
+  if (norm(semanticKey)) keys.push(`key:${norm(semanticKey)}`);
+  if (norm(summary)) keys.push(`summary:${norm(summary)}`);
+  const body = norm(content ?? details);
+  if (body) keys.push(`body:${sha256(body)}`);
+  return keys;
+}
+
+function ensureForgottenTable(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS memory_tombstones (key TEXT PRIMARY KEY, created_at TEXT NOT NULL)');
+}
+
+function recordForgotten(db, item) {
+  ensureForgottenTable(db);
+  const insert = db.prepare('INSERT OR IGNORE INTO memory_tombstones (key, created_at) VALUES (?, ?)');
+  const now = new Date().toISOString();
+  for (const key of forgottenKeys(item)) insert.run(key, now);
+}
+
+export function isForgottenMemory({ scope, workspaceRoot = process.cwd(), ...item }) {
+  const db = dbForScope(ensureScope(scope), workspaceRoot);
+  ensureForgottenTable(db);
+  const lookup = db.prepare('SELECT 1 FROM memory_tombstones WHERE key = ?');
+  return forgottenKeys(item).some((key) => Boolean(lookup.get(key)));
+}
+
 async function forgetMemoryUnlocked({ scope, id, workspaceRoot = process.cwd() }) {
   const normalizedScope = ensureScope(scope);
   await ensurePersistentMemoryImported({ workspaceRoot, scope: normalizedScope });
   const db = dbForScope(normalizedScope, workspaceRoot);
+  const forgotten = listMemoriesFromDb(db).find((item) => item.id === id);
   const removed = deleteMemory(db, id);
+  if (removed && forgotten) recordForgotten(db, forgotten);
   if (removed) {
     incrementMemoryMetric({ name: 'invalidated_memory_count', scope: normalizedScope, workspaceRoot });
   }

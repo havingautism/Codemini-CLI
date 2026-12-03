@@ -56,3 +56,18 @@ test('an inbox entry is not "already known" just because its summary is a substr
   });
 });
 
+
+test('Dream does not re-promote a memory the user forgot', async () => {
+  const { forgetMemory } = await import('../src/core/memory-store.js');
+  await withMemoryEnv(async (dir) => {
+    const saved = await rememberMemory({ scope: 'project', kind: 'convention', content: 'Deploy with the blue-green script', summary: 'blue-green deploy', semanticKey: 'deploy-method', workspaceRoot: dir });
+    await captureToInbox({ scope: 'project', type: 'convention', summary: 'blue-green deploy', details: 'Deploy with the blue-green script', semanticKey: 'deploy-method', projectDir: dir });
+    await forgetMemory({ scope: 'project', id: saved.id, workspaceRoot: dir });
+    const report = await withModel((body) => (isInboxEval(body)
+      ? JSON.stringify({ results: idsIn(body).map((id) => ({ id, action: 'keep', scope: 'project', kind: 'convention', content: 'Deploy using the blue-green script.', summary: 'blue-green deploy' })) })
+      : noMaintenance), (config) => runDreamConsolidation({ workspaceRoot: dir, writeAudit: false, config }));
+    assert.deepEqual(await listMemories({ scope: 'project', workspaceRoot: dir }), []);
+    assert.ok(report.rejections.some((item) => item.reason === 'previously-forgotten'));
+    assert.equal((await listInbox({})).length, 0, 'entry archived, not retried forever');
+  });
+});
