@@ -5,7 +5,7 @@
 // re-validated against the latest state every turn (planSnapshotRefresh).
 
 import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, resolveMemoryEngine } from './index.js';
-import { buildCoreSnapshot, planSnapshotRefresh } from './core-snapshot.js';
+import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snapshot.js';
 import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates } from './prompts.js';
 import { contentHash } from './text.js';
 
@@ -108,12 +108,12 @@ export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
   let used = 0;
   for (const hit of hits.slice(0, k)) {
     if (top > 0 && Number(hit.score) < top * 0.35) break;
-    const line = `- [${hit.factId}] (${hit.scope?.type || hit.scopeType || ''}) ${String(hit.content).replace(/\s+/g, ' ').trim()}`;
+    const line = `- [${hit.factId}] ${scopeLabel(hit)}${String(hit.content).replace(/\s+/g, ' ').trim()}`;
     if (used + line.length > maxChars) break;
     lines.push(line);
     used += line.length;
   }
-  return lines.length ? ['<retrieved_memory>', 'Stored memories that may be relevant (cite the id if you use one):', ...lines, '</retrieved_memory>'].join('\n') : '';
+  return lines.length ? ['<retrieved_memory>', 'Stored memories that may be relevant (cite the id if you use one). Personal entries apply in every project; a this-project entry wins when they conflict:', ...lines, '</retrieved_memory>'].join('\n') : '';
 }
 
 const draining = new WeakMap();

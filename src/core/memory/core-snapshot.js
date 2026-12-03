@@ -8,9 +8,17 @@
 import { createHash } from 'node:crypto';
 import { estimateMemoryTokens } from '../memory-token-budget.js';
 
+/** Scope tells the model where a fact applies; a bare fact from another repo's context reads as local. */
+export function scopeLabel(item) {
+  const type = item?.scope?.type || item?.scopeType || '';
+  if (type === 'user') return '(personal, all projects) ';
+  if (type === 'project') return '(this project) ';
+  return '';
+}
+
 function line(item) {
   const text = item.summary && item.summary !== item.content ? `${item.summary}: ${item.content}` : item.content;
-  return `- [${item.factId}] ${text.replace(/\s+/g, ' ').trim()}`;
+  return `- [${item.factId}] ${scopeLabel(item)}${text.replace(/\s+/g, ' ').trim()}`;
 }
 
 export function buildCoreSnapshot(access, { scopes = [], maxTokens = 600 } = {}) {

@@ -407,7 +407,7 @@ test('sqlite engine: relevant L1 memory is recalled into the turn tail every tur
 
       await runtime.submitMessage({ text: 'How do I run the unit tests?' });
       const first = systemOf(bodies.at(-1));
-      assert.match(lastUser(bodies.at(-1)), /retrieved_memory[\s\S]*pnpm test:unit/);
+      assert.match(lastUser(bodies.at(-1)), /retrieved_memory[\s\S]*\(this project\) Unit tests run with `pnpm test:unit`/);
       assert.doesNotMatch(lastUser(bodies.at(-1)), /Captain/, 'L0 facts are not repeated in the tail');
 
       engine.writer.revokePurpose({ scope: engine.scopes.project, purpose: 'retrieval' });

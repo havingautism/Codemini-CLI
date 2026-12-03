@@ -206,3 +206,14 @@ test('admission: no facts about the assistant or the memory system; experience n
   assert.equal(admitted.length, 2);
   assert.equal(admitted[1].status, 'active');
 });
+
+test('core and recalled memory lines say where a fact applies', async (t) => {
+  const { buildCoreSnapshot } = await import('../src/core/memory/core-snapshot.js');
+  const { writer, access, worker } = await setup(t);
+  writer.save({ scope: USER, layer: 'L0', content: 'Prefers 4-space indentation in own code.' });
+  writer.save({ scope: PROJECT, layer: 'L0', content: 'This repo uses 2-space indentation.' });
+  await worker.drain();
+  const { text } = buildCoreSnapshot(access, {});
+  assert.match(text, /\(personal, all projects\) Prefers 4-space/);
+  assert.match(text, /\(this project\) This repo uses 2-space/);
+});
