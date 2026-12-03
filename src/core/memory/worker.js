@@ -37,8 +37,20 @@ function parseScope(value) {
   return { type: value.slice(0, index), id: value.slice(index + 1) };
 }
 
+// BM25 has no synonyms (no vectors by design): index each fact's kind and
+// scope as words too, so "my personal preferences" or "what did we decide"
+// reach facts that never use those words.
+const FACET_WORDS = {
+  preference: 'preference preferences prefer prefers like style habit 偏好 习惯',
+  decision: 'decision decisions decided decide chose choice 决定 决策',
+  domain: 'fact facts convention conventions setup 约定 事实',
+  experience: 'experience lesson lessons learned pitfall 经验 教训',
+  'scope:user': 'personal my me user 个人 我',
+  'scope:project': 'project repo repository codebase 项目 仓库'
+};
+
 function currentVersionRow(store, vid) {
-  return sql(store, `SELECT v.*, f.status, f.scope_type, f.scope_id, f.layer, f.scope_pending FROM mem_versions v
+  return sql(store, `SELECT v.*, f.status, f.scope_type, f.scope_id, f.layer, f.scope_pending, f.category FROM mem_versions v
     JOIN mem_facts f ON f.fact_id = v.fact_id WHERE v.vid = :vid`).get({ vid });
 }
 
@@ -199,7 +211,8 @@ export function createMemoryWorker(store, {
         if (!isLive(row)) { deindexVid(store, job.vid); return { skipped: 'stale' }; }
         const state = sql(store, 'SELECT fts FROM mem_index_state WHERE vid = :vid').get({ vid: job.vid });
         if (state?.fts) return { indexed: false, already: true };
-        sql(store, 'INSERT INTO mem_fts(rowid, search_text) VALUES (:vid, :text)').run({ vid: job.vid, text: row.search_text });
+        sql(store, 'INSERT INTO mem_fts(rowid, search_text) VALUES (:vid, :text)')
+          .run({ vid: job.vid, text: `${row.search_text} ${FACET_WORDS[row.category] || ''} ${FACET_WORDS[`scope:${row.scope_type}`] || ''}` });
         sql(store, `INSERT INTO mem_index_state(vid, fts) VALUES (:vid, 1)
           ON CONFLICT(vid) DO UPDATE SET fts = 1`).run({ vid: job.vid });
         return { indexed: true };

@@ -182,3 +182,12 @@ test('a confirmation alone wakes promotion: a twice-stated preference reaches L0
   assert.equal(layer().confirm_count, 2);
   assert.equal(layer().layer, 'L0');
 });
+
+test('category-level questions find facts by kind and scope ("my personal preferences")', async (t) => {
+  const { writer, access, worker } = await setup(t);
+  const pref = writer.save({ scope: USER, category: 'preference', content: 'Uses 4-space indentation in own code.' });
+  const decision = writer.save({ scope: PROJECT, category: 'decision', content: 'Adopted bun as the test runner.' });
+  await worker.drain();
+  assert.ok(access.search('personal coding preferences', { k: 5 }).some((hit) => hit.factId === pref.factId));
+  assert.ok(access.search('what did we decide for this project', { k: 5 }).some((hit) => hit.factId === decision.factId));
+});
