@@ -12,7 +12,32 @@ import { evaluateInboxBatch, evaluateMemoryMaintenance } from './dream-evaluator
 import { chooseMemoryLifecycle, normalizeMemoryScope } from './memory-policy.js';
 import { incrementMemoryMetric } from './memory-metrics.js';
 
+import { randomUUID } from 'node:crypto';
+import { getGlobalDatabase } from './sqlite-database.js';
+
 let dreamConsolidationRunning = false;
+const DREAM_LEASE_MS = 30 * 60_000;
+
+// The in-process flag does not stop the Web server and a TUI (or two TUIs)
+// from consolidating the same buckets at once. A lease row in the shared
+// global DB does; an expired lease (crashed holder) can be taken over.
+function acquireDreamLease() {
+  const owner = `${process.pid}:${randomUUID()}`;
+  try {
+    const db = getGlobalDatabase();
+    db.exec('CREATE TABLE IF NOT EXISTS dream_lease (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL)');
+    const now = Date.now();
+    const result = db.prepare(`INSERT INTO dream_lease (name, owner, expires_at) VALUES ('dream', ?, ?)
+      ON CONFLICT(name) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at
+      WHERE dream_lease.expires_at < ?`).run(owner, now + DREAM_LEASE_MS, now);
+    if (Number(result.changes) === 0) return null;
+    return () => {
+      try { db.prepare("DELETE FROM dream_lease WHERE name = 'dream' AND owner = ?").run(owner); } catch { /* expires */ }
+    };
+  } catch {
+    return () => {}; // no shared DB: fall back to the in-process flag
+  }
+}
 
 function normalizeText(value) {
   return String(value || '').trim().toLowerCase();
@@ -195,7 +220,8 @@ export async function runDreamConsolidation({
   config = {},
   writeAudit = true
 } = {}) {
-  if (dreamConsolidationRunning) {
+  const releaseLease = dreamConsolidationRunning ? null : acquireDreamLease();
+  if (dreamConsolidationRunning || !releaseLease) {
     return {
       ok: true,
       skipped: true,
@@ -388,5 +414,6 @@ export async function runDreamConsolidation({
   return { ok: true, dryRun, ...report };
   } finally {
     dreamConsolidationRunning = false;
+    releaseLease();
   }
 }

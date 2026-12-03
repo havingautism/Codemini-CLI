@@ -84,3 +84,22 @@ test('Dream skips a maintenance action whose source changed while the model ran'
     assert.ok(!items.some((item) => item.id === 'stale'), 'unrelated archive still applies');
   });
 });
+
+test('Dream holds a cross-process lease: a run in another process blocks this one until it expires', async () => {
+  const { runDreamConsolidation } = await import('../src/core/dream-consolidate.js');
+  const { getGlobalDatabase } = await import('../src/core/sqlite-database.js');
+  const { withMemoryEnv: env } = await import('./helpers/memory-env.js');
+  await env(async () => {
+    const db = getGlobalDatabase();
+    db.exec('CREATE TABLE IF NOT EXISTS dream_lease (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL)');
+    db.prepare('INSERT OR REPLACE INTO dream_lease VALUES (?, ?, ?)').run('dream', 'pid:other', Date.now() + 60_000);
+    const blocked = await runDreamConsolidation({ writeAudit: false });
+    assert.equal(blocked.skipped, true);
+    assert.equal(blocked.reason, 'dream-already-running');
+
+    db.prepare('UPDATE dream_lease SET expires_at = ?').run(Date.now() - 1); // crashed holder
+    const ran = await runDreamConsolidation({ writeAudit: false });
+    assert.notEqual(ran.skipped, true);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM dream_lease').get().n, 0, 'lease released after the run');
+  });
+});
