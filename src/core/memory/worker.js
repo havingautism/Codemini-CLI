@@ -9,8 +9,8 @@
 
 import { admitCandidates } from './admission.js';
 import { freshRead, sql, writeTx } from './db.js';
-import { contentHash } from './text.js';
-import { appendEvent, insertFact, isTombstonedAnywhere, recordConfirmations, scopeHasPurpose } from './writer.js';
+import { contentHash, toFtsQuery } from './text.js';
+import { appendEvent, insertFact, insertVersion, isTombstonedAnywhere, recordConfirmations, scopeHasPurpose } from './writer.js';
 
 const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect']);
 
@@ -56,6 +56,55 @@ function deindexVid(store, vid) {
   }
   sql(store, 'DELETE FROM mem_index_state WHERE vid = :vid').run({ vid });
   return true;
+}
+
+/** Stored L0/L1 facts in the offered scopes that look related to the session (BM25, consolidation purpose). */
+function relatedFacts(store, payload, limit = 12) {
+  const scopes = Object.values(payload?.scopes || {}).map(parseScope)
+    .filter((scope) => scope && scopeHasPurpose(store, scope, 'consolidation'));
+  const text = (payload?.records || []).filter((record) => record.role !== 'assistant')
+    .map((record) => record.text).join(' ').slice(0, 4000);
+  const match = toFtsQuery(text);
+  if (!scopes.length || !match) return [];
+  const params = { match, limit };
+  const clauses = scopes.map((scope, index) => {
+    params[`t${index}`] = scope.type; params[`i${index}`] = String(scope.id);
+    return `(f.scope_type = :t${index} AND f.scope_id = :i${index})`;
+  });
+  return sql(store, `SELECT f.fact_id AS id, f.scope_type AS scope, v.content FROM mem_fts
+    JOIN mem_versions v ON v.vid = mem_fts.rowid AND v.tx_to IS NULL JOIN mem_facts f ON f.fact_id = v.fact_id
+    WHERE mem_fts MATCH :match AND f.status IN ('active','candidate') AND f.layer IN ('L0','L1') AND (${clauses.join(' OR ')})
+    ORDER BY bm25(mem_fts) LIMIT :limit`).all(params).map((row) => ({ ...row }));
+}
+
+/** Re-check at commit: the linked fact must still be live and inside an offered scope. */
+function liveLinkTarget(store, factId, scopes) {
+  const row = sql(store, `SELECT f.*, v.vid, v.content_hash, v.valid_from_ms FROM mem_facts f
+    JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
+    WHERE f.fact_id = :id AND f.status IN ('active','candidate') AND f.layer IN ('L0','L1')`).get({ id: factId });
+  if (!row) return null;
+  return scopes.some((scope) => scope.type === row.scope_type && String(scope.id) === String(row.scope_id)) ? row : null;
+}
+
+/** Worker-side supersede: the old version stays in history, valid until now. */
+function reviseFact(store, { fact, candidate, tx, at }) {
+  sql(store, 'UPDATE mem_versions SET tx_to = :tx WHERE vid = :vid').run({ tx, vid: fact.vid });
+  if (Number(fact.valid_from_ms) < at) {
+    sql(store, `INSERT INTO mem_versions(fact_id, version, content, summary, search_text, epistemic, confidence,
+        source_kind, source_ref, evidence_json, content_hash, valid_from_ms, valid_to_ms, tx_from, supersedes_vid)
+      SELECT fact_id, version, content, summary, search_text, epistemic, confidence, source_kind, source_ref,
+        evidence_json, content_hash, valid_from_ms, :validTo, :tx, supersedes_vid FROM mem_versions WHERE vid = :vid`)
+      .run({ validTo: at, tx, vid: fact.vid });
+  }
+  const version = Number(fact.current_version) + 1;
+  const vid = insertVersion(store, { factId: fact.fact_id, version, content: candidate.content, summary: candidate.summary,
+    epistemic: candidate.epistemic, confidence: candidate.confidence, source: candidate.source, evidence: candidate.evidence,
+    validFromMs: at, tx, supersedesVid: fact.vid });
+  sql(store, `UPDATE mem_facts SET revision = revision + 1, current_version = :version, updated_tx = :tx,
+    semantic_key = CASE WHEN semantic_key = '' THEN :key ELSE semantic_key END WHERE fact_id = :id`)
+    .run({ version, tx, id: fact.fact_id, key: candidate.semanticKey || '' });
+  appendEvent(store, { kind: 'supersede', factId: fact.fact_id, vid: fact.vid, origin: 'worker', tx });
+  appendEvent(store, { kind: 'update', factId: fact.fact_id, vid, origin: 'worker', tx });
 }
 
 export function createMemoryWorker(store, {
@@ -157,7 +206,10 @@ export function createMemoryWorker(store, {
     extract: {
       async prepare(job) {
         if (typeof extractor !== 'function') return { candidates: [] };
-        return { candidates: await extractor(job.payload) };
+        // Show the extractor what is already stored, so restatements become
+        // confirmations and changes become new versions instead of duplicates.
+        const known = freshRead(store, () => relatedFacts(store, job.payload));
+        return { candidates: await extractor({ ...job.payload, known }) };
       },
       commit(job, prepared, { tx, at }) {
         // Write-time authorization: a revoke between enqueue and now wins.
@@ -178,7 +230,16 @@ export function createMemoryWorker(store, {
           const liveSources = sources.filter((id) => sql(store, `SELECT 1 FROM mem_facts WHERE fact_id = :id
             AND status IN ('active','candidate')`).get({ id }));
           if (liveSources.length !== sources.length) { dropped.push('source_deleted'); continue; }
-          const duplicate = sql(store, `SELECT f.fact_id FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id
+          const linkId = candidate.updates || candidate.sameAs;
+          const target = linkId ? liveLinkTarget(store, linkId, Object.values(scopes)) : null;
+          if (target && candidate.updates && candidate.epistemic === 'fact' && target.content_hash !== hash) {
+            reviseFact(store, { fact: target, candidate, tx, at });
+            recordConfirmations(store, target.fact_id, candidate.evidence, tx);
+            written.push(target.fact_id);
+            dropped.push('superseded_existing');
+            continue;
+          }
+          const duplicate = target ? { fact_id: target.fact_id } : sql(store, `SELECT f.fact_id FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id
             AND v.tx_to IS NULL WHERE f.scope_type = :type AND f.scope_id = :id AND f.status IN ('active','candidate')
             AND v.content_hash = :hash LIMIT 1`).get({ type: scope.type, id: scope.id, hash });
           if (duplicate) {

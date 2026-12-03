@@ -129,7 +129,7 @@ function llmCaller(config, complete) {
 export function createLlmWorkerHooks({ config, complete, projectDir = '' } = {}) {
   const ask = llmCaller(config, complete);
   const extractor = async (payload) => {
-    const parsed = await ask(buildExtractionMessages({ sessionId: payload.sessionId, projectDir, records: payload.records }));
+    const parsed = await ask(buildExtractionMessages({ sessionId: payload.sessionId, projectDir, records: payload.records, known: payload.known || [] }));
     if (!parsed) throw new Error('extractor returned invalid JSON');
     return toAdmissionCandidates(parsed, payload);
   };

@@ -136,3 +136,33 @@ test('a decayed L0 fact stays demoted until it is confirmed again', async (t) =>
   await worker.drain();
   assert.equal(layer(fact.factId), 'L0');
 });
+
+test('extraction sees related stored memories: a restatement confirms, a change supersedes with history', async (t) => {
+  let seen = [];
+  let next = () => [];
+  const { store, writer, access, worker } = await setup(t, { extractor: async (payload) => { seen = payload.known || []; return next(payload.known || []); } });
+  const tests = writer.save({ scope: PROJECT, category: 'domain', content: 'In repo-alpha unit tests run with `pnpm test:unit`.' });
+  await worker.drain();
+  const ref = (n) => [{ kind: 'user_message', ref: `s${n}#0` }];
+
+  // Paraphrase of a stored fact, linked by the extractor.
+  next = (known) => [{ category: 'domain', content: 'repo-alpha runs its unit tests via `pnpm test:unit`.', epistemic: 'fact',
+    confidence: 0.9, scopeHint: 'project', sameAs: known[0]?.id, evidence: ref(1) }];
+  worker.enqueueExtraction({ sessionId: 's1', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'we run unit tests with pnpm test:unit in repo-alpha' }] });
+  await worker.drain();
+  assert.ok(seen.some((item) => item.id === tests.factId), 'extractor was shown the stored fact');
+  const facts = () => store.db.prepare("SELECT fact_id, confirm_count, current_version FROM mem_facts WHERE layer <> 'L2' AND status = 'active'").all();
+  assert.equal(facts().length, 1, 'no paraphrase duplicate');
+  assert.equal(facts()[0].confirm_count, 1);
+
+  // A change: new version of the same fact, old one kept in history.
+  next = (known) => [{ category: 'domain', content: 'repo-alpha migrated to bun; unit tests run with `bun test`.', epistemic: 'fact',
+    confidence: 0.9, scopeHint: 'project', updates: known[0]?.id, evidence: ref(2) }];
+  worker.enqueueExtraction({ sessionId: 's2', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'we migrated repo-alpha unit tests from pnpm to bun test' }] });
+  await worker.drain();
+  assert.equal(facts().length, 1);
+  assert.equal(facts()[0].current_version, 2);
+  assert.match(access.read(tests.factId).content, /bun test/);
+  assert.ok(access.history(tests.factId).some((version) => /pnpm/.test(version.content)), 'old version kept');
+  assert.ok(!access.search('pnpm', { k: 5 }).some((item) => /pnpm test:unit`\.$/.test(item.content) && item.factId !== tests.factId));
+});

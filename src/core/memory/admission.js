@@ -93,6 +93,9 @@ export function admitCandidates(candidates = [], { scopes = {}, minChars = 6, ma
       // Explicit user statements land active; everything else (and anything
       // with an unsettled scope) waits as a candidate.
       status: explicitUserFact && !classified.pending ? 'active' : 'candidate',
+      // Link to an existing memory the extractor saw; the worker re-checks it at commit.
+      sameAs: candidate?.sameAs ? String(candidate.sameAs) : '',
+      updates: candidate?.updates ? String(candidate.updates) : '',
       source: { kind: 'extraction', ref: evidence[0].ref }
     });
   }

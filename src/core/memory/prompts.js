@@ -1,7 +1,7 @@
 // Worker prompts (diagram block 3). Output must match admission.js; the
 // admission gate, not the model, has the last word on scope and status.
 
-export const EXTRACTION_PROMPT_VERSION = 1;
+export const EXTRACTION_PROMPT_VERSION = 2;
 
 export const EXTRACTION_SYSTEM_PROMPT = `You extract durable memory candidates from a finished coding-assistant session.
 
@@ -13,6 +13,14 @@ Keep only what helps future sessions:
 
 Discard current-task instructions, temporary constraints, transient errors, branch names, ports, tokens,
 brainstorms, rejected ideas, anything only the assistant claimed, anything cheaply re-read from files, and secrets.
+Also discard: moods or wishes tied to today or this session ("I'm tired today, keep it short"); statements about
+the assistant, its tools, its abilities or the memory system itself; and requests to forget or delete a memory
+(the deletion itself is handled elsewhere; at most keep the user's new lasting preference, e.g. "do not call me X").
+
+Existing memories (if listed) are what is already stored. Never restate one as a new candidate:
+- the session repeats an existing memory: emit it with "same_as":"<id>" (this records a confirmation)
+- the session changes or replaces an existing memory: emit the new statement with "updates":"<id>"
+- otherwise leave both empty.
 
 Every candidate must cite the record indices it rests on. A claim is a "fact" only when a user record or a
 tool record says it; otherwise it is an "inference".
@@ -22,7 +30,7 @@ scope_hint: "project" when the statement is about this repository, its files, mo
 Respond with JSON only:
 {"candidates":[{"category":"preference|decision|domain|experience","content":"one durable statement",
 "summary":"under 80 chars","semantic_key":"stable-namespace-key","epistemic":"fact|inference",
-"confidence":0.0,"scope_hint":"project|user|","evidence_indices":[0]}]}
+"confidence":0.0,"scope_hint":"project|user|","evidence_indices":[0],"same_as":"","updates":""}]}
 Return {"candidates":[]} when nothing qualifies.`;
 
 export const REFLECTION_SYSTEM_PROMPT = `You review one memory candidate against its evidence.
@@ -42,10 +50,13 @@ function renderRecords(records = [], maxChars = 12000) {
   return lines.join('\n');
 }
 
-export function buildExtractionMessages({ sessionId, projectDir = '', records = [], maxChars }) {
+export function buildExtractionMessages({ sessionId, projectDir = '', records = [], known = [], maxChars }) {
+  const existing = known.length
+    ? `Existing memories:\n${known.map((item) => `[${item.id}] (${item.scope}) ${String(item.content).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}\n\n`
+    : '';
   return [
     { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
-    { role: 'user', content: `Session ${sessionId}. Project: ${projectDir}\n\n${renderRecords(records, maxChars)}` }
+    { role: 'user', content: `Session ${sessionId}. Project: ${projectDir}\n\n${existing}Session records:\n${renderRecords(records, maxChars)}` }
   ];
 }
 
@@ -59,8 +70,10 @@ export function buildReflectionMessages(row) {
 const EVIDENCE_KIND = { user: 'user_message', tool: 'tool_result', assistant: 'assistant' };
 
 /** Map model output to admission input; evidence indices become refs (and L2 fact ids for lineage). */
-export function toAdmissionCandidates(parsed, { sessionId, records = [] }) {
+export function toAdmissionCandidates(parsed, { sessionId, records = [], known = [] }) {
   const byIndex = new Map(records.map((record) => [Number(record.index), record]));
+  const knownIds = new Set(known.map((item) => item.id));
+  const link = (value) => (knownIds.has(String(value || '')) ? String(value) : '');
   return (Array.isArray(parsed?.candidates) ? parsed.candidates : []).map((candidate) => ({
     category: String(candidate?.category || ''),
     content: String(candidate?.content || ''),
@@ -69,6 +82,8 @@ export function toAdmissionCandidates(parsed, { sessionId, records = [] }) {
     epistemic: candidate?.epistemic === 'fact' ? 'fact' : 'inference',
     confidence: Number(candidate?.confidence),
     scopeHint: ['project', 'user'].includes(candidate?.scope_hint) ? candidate.scope_hint : '',
+    sameAs: link(candidate?.same_as),
+    updates: link(candidate?.updates),
     evidence: (Array.isArray(candidate?.evidence_indices) ? candidate.evidence_indices : [])
       .map((index) => byIndex.get(Number(index)))
       .filter(Boolean)
