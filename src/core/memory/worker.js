@@ -138,6 +138,12 @@ export function createMemoryWorker(store, {
         // dreaming stages, and the dreaming stages themselves only ever emit
         // invalidate/verify/promote/demote. Their output can't re-trigger them.
         if (!event.fact_id || !event.scope_type) continue;
+        // A confirmation or a verified candidate can make a fact eligible for
+        // L0; without this wake-up promotion waited for an unrelated write.
+        if (event.kind === 'confirm' || event.kind === 'verify') {
+          created += enqueueScopeJob(store, { kind: 'promote_demote', scope: { type: event.scope_type, id: event.scope_id }, origin: 'worker', tx, seq });
+          continue;
+        }
         if (event.kind !== 'add' && event.kind !== 'update') continue;
         const scope = { type: event.scope_type, id: event.scope_id };
         created += enqueueScopeJob(store, { kind: 'consolidate', scope, origin: 'worker', tx, seq });
@@ -246,6 +252,7 @@ export function createMemoryWorker(store, {
             // Only independent evidence confirms; re-citing a counted message does not.
             if (recordConfirmations(store, duplicate.fact_id, candidate.evidence, tx) > 0) {
               sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 WHERE fact_id = :id').run({ id: duplicate.fact_id });
+              appendEvent(store, { kind: 'confirm', factId: duplicate.fact_id, origin: 'worker', tx });
               dropped.push('duplicate_confirmed');
             } else {
               dropped.push('duplicate_same_evidence');
@@ -318,6 +325,7 @@ export function createMemoryWorker(store, {
             .run({ tx, id: row.fact_id });
           sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 + :n WHERE fact_id = :id')
             .run({ n: Number(row.confirm_count), id: survivor.fact_id });
+          appendEvent(store, { kind: 'confirm', factId: survivor.fact_id, origin: 'worker', tx });
           sql(store, `INSERT OR IGNORE INTO mem_lineage(derived_fact_id, source_fact_id, source_vid, relation)
             VALUES (:survivor, :merged, :vid, 'merged')`).run({ survivor: survivor.fact_id, merged: row.fact_id, vid: row.vid });
           appendEvent(store, { kind: 'invalidate', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });

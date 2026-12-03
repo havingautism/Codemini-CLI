@@ -166,3 +166,19 @@ test('extraction sees related stored memories: a restatement confirms, a change 
   assert.ok(access.history(tests.factId).some((version) => /pnpm/.test(version.content)), 'old version kept');
   assert.ok(!access.search('pnpm', { k: 5 }).some((item) => /pnpm test:unit`\.$/.test(item.content) && item.factId !== tests.factId));
 });
+
+test('a confirmation alone wakes promotion: a twice-stated preference reaches L0 without any other write', async (t) => {
+  let next = [];
+  const { store, writer, worker } = await setup(t, { extractor: async () => next });
+  const pref = writer.save({ scope: USER, category: 'preference', content: 'The user prefers 4-space indentation in personal code.', confidence: 0.9 });
+  store.db.prepare('UPDATE mem_facts SET confirm_count = 1 WHERE fact_id = ?').run(pref.factId);
+  await worker.drain();
+  const layer = () => store.db.prepare('SELECT layer, confirm_count FROM mem_facts WHERE fact_id = ?').get(pref.factId);
+  assert.equal(layer().layer, 'L1');
+  next = [{ category: 'preference', content: 'The user prefers 4-space indentation in personal code.', epistemic: 'fact', confidence: 0.9,
+    scopeHint: 'user', evidence: [{ kind: 'user_message', ref: 's7#0' }] }];
+  worker.enqueueExtraction({ sessionId: 's7', scopes: { user: USER }, records: [{ index: 0, role: 'user', text: 'reminder: 4-space indentation in my own code' }] });
+  await worker.drain();
+  assert.equal(layer().confirm_count, 2);
+  assert.equal(layer().layer, 'L0');
+});
