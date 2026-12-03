@@ -149,8 +149,8 @@ test('session review writes L2 records and extracts through admission (LLM outpu
   await kickMemoryWorker(engine);
   const facts = engine.store.db.prepare(`SELECT f.scope_type, f.status, v.epistemic, v.content FROM mem_facts f
     JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL WHERE f.origin = 'worker' ORDER BY v.content`).all();
+  // "The assistant thinks ..." is about the assistant, not the user: rejected as meta.
   assert.deepEqual(facts.map((row) => [row.scope_type, row.status, row.epistemic]), [
-    ['user', 'candidate', 'inference'],
     ['project', 'active', 'fact'],
     ['user', 'active', 'fact']
   ]);

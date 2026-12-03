@@ -191,3 +191,18 @@ test('category-level questions find facts by kind and scope ("my personal prefer
   assert.ok(access.search('personal coding preferences', { k: 5 }).some((hit) => hit.factId === pref.factId));
   assert.ok(access.search('what did we decide for this project', { k: 5 }).some((hit) => hit.factId === decision.factId));
 });
+
+test('admission: no facts about the assistant or the memory system; experience needs an observed tool result', async () => {
+  const { admitCandidates } = await import('../src/core/memory/admission.js');
+  const scopes = { user: USER, project: PROJECT };
+  const user = [{ kind: 'user_message', ref: 's#0' }];
+  const { admitted, rejected } = admitCandidates([
+    { category: 'experience', content: 'The assistant has no tool to delete saved memory entries.', epistemic: 'fact', confidence: 0.9, evidence: user },
+    { category: 'experience', content: 'Secrets such as deploy tokens should not be stored in memory.', epistemic: 'fact', confidence: 0.9, evidence: user },
+    { category: 'experience', content: 'vitest needs --pool=forks on this machine or it hangs.', epistemic: 'fact', confidence: 0.9, evidence: [{ kind: 'tool_result', ref: 's#3' }] },
+    { category: 'preference', content: 'The user prefers short answers.', epistemic: 'fact', confidence: 0.9, evidence: user }
+  ], { scopes });
+  assert.deepEqual(rejected.map((item) => item.reason), ['meta', 'meta']);
+  assert.equal(admitted.length, 2);
+  assert.equal(admitted[1].status, 'active');
+});

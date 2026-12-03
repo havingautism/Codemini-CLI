@@ -9,6 +9,9 @@
 import { isSensitiveMemoryContent, normalizeMemoryText } from '../memory-policy.js';
 
 export const ADMISSION_CATEGORIES = Object.freeze(['preference', 'decision', 'domain', 'experience']);
+// Statements about the assistant or the memory system itself are not
+// knowledge about the user or the project (seen in the DeepSeek e2e run).
+const META = /\bthe assistant\b|\bassistant (has|can|cannot|can't|should|will|must)\b|\b(stored|saved|store|save|kept|keep|remember(ed)?)\b[^.]{0,20}\bin (the )?memory\b|\bmemory (system|tool|tools|entries|entry)\b/i;
 const CHATTER = /^(ok|okay|thanks|thank you|好的|谢谢|收到|嗯|行)[.!。！]*$/i;
 
 const PROJECT_SIGNALS = [
@@ -65,6 +68,7 @@ export function admitCandidates(candidates = [], { scopes = {}, minChars = 6, ma
     if (!ADMISSION_CATEGORIES.includes(category)) { reject('category'); continue; }
     if (content.length < minChars || content.length > maxChars || CHATTER.test(content)) { reject('low_value'); continue; }
     if (isSensitiveMemoryContent(`${summary} ${content}`)) { reject('sensitive'); continue; }
+    if (META.test(content)) { reject('meta'); continue; }
     const classified = classifyScope({ content, summary, category, scopeHint: candidate?.scopeHint });
     const scope = scopes[classified.scope];
     if (!scope) { reject(`no_${classified.scope}_scope`); continue; }
@@ -78,7 +82,9 @@ export function admitCandidates(candidates = [], { scopes = {}, minChars = 6, ma
     const epistemic = candidate?.epistemic === 'fact' && grounded ? 'fact' : 'inference';
     const rawConfidence = Number(candidate?.confidence);
     const confidence = Math.min(epistemic === 'fact' ? 0.9 : 0.6, Number.isFinite(rawConfidence) ? rawConfidence : 0.6);
-    const explicitUserFact = epistemic === 'fact' && evidence.some((item) => item.kind === 'user_message');
+    // Experience is a lesson from something observed; a user remark alone waits for review.
+    const observed = category !== 'experience' || evidence.some((item) => item.kind === 'tool_result');
+    const explicitUserFact = observed && epistemic === 'fact' && evidence.some((item) => item.kind === 'user_message');
     admitted.push({
       category,
       scope: { type: scope.type, id: String(scope.id) },
