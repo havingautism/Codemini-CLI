@@ -80,6 +80,42 @@ export function refreshSqliteCoreSnapshot({ config, workspaceRoot, frozen }) {
   return { ...plan, text: rebuilt.text, frozen: rebuilt.frozen };
 }
 
+const RECALL_STOPWORDS = new Set(('a an and are as at be by can could do does for from how i if in is it me my of on or our '
+  + 'please should so that the this to was we what when where which who why will with would you your').split(' '));
+
+/**
+ * Per-turn recall (sqlite engine): BM25 over L1 facts for the user's message,
+ * through the access layer (latest grants/tombstones), into the volatile user
+ * tail. L0 is already in the frozen prefix and is not repeated. Without this
+ * the model had to decide to call memory_search, and in the DeepSeek e2e run
+ * it never did for "how do I run the tests here?".
+ */
+export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
+  if (config?.memory?.retrieval?.enabled === false) return '';
+  const words = String(query || '').toLowerCase().split(/[^\p{L}\p{N}_:.-]+/u)
+    .filter((word) => word && !RECALL_STOPWORDS.has(word) && (word.length > 1 || /\p{Script=Han}/u.test(word)));
+  if (!words.length) return '';
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
+  if (!engine) return '';
+  const k = Math.max(1, Math.min(10, Number(config?.memory?.retrieval?.turn_top_k || 5)));
+  const maxChars = Math.max(320, Number(config?.memory?.retrieval?.max_tokens || 1000) * 4);
+  const skip = new Set((frozen?.facts || []).map((fact) => fact.factId || fact.id));
+  const hits = engine.access.search(words.join(' '), { k: k + skip.size, layers: ['L1'] })
+    .filter((hit) => !skip.has(hit.factId));
+  if (!hits.length) return '';
+  const top = Number(hits[0].score) || 0;
+  const lines = [];
+  let used = 0;
+  for (const hit of hits.slice(0, k)) {
+    if (top > 0 && Number(hit.score) < top * 0.35) break;
+    const line = `- [${hit.factId}] (${hit.scope?.type || hit.scopeType || ''}) ${String(hit.content).replace(/\s+/g, ' ').trim()}`;
+    if (used + line.length > maxChars) break;
+    lines.push(line);
+    used += line.length;
+  }
+  return lines.length ? ['<retrieved_memory>', 'Stored memories that may be relevant (cite the id if you use one):', ...lines, '</retrieved_memory>'].join('\n') : '';
+}
+
 const draining = new WeakMap();
 
 /** Run the worker in the background, single-flight per database. Never awaited by a turn. */

@@ -389,3 +389,33 @@ test('legacy engine: turn-retrieved memory reaches the model request', async () 
     assert.equal(JSON.stringify(bodies.at(-1).messages.filter((message) => message.role === 'user')[0]), firstUser);
   });
 });
+
+test('sqlite engine: relevant L1 memory is recalled into the turn tail every turn, honoring revokes', async () => {
+  const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
+  const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
+  await withRuntime(async ({ dir, bodies, runtime, config }) => {
+    config.memory.engine = 'sqlite';
+    config.memory.sqlite = { auto_migrate: false };
+    config.memory.retrieval = { enabled: true, turn_top_k: 5, max_tokens: 400 };
+    try {
+      const engine = getRuntimeMemoryEngine({ config, workspaceRoot: dir });
+      engine.writer.save({ scope: engine.scopes.project, category: 'domain', content: 'Unit tests run with `pnpm test:unit`.' });
+      engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'Call the user Captain.' });
+      await engine.worker.drain(); // FTS rows are written by the index job
+      const systemOf = (body) => body.messages.find((message) => message.role === 'system').content;
+      const lastUser = (body) => JSON.stringify(body.messages.filter((message) => message.role === 'user').at(-1));
+
+      await runtime.submitMessage({ text: 'How do I run the unit tests?' });
+      const first = systemOf(bodies.at(-1));
+      assert.match(lastUser(bodies.at(-1)), /retrieved_memory[\s\S]*pnpm test:unit/);
+      assert.doesNotMatch(lastUser(bodies.at(-1)), /Captain/, 'L0 facts are not repeated in the tail');
+
+      engine.writer.revokePurpose({ scope: engine.scopes.project, purpose: 'retrieval' });
+      await runtime.submitMessage({ text: 'And the unit tests again?' });
+      assert.doesNotMatch(lastUser(bodies.at(-1)), /pnpm test:unit/);
+      assert.equal(systemOf(bodies.at(-1)), first, 'recall never touches the cached prefix');
+    } finally {
+      closeRuntimeMemoryEngines();
+    }
+  }, 'normal', false, true);
+});

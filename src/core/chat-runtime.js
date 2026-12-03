@@ -131,7 +131,7 @@ import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
 import { composeMemorySnapshot, isMemoryBootstrapEnabled } from './memory-prompt.js';
-import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
+import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory, recallSqliteMemory, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
 import {
@@ -8431,7 +8431,7 @@ export async function createChatRuntime({
   };
   // sqlite engine, per turn: deletes/revokes of frozen L0 facts force a
   // rebuild (they must leave the cached prefix); edits ride in the user tail.
-  const refreshSqliteMemoryTurn = async () => {
+  const refreshSqliteMemoryTurn = async (userQuery = '') => {
     const frozen = currentSession?.memoryCoreFrozen || { facts: [] };
     let plan;
     try { plan = refreshSqliteCoreSnapshot({ config, workspaceRoot: root, frozen }); } catch { return { retrievedText: '', inject: null }; }
@@ -8441,7 +8441,12 @@ export async function createChatRuntime({
       currentSession.memoryCoreFrozen = plan.frozen || { facts: [], digest: '' };
       await saveSession(currentSession).catch(() => {});
     }
-    return { retrievedText: plan.action === 'correct' ? plan.corrections : '', inject: null };
+    let recalled = '';
+    try {
+      recalled = recallSqliteMemory({ config, workspaceRoot: root, query: userQuery, frozen: currentSession?.memoryCoreFrozen || frozen });
+    } catch { /* recall is best effort */ }
+    const corrections = plan.action === 'correct' ? plan.corrections : '';
+    return { retrievedText: [corrections, recalled].filter(Boolean).join('\n\n'), inject: null };
   };
   const reloadCommandsAndSkills = async ({ force = false } = {}) => {
     if (!force && Date.now() - commandsReloadedAt < COMMAND_RELOAD_TTL_MS) return false;
@@ -8835,7 +8840,7 @@ export async function createChatRuntime({
     const [skillsPrompt, recalled] = await Promise.all([
       includeSkillIndex ? getSkillIndexPrompt() : Promise.resolve(''),
       sqliteMemory
-        ? refreshSqliteMemoryTurn()
+        ? refreshSqliteMemoryTurn(userQuery)
         : composeMemorySnapshot({ config, workspaceRoot: root, query: userQuery, includeBootstrap: false })
           .catch(() => ({ retrievedText: '', inject: null })),
     ]);
