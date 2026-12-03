@@ -169,7 +169,18 @@ export async function reviewSessionIntoSqlite({ session, messages, config, compl
     }
     records.push(record);
   });
-  const queued = engine.worker.enqueueExtraction({ sessionId: session.id, scopes: engine.scopes, records });
+  // Incremental: only messages after the last reviewed one go to the model,
+  // with two earlier ones as context. Re-sending the whole session cost
+  // tokens and re-extracted old statements on every turn.
+  const cursorKey = `session_review:${session.id}`;
+  const reviewed = Number(engine.store.db.prepare('SELECT value FROM mem_meta WHERE key = ?').get(cursorKey)?.value || 0);
+  const fresh = records.filter((record) => record.index >= reviewed);
+  if (!fresh.length) return { ok: true, sessionId: session.id, stored, queued: false, jobs: 0 };
+  const window = records.filter((record) => record.index >= Math.max(0, reviewed - 2));
+  const queued = engine.worker.enqueueExtraction({ sessionId: session.id, scopes: engine.scopes, records: window });
+  if (queued.queued || queued.dedupeKey) {
+    engine.store.db.prepare('INSERT OR REPLACE INTO mem_meta(key, value) VALUES (?, ?)').run(cursorKey, String(records.length));
+  }
   const results = await kickMemoryWorker(engine);
   return { ok: true, sessionId: session.id, stored, queued: queued.queued, jobs: Array.isArray(results) ? results.length : 0 };
 }

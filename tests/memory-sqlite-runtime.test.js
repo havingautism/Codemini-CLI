@@ -244,3 +244,21 @@ test('codemini run / harness prompts get the L0 block through buildMemorySnapsho
   assert.match(text, /<core_memory>[\s\S]*Always state assumptions\./);
   assert.doesNotMatch(await buildMemorySnapshot({ config: { memory: { enabled: true } }, workspaceRoot: project }), /core_memory/);
 });
+
+test('session review only sends new messages (plus a little context) to the extractor', async (t) => {
+  const { project } = await withHome(t);
+  const prompts = [];
+  const complete = async ({ messages }) => { prompts.push(messages.at(-1).content); return { text: '{"candidates":[]}' }; };
+  const session = { id: 's-inc', projectDir: project };
+  const messages = Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `message number ${i} with some words` }));
+  await reviewSessionIntoSqlite({ session, messages: messages.slice(0, 4), config: SQLITE, complete });
+  await reviewSessionIntoSqlite({ session, messages, config: SQLITE, complete });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /\[0\|user\]/);
+  assert.doesNotMatch(prompts[1], /\[0\|user\]|\[1\|assistant\]/);
+  assert.match(prompts[1], /\[4\|user\][\s\S]*\[5\|assistant\]/);
+  // Nothing new: no extraction call at all.
+  const again = await reviewSessionIntoSqlite({ session, messages, config: SQLITE, complete });
+  assert.equal(again.queued, false);
+  assert.equal(prompts.length, 2);
+});
