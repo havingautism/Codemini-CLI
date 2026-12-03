@@ -84,3 +84,18 @@ test('re-extracting the same evidence does not count as a new confirmation', asy
   [fact] = workerFacts(store);
   assert.equal(fact.confirm_count, 1);
 });
+
+test('project wins even when the project entry ranks outside the Top-K pool', async (t) => {
+  const { writer, access, worker } = await setup(t);
+  writer.save({ scope: PROJECT, semanticKey: 'indent', content: 'two spaces for this repository (indent)' });
+  for (let i = 0; i < 8; i += 1) writer.save({ scope: PROJECT, content: `indent indent rule number ${i}` });
+  const shadowed = writer.save({ scope: USER, semanticKey: 'indent', content: 'indent indent indent with tabs, indent always' });
+  await worker.drain();
+  for (const k of [1, 3, 5]) {
+    const hits = access.search('indent', { k });
+    assert.equal(hits.length, k);
+    assert.ok(!hits.some((item) => item.factId === shadowed.factId), `k=${k}: shadowed user entry leaked`);
+  }
+  // Without a project scope in view the personal entry is visible again.
+  assert.ok(access.search('indent', { k: 3, scopes: [USER] }).some((item) => item.factId === shadowed.factId));
+});

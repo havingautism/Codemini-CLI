@@ -59,11 +59,33 @@ function scopeFilter(scopes) {
   return { clause: `(${parts.join(' OR ')})`, params };
 }
 
+// A user fact is shadowed by a live, authorized project fact in view with the
+// same semantic key or content. Done in SQL, before ranking: filtering only
+// the fetched pool let the user entry through whenever the project entry
+// ranked outside it.
+function projectShadowClause(scopes) {
+  const projects = (scopes || []).filter((scope) => scope.type === 'project');
+  if (!projects.length) return { clause: '', params: {} };
+  const params = {};
+  const ids = projects.map((scope, index) => { params[`ps${index}`] = String(scope.id); return `:ps${index}`; });
+  const authorizedP = AUTHORIZED_FACT_SQL.replace(/\bf\./g, 'p.');
+  return {
+    params,
+    clause: `AND NOT (f.scope_type = 'user' AND EXISTS (
+      SELECT 1 FROM mem_facts p JOIN mem_versions pv ON pv.fact_id = p.fact_id AND pv.tx_to IS NULL
+      WHERE p.scope_type = 'project' AND p.scope_id IN (${ids.join(',')}) AND p.status = 'active'
+        AND ((f.semantic_key <> '' AND p.semantic_key = f.semantic_key) OR pv.content_hash = v.content_hash)
+        AND ${authorizedP}
+    ))`
+  };
+}
+
 function authorizedCte({ layers, includeCandidates, scopes }) {
   const layerList = (layers || []).filter((layer) => /^L[012]$/.test(layer));
   const scope = scopeFilter(scopes);
+  const shadow = projectShadowClause(scopes);
   return {
-    params: scope.params,
+    params: { ...scope.params, ...shadow.params },
     text: `
       WITH auth AS (
         SELECT v.vid, f.fact_id FROM mem_facts f
@@ -73,6 +95,7 @@ function authorizedCte({ layers, includeCandidates, scopes }) {
           AND ${scope.clause}
           AND v.valid_from_ms <= :now AND (v.valid_to_ms IS NULL OR v.valid_to_ms > :now)
           AND ${AUTHORIZED_FACT_SQL}
+          ${shadow.clause}
       )`
   };
 }
