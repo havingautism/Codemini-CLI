@@ -1,0 +1,148 @@
+// Memory tools for `memory.engine: 'sqlite'`. Every call goes through the
+// access layer with a fresh read: grants are applied before Top-K, and
+// tombstones and the current version are checked on the latest state.
+// Definitions are static strings so the tool block stays prompt-cache stable.
+
+import { classifyScope } from './admission.js';
+import { getRuntimeMemoryEngine, kickMemoryWorker } from './runtime.js';
+
+export const SQLITE_MEMORY_READ_TOOLS = Object.freeze(['memory_search', 'memory_read', 'session_search']);
+export const SQLITE_MEMORY_WRITE_TOOLS = Object.freeze(['save_memory', 'forget_memory']);
+export const LEGACY_ONLY_MEMORY_TOOLS = Object.freeze(['list_memory', 'search_memory', 'dream_consolidate']);
+
+const fn = (name, description, properties, required = []) => ({
+  type: 'function',
+  function: { name, description, parameters: { type: 'object', properties, required } }
+});
+
+export const SQLITE_MEMORY_TOOL_DEFINITIONS = Object.freeze({
+  memory_search: fn('memory_search',
+    'Search saved memory (BM25). Returns current, permitted entries with fact_id; project entries win over user ones.',
+    {
+      query: { type: 'string' },
+      scope: { type: 'string', enum: ['all', 'project', 'user'], description: 'Default all.' },
+      k: { type: 'number', description: '1-10. Default 5.' }
+    }, ['query']),
+  memory_read: fn('memory_read',
+    'Read one memory by fact_id. as_of: what was recorded then; valid_at: what was true then (ISO time). history lists versions.',
+    {
+      fact_id: { type: 'string' },
+      as_of: { type: 'string' },
+      valid_at: { type: 'string' },
+      history: { type: 'boolean' }
+    }, ['fact_id']),
+  session_search: fn('session_search',
+    'Search raw records from past sessions in this project (evidence, not conclusions).',
+    { query: { type: 'string' }, k: { type: 'number', description: '1-10. Default 5.' } }, ['query']),
+  save_memory: fn('save_memory',
+    'Save a durable fact the user asked to remember: lasting preference or stable project convention. No secrets or one-offs.',
+    {
+      content: { type: 'string' },
+      summary: { type: 'string', description: 'Under 80 characters.' },
+      scope: { type: 'string', enum: ['project', 'user'], description: 'Omit to auto-classify.' },
+      kind: { type: 'string', enum: ['preference', 'decision', 'domain', 'experience'], description: 'Default preference.' },
+      pin: { type: 'boolean', description: 'Keep in core memory every session.' }
+    }, ['content']),
+  forget_memory: fn('forget_memory', 'Delete a memory by fact_id. Takes effect on the next read.',
+    { id: { type: 'string' } }, ['id'])
+});
+
+function parseTime(value) {
+  if (value == null || value === '') return null;
+  const ms = Date.parse(String(value));
+  if (!Number.isFinite(ms)) throw new Error(`invalid time: ${value}`);
+  return ms;
+}
+
+const clampK = (k) => Math.max(1, Math.min(10, Number(k) || 5));
+
+function compact(item) {
+  return {
+    fact_id: item.factId,
+    scope: item.scope.type,
+    category: item.category,
+    layer: item.layer,
+    version: item.version,
+    epistemic: item.epistemic,
+    content: item.content,
+    ...(item.summary && item.summary !== item.content ? { summary: item.summary } : {}),
+    source: item.source?.ref || item.source?.kind || ''
+  };
+}
+
+export function buildSqliteMemoryTools({ config, workspaceRoot }) {
+  const engine = () => {
+    const value = getRuntimeMemoryEngine({ config, workspaceRoot });
+    if (!value) throw new Error('memory engine is not sqlite');
+    return value;
+  };
+  const scopesFor = (scope, current) => {
+    if (scope === 'project') return current.scopes.project ? [current.scopes.project] : [current.scopes.user];
+    if (scope === 'user') return [current.scopes.user];
+    return undefined; // access-layer default: [project, user]
+  };
+
+  const handlers = {
+    memory_search: async (args = {}) => {
+      const current = engine();
+      const items = current.access.search(String(args.query || ''), { k: clampK(args.k), scopes: scopesFor(args.scope, current) });
+      return { query: String(args.query || ''), items: items.map(compact) };
+    },
+    memory_read: async (args = {}) => {
+      const current = engine();
+      const factId = String(args.fact_id || '');
+      if (args.history === true) return { fact_id: factId, versions: current.access.history(factId).map(compact) };
+      const item = current.access.read(factId, { asOfMs: parseTime(args.as_of), validAtMs: parseTime(args.valid_at) });
+      return { fact_id: factId, item: item ? compact(item) : null };
+    },
+    session_search: async (args = {}) => {
+      const current = engine();
+      const scopes = current.scopes.project ? [current.scopes.project] : [current.scopes.user];
+      const items = current.access.sessionSearch(String(args.query || ''), { k: clampK(args.k), scopes });
+      return { query: String(args.query || ''), items: items.map(compact) };
+    },
+    save_memory: async (args = {}) => {
+      const current = engine();
+      const content = String(args.content || '');
+      const classified = ['user', 'project'].includes(args.scope)
+        ? { scope: args.scope, pending: false }
+        : classifyScope({ content, summary: args.summary });
+      const scope = current.scopes[classified.scope] || current.scopes.user;
+      const category = ['preference', 'decision', 'domain', 'experience'].includes(args.kind) ? args.kind : 'preference';
+      const saved = current.writer.save({
+        scope, category, content, summary: String(args.summary || ''),
+        layer: args.pin === true && !classified.pending ? 'L0' : 'L1',
+        status: classified.pending ? 'candidate' : 'active', scopePending: classified.pending,
+        source: { kind: 'user', ref: 'save_memory' }
+      });
+      kickMemoryWorker(current);
+      return { ok: true, fact_id: saved.factId, scope: scope.type, pending_scope: classified.pending };
+    },
+    forget_memory: async (args = {}) => {
+      const current = engine();
+      const removed = current.writer.remove({ factId: String(args.id || ''), reason: 'forget_memory' });
+      kickMemoryWorker(current);
+      return { ok: true, fact_id: removed.factId, removed: 1 };
+    }
+  };
+
+  const list = (result, empty) => (result?.items?.length
+    ? result.items.map((item) => `${item.fact_id} [${item.scope}/${item.category} v${item.version}] ${item.content}`).join('\n')
+    : empty);
+  const formatters = {
+    memory_search: (result) => list(result, `No memory matched "${result?.query || ''}".`),
+    session_search: (result) => list(result, `No session record matched "${result?.query || ''}".`),
+    memory_read: (result) => {
+      if (Array.isArray(result?.versions)) {
+        return result.versions.length ? result.versions.map((item) => `v${item.version} ${item.content}`).join('\n') : 'Not found.';
+      }
+      return result?.item ? `${result.item.fact_id} [${result.item.scope}/${result.item.category} v${result.item.version}] ${result.item.content}` : 'Not found.';
+    },
+    save_memory: (result) => result?.pending_scope
+      ? `saved ${result.fact_id} as a candidate; ask the user whether it is personal or project-specific.`
+      : `saved ${result?.fact_id} (${result?.scope})`,
+    forget_memory: (result) => `deleted ${result?.fact_id}`
+  };
+
+  return { definitions: SQLITE_MEMORY_TOOL_DEFINITIONS, handlers, formatters };
+}

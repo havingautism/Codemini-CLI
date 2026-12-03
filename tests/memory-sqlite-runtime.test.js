@@ -1,0 +1,246 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { getBuiltinTools } from '../src/core/tools.js';
+import { closeSqliteDatabasesForTests, getGlobalDatabase, getProjectDatabase } from '../src/core/sqlite-database.js';
+import { normalizePersistentMemory, upsertMemory } from '../src/core/memory-sqlite-store.js';
+import { closeRuntimeMemoryEngines, createSqliteMemoryEngine, openMemoryDatabase } from '../src/core/memory/index.js';
+import { getRuntimeMemoryEngine, kickMemoryWorker, reviewSessionIntoSqlite } from '../src/core/memory/runtime.js';
+import { migrateLegacyMemories, migrateLegacyMemoryStore } from '../src/core/memory/migrate-legacy.js';
+import { SQLITE_MEMORY_TOOL_DEFINITIONS } from '../src/core/memory/tools.js';
+
+const SQLITE = { memory: { enabled: true, engine: 'sqlite', sqlite: { auto_migrate: false } } };
+
+async function withHome(t) {
+  closeSqliteDatabasesForTests();
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memrt-'));
+  const project = path.join(home, 'repo');
+  await fs.mkdir(project, { recursive: true });
+  process.env.CODEMINI_GLOBAL_DIR = path.join(home, 'global');
+  t.after(async () => {
+    closeRuntimeMemoryEngines();
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
+  });
+  return { home, project };
+}
+
+function toolsFor(config, workspaceRoot) {
+  const tools = getBuiltinTools({ workspaceRoot, config });
+  const call = async (name, args) => tools.handlers[name](args, {});
+  return { tools, call };
+}
+
+test('sqlite engine swaps the memory tools and keeps their definitions stable', async (t) => {
+  const { project } = await withHome(t);
+  const a = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
+  const b = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
+  const names = a.definitions.map((def) => def.function?.name);
+  for (const name of ['memory_search', 'memory_read', 'session_search']) assert.ok(names.includes(name), name);
+  for (const name of ['search_memory', 'list_memory', 'dream_consolidate']) {
+    assert.ok(!names.includes(name) && !a.deferredDefinitions[name] && !a.handlers[name], name);
+  }
+  assert.equal(a.deferredDefinitions.save_memory.function.description.startsWith('Save a durable fact'), true);
+  assert.equal(JSON.stringify(a.definitions), JSON.stringify(b.definitions));
+  assert.ok(JSON.stringify(SQLITE_MEMORY_TOOL_DEFINITIONS).length < 2400, 'compact tool schemas');
+  const legacy = getBuiltinTools({ workspaceRoot: project, config: { memory: { enabled: true } } });
+  assert.ok(!legacy.definitions.some((def) => def.function?.name === 'memory_search'));
+  assert.ok(legacy.deferredDefinitions.search_memory);
+});
+
+test('tools: save, search, read, forget and revoke take effect on the next call', async (t) => {
+  const { project } = await withHome(t);
+  const { call } = toolsFor(SQLITE, project);
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  const saved = await call('save_memory', { content: '我喜欢先给结论再给证据' });
+  assert.equal(saved.scope, 'user');
+  const conv = await call('save_memory', { content: 'Tests live in tests/ and run with node --test' });
+  assert.equal(conv.scope, 'project');
+  await kickMemoryWorker(engine);
+
+  const hits = await call('memory_search', { query: '结论' });
+  assert.deepEqual(hits.items.map((item) => item.fact_id), [saved.fact_id]);
+  assert.equal((await call('memory_search', { query: 'node test', scope: 'user' })).items.length, 0);
+  assert.equal((await call('memory_search', { query: 'node test', scope: 'project' })).items.length, 1);
+
+  const before = Date.now();
+  engine.writer.update({ factId: saved.fact_id, expectedRevision: 1, content: '我喜欢先给结论，再给证据和链接' });
+  assert.match((await call('memory_read', { fact_id: saved.fact_id })).item.content, /链接/);
+  assert.doesNotMatch((await call('memory_read', { fact_id: saved.fact_id, as_of: new Date(before - 1).toISOString() })).item?.content || '', /链接/);
+  assert.equal((await call('memory_read', { fact_id: saved.fact_id, history: true })).versions.length >= 2, true);
+
+  // Delete: gone on the next call although the FTS row is still there.
+  await call('forget_memory', { id: saved.fact_id });
+  assert.equal(engine.store.db.prepare('SELECT COUNT(*) AS n FROM mem_index_state').get().n >= 1, true);
+  assert.deepEqual((await call('memory_search', { query: '结论' })).items, []);
+  assert.equal((await call('memory_read', { fact_id: saved.fact_id })).item, null);
+
+  // Revoke retrieval on the project scope: next search is empty; re-grant restores.
+  engine.writer.revokePurpose({ scope: engine.scopes.project, purpose: 'retrieval' });
+  assert.deepEqual((await call('memory_search', { query: 'node test' })).items, []);
+  engine.writer.grantPurpose({ scope: engine.scopes.project, purpose: 'retrieval' });
+  assert.equal((await call('memory_search', { query: 'node test' })).items.length, 1);
+});
+
+test('scopes: only user and project are active; project wins on conflict; unclear scope waits', async (t) => {
+  const { project } = await withHome(t);
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  assert.throws(() => engine.writer.ensureOwner({ type: 'team', id: 'core' }), /disabled/);
+  assert.throws(() => engine.writer.save({ scope: { type: 'agent', id: 'x' }, content: 'agent private note' }), /disabled/);
+
+  const user = engine.writer.save({ scope: engine.scopes.user, semanticKey: 'style:indent', content: 'indent with tabs everywhere' });
+  const proj = engine.writer.save({ scope: engine.scopes.project, semanticKey: 'style:indent', content: 'indent with two spaces in this repo' });
+  await kickMemoryWorker(engine);
+  const hits = engine.access.search('indent', { k: 5 });
+  assert.deepEqual(hits.map((item) => item.factId), [proj.factId]);
+  // Asking for the user scope alone still shows the personal preference.
+  assert.deepEqual(engine.access.search('indent', { k: 5, scopes: [engine.scopes.user] }).map((item) => item.factId), [user.factId]);
+
+  const { call } = toolsFor(SQLITE, project);
+  const pending = await call('save_memory', { content: 'I prefer that this repo keeps fixtures under tests/fixtures/' });
+  assert.equal(pending.pending_scope, true);
+  await kickMemoryWorker(engine);
+  assert.deepEqual((await call('memory_search', { query: 'fixtures' })).items, []);
+  engine.writer.resolveScope({ factId: pending.fact_id, scope: engine.scopes.project });
+  await kickMemoryWorker(engine);
+  assert.equal((await call('memory_search', { query: 'fixtures' })).items[0].fact_id, pending.fact_id);
+});
+
+test('another project cannot see this project memory', async (t) => {
+  const { home, project } = await withHome(t);
+  const other = path.join(home, 'other');
+  await fs.mkdir(other);
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  engine.writer.save({ scope: engine.scopes.project, content: 'deploy with the blue-green script' });
+  await kickMemoryWorker(engine);
+  const otherEngine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: other });
+  assert.deepEqual(otherEngine.access.search('deploy', { k: 5 }), []);
+  assert.equal(engine.access.search('deploy', { k: 5 }).length, 1);
+});
+
+test('session review writes L2 records and extracts through admission (LLM output is untrusted)', async (t) => {
+  const { project } = await withHome(t);
+  const messages = [
+    { role: 'user', content: '以后回复都先给结论，我比较喜欢这样' },
+    { role: 'assistant', content: '好的' },
+    { role: 'tool', content: 'npm test: 412 passing; vitest is not installed in this repo' },
+    { role: 'user', content: 'src/core/memory/ 下的模块都只走 access.js 读取' }
+  ];
+  const complete = async ({ messages: prompt }) => {
+    assert.match(prompt[0].content, /durable memory candidates/);
+    return { text: JSON.stringify({ candidates: [
+      { category: 'preference', content: '回复先给结论', epistemic: 'fact', confidence: 0.9, evidence_indices: [0] },
+      { category: 'decision', content: 'src/core/memory/ modules read only through access.js', epistemic: 'fact', confidence: 0.9, evidence_indices: [3] },
+      { category: 'domain', content: 'The assistant thinks the user likes vim', epistemic: 'fact', confidence: 0.99, evidence_indices: [1] },
+      { category: 'preference', content: 'api key is sk-abcdefghijklmnopqrstuvwx', epistemic: 'fact', evidence_indices: [0] }
+    ] }) };
+  };
+  const session = { id: 's-review', projectDir: project };
+  const report = await reviewSessionIntoSqlite({ session, messages, config: SQLITE, complete });
+  assert.equal(report.stored, 3);
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  await kickMemoryWorker(engine);
+  const facts = engine.store.db.prepare(`SELECT f.scope_type, f.status, v.epistemic, v.content FROM mem_facts f
+    JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL WHERE f.origin = 'worker' ORDER BY v.content`).all();
+  assert.deepEqual(facts.map((row) => [row.scope_type, row.status, row.epistemic]), [
+    ['user', 'candidate', 'inference'],
+    ['project', 'active', 'fact'],
+    ['user', 'active', 'fact']
+  ]);
+  assert.equal(engine.access.sessionSearch('vitest', { k: 5, scopes: [engine.scopes.project] }).length, 1);
+
+  // Re-review is idempotent.
+  const again = await reviewSessionIntoSqlite({ session, messages, config: SQLITE, complete });
+  assert.equal(again.stored, 0);
+  assert.equal(again.queued, false);
+});
+
+function legacyRow(overrides) {
+  return {
+    id: overrides.id, scope: 'user', family: 'personal', kind: 'preference', semantic_key: '', content: '', summary: '',
+    lifecycle: 'longterm', confidence: 0.9, pinned: 0, created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
+    ...overrides
+  };
+}
+
+test('migration: dry run, backup, idempotent rerun, tombstones respected', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memmig-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = openMemoryDatabase(path.join(dir, 'memory.sqlite'));
+  t.after(() => store.db.close());
+  const engine = createSqliteMemoryEngine({ config: SQLITE, store, workspaceRoot: path.join(dir, 'repo') });
+  const sources = [
+    { source: 'legacy-global', rows: [
+      legacyRow({ id: 'u1', content: 'Prefers concise answers', pinned: 1 }),
+      legacyRow({ id: 'g1', scope: 'global', kind: 'convention', lifecycle: 'operational', content: 'Use conventional commits' }),
+      legacyRow({ id: 'u2', content: 'Old archived thing', lifecycle: 'archived' }),
+      legacyRow({ id: 'u3', content: 'token = ghp_abcdefghijklmnopqrstuvwxyz0123' }),
+      legacyRow({ id: 'u4', content: 'Prefers concise answers' })
+    ] },
+    { source: 'legacy-project:repo', rows: [
+      legacyRow({ id: 'p1', scope: 'project', kind: 'lesson', lifecycle: 'operational', content: 'Kylin needs bwrap for the sandbox' })
+    ] }
+  ];
+  const dry = migrateLegacyMemories(engine, sources, { dryRun: true, backupDir: path.join(dir, 'backups') });
+  assert.equal(dry.items.length, 4);
+  assert.deepEqual(dry.skipped, { archived: 1, sensitive: 1 });
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM mem_facts').get().n, 0);
+  assert.equal(fsSync.existsSync(path.join(dir, 'backups')), false);
+
+  const real = migrateLegacyMemories(engine, sources, { backupDir: path.join(dir, 'backups') });
+  assert.equal(real.migrated, 3);
+  assert.equal(real.linked, 1);
+  assert.ok(fsSync.existsSync(real.backup.dbBackup) && fsSync.existsSync(real.backup.legacyDump));
+  const core = engine.access.listCore();
+  assert.deepEqual(core.map((item) => item.content), ['Prefers concise answers']);
+  assert.equal(store.db.prepare("SELECT pinned FROM mem_facts WHERE layer = 'L0'").get().pinned, 1);
+  await engine.worker.drain();
+  assert.equal(engine.access.search('bwrap', { k: 5 })[0].category, 'experience');
+
+  const rerun = migrateLegacyMemories(engine, sources, { backupDir: path.join(dir, 'backups') });
+  assert.equal(rerun.migrated, 0);
+  assert.equal(rerun.skipped.already_migrated, 4);
+
+  // Deleted in the new engine, then a fresh legacy id with the same content: not resurrected.
+  engine.writer.remove({ factId: core[0].factId });
+  const resurrect = migrateLegacyMemories(engine, [{ source: 'legacy-global', rows: [legacyRow({ id: 'u9', content: 'Prefers concise answers' })] }]);
+  assert.equal(resurrect.migrated, 0);
+  assert.equal(resurrect.skipped.tombstoned, 1);
+});
+
+test('migration reads the real legacy store (user/global + project databases)', async (t) => {
+  const { project } = await withHome(t);
+  const globalDb = getGlobalDatabase();
+  upsertMemory(globalDb, normalizePersistentMemory({ content: 'Reply in Chinese by default', kind: 'preference' }, 'user'));
+  const projectDb = getProjectDatabase(project);
+  upsertMemory(projectDb, normalizePersistentMemory({ content: 'Run npm test before handoff', kind: 'convention' }, 'project'));
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  const dry = await migrateLegacyMemoryStore(engine, { workspaceRoot: project, dryRun: true });
+  assert.equal(dry.items.length, 2);
+  const report = await migrateLegacyMemoryStore(engine, { workspaceRoot: project });
+  assert.equal(report.migrated, 2);
+  assert.ok(fsSync.existsSync(report.backup.dbBackup));
+  // Legacy rows are untouched.
+  assert.equal(globalDb.prepare('SELECT COUNT(*) AS n FROM memories').get().n, 1);
+  await kickMemoryWorker(engine);
+  assert.equal(engine.access.search('npm test', { k: 5 })[0].scope.type, 'project');
+  assert.equal(engine.access.search('Chinese', { k: 5 })[0].scope.type, 'user');
+  assert.equal((await migrateLegacyMemoryStore(engine, { workspaceRoot: project })).migrated, 0);
+});
+
+test('codemini run / harness prompts get the L0 block through buildMemorySnapshot', async (t) => {
+  const { project } = await withHome(t);
+  const { buildMemorySnapshot } = await import('../src/core/memory-prompt.js');
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'Always state assumptions.' });
+  const text = await buildMemorySnapshot({ config: SQLITE, workspaceRoot: project });
+  assert.match(text, /<core_memory>[\s\S]*Always state assumptions\./);
+  assert.doesNotMatch(await buildMemorySnapshot({ config: { memory: { enabled: true } }, workspaceRoot: project }), /core_memory/);
+});

@@ -52,6 +52,7 @@ export function buildTurnUserPrompt({
   projectContextSnippet = '',
   projectContextGuidance = '',
   turnRoutingContext = '',
+  memoryText = '',
   userText = ''
 } = {}) {
   const prefix = String(turnContextPrefix || '').trim();
@@ -59,6 +60,7 @@ export function buildTurnUserPrompt({
   const guidance = String(projectContextGuidance || '').trim();
   const routing = String(turnRoutingContext || '').trim();
   const request = String(userText || '').trim();
+  const memory = String(memoryText || '').trim();
 
   const parts = [
     prefix,
@@ -66,6 +68,7 @@ export function buildTurnUserPrompt({
     snippet
       ? `<project_context>\n${snippet}\n${guidance ? `${guidance}\n` : ''}</project_context>`
       : '',
+    memory,
     request ? `<task>\n${request}\n</task>` : ''
   ].filter(Boolean);
 

@@ -222,7 +222,8 @@ export function createMemoryWriter(store, { principal } = {}) {
   }
 
   function save({ idempotencyKey, scope, category = 'preference', layer, content, summary = '', epistemic = 'fact',
-    confidence = 0.9, source = { kind: 'user', ref: '' }, evidence = [], validFromMs, semanticKey = '', purposes = [] }) {
+    confidence = 0.9, source = { kind: 'user', ref: '' }, evidence = [], validFromMs, semanticKey = '', purposes = [],
+    status, scopePending = false }) {
     assertScope(scope);
     if (!CATEGORIES.includes(category)) throw new Error(`invalid category: ${category}`);
     const text = String(content || '').trim();
@@ -231,8 +232,9 @@ export function createMemoryWriter(store, { principal } = {}) {
     return writeTx(store, 'user', ({ tx, at }) => withIdempotency(store, idempotencyKey, 'save', tx, () => {
       requireWrite(scope);
       return insertFact(store, { tx, at, actor: principal, origin: 'user', scope, category,
-        layer: layerFor(category, layer), status: category === 'candidate' ? 'candidate' : 'active', semanticKey,
-        content: text, summary, epistemic, confidence, source, evidence, validFromMs, purposes });
+        layer: layerFor(category, layer),
+        status: status === 'candidate' || category === 'candidate' || scopePending ? 'candidate' : 'active', semanticKey,
+        content: text, summary, epistemic, confidence, source, evidence, validFromMs, purposes, scopePending });
     }));
   }
 

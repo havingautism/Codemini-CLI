@@ -1,6 +1,7 @@
 import { listMemories } from './memory-store.js';
 import { budgetRetrievedMemoryItems, compactMemoryHit, retrieveMemories, renderRetrievedMemory } from './memory-retriever.js';
 import { fitMemoryItemsToTokenBudget } from './memory-token-budget.js';
+import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory } from './memory/runtime.js';
 
 function renderScope(title, items = []) {
   if (!Array.isArray(items) || items.length === 0) return '';
@@ -165,6 +166,16 @@ export async function composeMemorySnapshot({
 }
 
 export async function buildMemorySnapshot(opts = {}) {
+  // memory.engine = sqlite: the L0 core block from the access layer
+  // (codemini run, harness, planner prompts that do not pass a snapshot).
+  if (isSqliteMemory(opts.config)) {
+    const workspaceRoot = opts.workspaceRoot || process.cwd();
+    try {
+      await prepareSqliteMemory({ config: opts.config, workspaceRoot });
+      return composeSqliteCoreSnapshot({ config: opts.config, workspaceRoot }).text;
+    }
+    catch { return ''; }
+  }
   const composed = await composeMemorySnapshot(opts);
   return composed.text;
 }

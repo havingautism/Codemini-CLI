@@ -322,3 +322,49 @@ test('project navigation refreshes for a new indexed file and preserves earlier 
     assert.match(refreshedUsers[2].content, /<project_context>\n- relevant_files:\n  - sandbox-policy\.js/);
   }, 'normal', true);
 });
+
+test('sqlite memory engine: frozen L0 stays byte-identical; edits ride in the tail; deletes rebuild', async () => {
+  const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
+  const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
+  await withRuntime(async ({ dir, bodies, runtime, config }) => {
+    config.memory.engine = 'sqlite';
+    config.memory.sqlite = { auto_migrate: false };
+    try {
+      const engine = getRuntimeMemoryEngine({ config, workspaceRoot: dir });
+      const pinned = engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'Answer with the conclusion first.' });
+      const systemOf = (body) => body.messages.find((message) => message.role === 'system').content;
+      const toolNames = (body) => (body.tools || []).map((tool) => tool.function?.name || tool.name);
+
+      await runtime.submitMessage({ text: 'first turn' });
+      const first = systemOf(bodies.at(-1));
+      assert.match(first, /<core_memory>[\s\S]*Answer with the conclusion first\./);
+      assert.ok(toolNames(bodies.at(-1)).includes('memory_search'));
+      assert.ok(!toolNames(bodies.at(-1)).includes('search_memory'));
+
+      // New L0 facts do not disturb the frozen prefix.
+      engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'Use pnpm for installs.' });
+      await runtime.submitMessage({ text: 'second turn' });
+      assert.equal(systemOf(bodies.at(-1)), first);
+      assert.equal(JSON.stringify(bodies.at(-1).tools), JSON.stringify(bodies[0].tools));
+
+      // An edit keeps the prefix and adds a correction to the volatile tail.
+      engine.writer.update({ factId: pinned.factId, expectedRevision: pinned.revision, content: 'Answer with the conclusion first, then evidence.' });
+      await runtime.submitMessage({ text: 'third turn' });
+      assert.equal(systemOf(bodies.at(-1)), first);
+      const userTail = JSON.stringify(bodies.at(-1).messages.filter((message) => message.role === 'user'));
+      assert.match(userTail, /memory_corrections[\s\S]*then evidence/);
+
+      // A delete must leave the cached prefix on the very next request.
+      engine.writer.remove({ factId: pinned.factId });
+      await runtime.submitMessage({ text: 'fourth turn' });
+      const rebuilt = systemOf(bodies.at(-1));
+      assert.notEqual(rebuilt, first);
+      assert.doesNotMatch(rebuilt, /conclusion first/);
+      assert.match(rebuilt, /Use pnpm for installs\./);
+      await runtime.submitMessage({ text: 'fifth turn' });
+      assert.equal(systemOf(bodies.at(-1)), rebuilt);
+    } finally {
+      closeRuntimeMemoryEngines();
+    }
+  }, 'normal', false, true);
+});

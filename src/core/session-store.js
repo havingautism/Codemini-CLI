@@ -407,6 +407,12 @@ function sanitizeSession(session, fallbackId = '') {
   if (typeof session?.memoryBootstrapSnapshot === 'string') {
     out.memoryBootstrapSnapshot = session.memoryBootstrapSnapshot;
   }
+  if (session?.memoryCoreFrozen && Array.isArray(session.memoryCoreFrozen.facts)) {
+    out.memoryCoreFrozen = {
+      facts: session.memoryCoreFrozen.facts.map((fact) => ({ factId: String(fact.factId), vid: Number(fact.vid) })),
+      digest: String(session.memoryCoreFrozen.digest || '')
+    };
+  }
   if (Array.isArray(session?.activatedToolNames)) {
     out.activatedToolNames = [...new Set(
       session.activatedToolNames.map((name) => String(name || '').trim()).filter(Boolean),
@@ -784,6 +790,9 @@ export async function createContinuationSession(source, { messages = [], compact
   }
   if (typeof source?.memoryBootstrapSnapshot === 'string') {
     created.memoryBootstrapSnapshot = source.memoryBootstrapSnapshot;
+  }
+  if (source?.memoryCoreFrozen && Array.isArray(source.memoryCoreFrozen.facts)) {
+    created.memoryCoreFrozen = { facts: source.memoryCoreFrozen.facts.map((fact) => ({ ...fact })), digest: source.memoryCoreFrozen.digest || '' };
   }
   if (Array.isArray(source?.activatedToolNames)) {
     created.activatedToolNames = [...source.activatedToolNames];

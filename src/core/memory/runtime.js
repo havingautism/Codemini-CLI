@@ -1,0 +1,175 @@
+// Runtime glue for `memory.engine: 'sqlite'`: one place the chat runtime,
+// `codemini run`, the session reviewer and the tools reach the engine.
+// Every helper re-reads through the access layer; nothing here caches
+// memory content except the per-session frozen L0 snapshot, which is
+// re-validated against the latest state every turn (planSnapshotRefresh).
+
+import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, resolveMemoryEngine } from './index.js';
+import { buildCoreSnapshot, planSnapshotRefresh } from './core-snapshot.js';
+import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates } from './prompts.js';
+import { contentHash } from './text.js';
+
+export { resolveMemoryEngine };
+
+/**
+ * Engine for the current workspace with LLM worker hooks bound, so whichever
+ * caller ends up draining the queue can run extraction jobs.
+ */
+export function getRuntimeMemoryEngine({ config, workspaceRoot, complete } = {}) {
+  const base = getBaseEngine({ config, workspaceRoot });
+  if (!base) return null;
+  return createSqliteMemoryEngine({ config, store: base.store, workspaceRoot,
+    ...createLlmWorkerHooks({ config, complete, projectDir: workspaceRoot }) });
+}
+
+export const isSqliteMemory = (config) => config?.memory?.enabled !== false && resolveMemoryEngine(config) === 'sqlite';
+
+export const SQLITE_MEMORY_GUIDE = 'Memory: <core_memory> lists pinned facts by id. Use memory_search / memory_read for anything else and cite fact ids; session_search finds raw past-session evidence. Use save_memory only for explicit lasting preferences or stable project conventions; never secrets.';
+
+const migrationRuns = new Map();
+
+/**
+ * First use per project (and per process): import the legacy memory store,
+ * once, with a backup. Idempotent; the mem_meta marker only saves rescans.
+ * Disable with memory.sqlite.auto_migrate = false and run `codemini memory migrate`.
+ */
+export async function prepareSqliteMemory({ config, workspaceRoot }) {
+  if (!isSqliteMemory(config) || config?.memory?.sqlite?.auto_migrate === false) return null;
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
+  if (!engine) return null;
+  const marker = `auto_migrated:${engine.scopes.project?.id || 'user-only'}`;
+  const key = `${engine.store.filePath}|${marker}`;
+  if (!migrationRuns.has(key)) {
+    migrationRuns.set(key, (async () => {
+      if (engine.store.db.prepare('SELECT 1 FROM mem_meta WHERE key = ?').get(marker)) return { skipped: 'done' };
+      const { migrateLegacyMemoryStore } = await import('./migrate-legacy.js');
+      const report = await migrateLegacyMemoryStore(engine, { workspaceRoot });
+      engine.store.db.prepare('INSERT OR REPLACE INTO mem_meta(key, value) VALUES (?, ?)')
+        .run(marker, JSON.stringify({ at: engine.store.now(), migrated: report.migrated, linked: report.linked }));
+      if (report.migrated) kickMemoryWorker(engine);
+      return report;
+    })().catch((error) => ({ error: String(error?.message || error) })));
+  }
+  return migrationRuns.get(key);
+}
+
+function coreTokens(config) {
+  return Number(config?.memory?.bootstrap?.max_tokens ?? 600);
+}
+
+/** L0 block for the system prompt plus what was frozen into it. */
+export function composeSqliteCoreSnapshot({ config, workspaceRoot }) {
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
+  if (!engine) return { text: '', frozen: null };
+  const snapshot = buildCoreSnapshot(engine.access, { maxTokens: coreTokens(config) });
+  return { text: snapshot.text, frozen: { facts: snapshot.facts, digest: snapshot.digest } };
+}
+
+/**
+ * Per turn: keep the frozen prefix byte-identical when possible.
+ * keep    -> nothing to add
+ * correct -> corrections ride in the volatile user tail
+ * rebuild -> a frozen fact was deleted or revoked; it must leave the prefix
+ */
+export function refreshSqliteCoreSnapshot({ config, workspaceRoot, frozen }) {
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
+  if (!engine) return { action: 'keep', corrections: '' };
+  const plan = planSnapshotRefresh(engine.access, frozen || { facts: [] });
+  if (plan.action !== 'rebuild') return plan;
+  const rebuilt = composeSqliteCoreSnapshot({ config, workspaceRoot });
+  return { ...plan, text: rebuilt.text, frozen: rebuilt.frozen };
+}
+
+const draining = new WeakMap();
+
+/** Run the worker in the background, single-flight per database. Never awaited by a turn. */
+export function kickMemoryWorker(engine, { delayMs = 0 } = {}) {
+  if (!engine) return null;
+  const store = engine.store;
+  const current = draining.get(store);
+  if (current) { current.again = true; return current.promise; }
+  const state = { again: false, promise: null };
+  state.promise = new Promise((resolve) => {
+    const timer = setTimeout(async () => {
+      let results = [];
+      try {
+        do {
+          state.again = false;
+          results = results.concat(await engine.worker.drain());
+        } while (state.again);
+      } catch { /* jobs carry their own retry state */ }
+      draining.delete(store);
+      resolve(results);
+    }, delayMs);
+    timer.unref?.();
+  });
+  draining.set(store, state);
+  return state.promise;
+}
+
+function llmCaller(config, complete) {
+  return async (messages) => {
+    const { resolveAuxiliaryModel } = await import('../model-settings.js');
+    const call = complete || (await import('../provider/index.js')).createChatCompletion;
+    const result = await call({
+      sdkProvider: config?.sdk?.provider,
+      baseUrl: config?.gateway?.base_url,
+      apiKey: config?.gateway?.api_key,
+      ...resolveAuxiliaryModel(config),
+      messages,
+      temperature: 0,
+      timeoutMs: 30000
+    });
+    const { parseModelJsonObject } = await import('../model-json.js');
+    return parseModelJsonObject(result?.text || '');
+  };
+}
+
+/** Extractor/reviewer bound to the configured auxiliary model (DeepSeek-compatible chat API). */
+export function createLlmWorkerHooks({ config, complete, projectDir = '' } = {}) {
+  const ask = llmCaller(config, complete);
+  const extractor = async (payload) => {
+    const parsed = await ask(buildExtractionMessages({ sessionId: payload.sessionId, projectDir, records: payload.records }));
+    if (!parsed) throw new Error('extractor returned invalid JSON');
+    return toAdmissionCandidates(parsed, payload);
+  };
+  const reviewer = config?.memory?.sqlite?.llm_reflection === true
+    ? async (row) => (await ask(buildReflectionMessages(row)))?.verdict || null
+    : null;
+  return { extractor, reviewer };
+}
+
+/**
+ * Session review for the sqlite engine (replaces the legacy inbox capture):
+ * 1. user/tool messages land as L2 raw records in the project scope (session_search evidence)
+ * 2. one extraction job is queued with both scopes offered; admission classifies each candidate
+ * 3. the worker drains in the background
+ * Idempotent per message content: re-reviewing the same session writes nothing new.
+ */
+export async function reviewSessionIntoSqlite({ session, messages, config, complete, workspaceRoot }) {
+  const root = workspaceRoot || session?.projectDir || process.cwd();
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot: root, complete });
+  if (!engine) return { skipped: true, reason: 'engine-off' };
+  const records = [];
+  let stored = 0;
+  messages.forEach((message, index) => {
+    const text = String(message?.content || '').trim();
+    const record = { index, role: message.role, text: text.slice(0, 2000) };
+    if (message.role !== 'assistant' && text.length >= 12 && engine.scopes.project) {
+      try {
+        const saved = engine.writer.save({
+          idempotencyKey: `l2:${session.id}:${index}:${contentHash(text)}`,
+          scope: engine.scopes.project, category: 'raw', layer: 'L2', content: record.text,
+          summary: `${message.role} #${index}`, epistemic: 'fact', confidence: 1,
+          source: { kind: 'session', ref: `${session.id}#${index}` }
+        });
+        record.factId = saved.factId;
+        if (!saved.replayed) stored += 1;
+      } catch { /* sensitive or tombstoned: never stored, never cited */ }
+    }
+    records.push(record);
+  });
+  const queued = engine.worker.enqueueExtraction({ sessionId: session.id, scopes: engine.scopes, records });
+  const results = await kickMemoryWorker(engine);
+  return { ok: true, sessionId: session.id, stored, queued: queued.queued, jobs: Array.isArray(results) ? results.length : 0 };
+}

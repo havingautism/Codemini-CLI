@@ -13,6 +13,7 @@ const CHATTER = /^(ok|okay|thanks|thank you|好的|谢谢|收到|嗯|行)[.!。�
 
 const PROJECT_SIGNALS = [
   /(?:^|[\s`'"(])(?:\.{0,2}\/)?[\w@.-]+\/[\w@./-]+/, // a path like src/core/x.js
+  /(?:^|[\s`'"(])[\w@.-]+\/(?=$|[\s`'"),.;:])/, // a directory like tests/
   /\b[\w-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|c|cc|cpp|h|hpp|vue|svelte|json|ya?ml|toml|sql|sh|md|css|scss|html)\b/i,
   /\b(?:repo|repository|codebase|monorepo|module|package\.json|tsconfig|schema|migration|endpoint|api route|build script|ci pipeline|test suite|branch|commit|lint rule|architecture|directory|folder)\b/i,
   /(?:仓库|代码库|项目里|本项目|这个项目|模块|架构|目录|分支|接口|表结构|迁移|构建|流水线|测试用例|配置文件)/,

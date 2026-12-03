@@ -7,6 +7,7 @@ import { handleWeb } from './commands/web.js';
 import { handleHarness } from './commands/harness.js';
 import { handleSchedule } from './commands/schedule.js';
 import { handleFeishu } from './commands/feishu.js';
+import { handleMemory } from './commands/memory.js';
 import { VERSION } from './core/version.js';
 
 function printHelp() {
@@ -25,6 +26,7 @@ Usage:
   codemini doctor
   codemini schedule start|status
   codemini feishu run <key> <task> [--image <path>]... [--file <path>]... [--stdin]|sessions [--all]|reset <key>
+  codemini memory migrate [--dry-run] [--project <dir>] [--backup-dir <dir>]
   codemini skill list|install|enable|disable|inspect|reindex
   codemini --version
   codemini --help`);
@@ -32,7 +34,7 @@ Usage:
 
 export async function runCli(args) {
   const [command, ...rest] = args;
-  const knownCommands = new Set(['chat', 'run', 'config', 'doctor', 'skill', 'web', 'harness', 'schedule', 'feishu']);
+  const knownCommands = new Set(['chat', 'run', 'config', 'doctor', 'skill', 'web', 'harness', 'schedule', 'feishu', 'memory']);
 
   if (!command || command === '--help' || command === '-h') {
     if (!command) {
@@ -64,6 +66,9 @@ export async function runCli(args) {
       return;
     case 'feishu':
       await handleFeishu(rest);
+      return;
+    case 'memory':
+      await handleMemory(rest);
       return;
     case 'chat':
       await handleChat(rest);

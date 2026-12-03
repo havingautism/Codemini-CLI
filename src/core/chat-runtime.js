@@ -131,6 +131,7 @@ import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
 import { composeMemorySnapshot, isMemoryBootstrapEnabled } from './memory-prompt.js';
+import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
 import {
@@ -492,7 +493,7 @@ export const EXECUTION_MODE_TOOL_POLICY = {
   code: [
     'read', 'search_code', 'grep', 'ast_grep', 'list', 'glob', 'ast_query', 'read_ast_node',
     'query_project_index', 'query_project_graph', 'tool_search', 'skill', 'web_fetch', 'web_search',
-    'save_memory',
+    'save_memory', 'memory_search', 'memory_read', 'session_search',
     'tasks',
     'edit', 'write', 'apply_patch', 'delete', 'run',
     'run_subagent', 'fork_task', 'land_workers', 'cancel_worker', 'crew_status', 'crew_send', 'crew_inbox', 'request_user_input',
@@ -2919,7 +2920,7 @@ async function capturePlanFailureLesson({
   totalSteps = 0,
   config = {}
 } = {}) {
-  if (config?.memory?.enabled === false || config?.memory?.auto_capture === false) return null;
+  if (config?.memory?.enabled === false || config?.memory?.auto_capture === false || isSqliteMemory(config)) return null;
   const role = String(step?.role || 'step').trim() || 'step';
   const title = String(step?.title || 'plan step').trim() || 'plan step';
   const reason = String(step?.failureReason || step?.output || 'plan step failed').trim().slice(0, 400);
@@ -4904,6 +4905,9 @@ async function askModelInSession({
     projectContextSnippet,
     projectContextGuidance,
     turnRoutingContext,
+    // sqlite engine: per-turn memory corrections must reach this request
+    // (the stored user message is replaced by this prompt below).
+    memoryText: isSqliteMemory(config) ? retrievedText : '',
     userText: modelInputText
   });
 
@@ -8409,10 +8413,34 @@ export async function createChatRuntime({
     if (typeof currentSession?.memoryBootstrapSnapshot === 'string') {
       return currentSession.memoryBootstrapSnapshot;
     }
+    if (isSqliteMemory(config)) {
+      // L0 is frozen per session; refreshSqliteMemoryTurn() re-validates it every turn.
+      await prepareSqliteMemory({ config, workspaceRoot: root });
+      let composed = { text: '', frozen: { facts: [], digest: '' } };
+      try { composed = composeSqliteCoreSnapshot({ config, workspaceRoot: root }); } catch { /* engine unavailable */ }
+      currentSession.memoryBootstrapSnapshot = composed.text || '';
+      currentSession.memoryCoreFrozen = composed.frozen || { facts: [], digest: '' };
+      await saveSession(currentSession).catch(() => {});
+      return currentSession.memoryBootstrapSnapshot;
+    }
     const composed = await composeMemorySnapshot({ config, workspaceRoot: root, query: '' }).catch(() => ({ text: '' }));
     currentSession.memoryBootstrapSnapshot = composed.text || '';
     await saveSession(currentSession).catch(() => {});
     return currentSession.memoryBootstrapSnapshot;
+  };
+  // sqlite engine, per turn: deletes/revokes of frozen L0 facts force a
+  // rebuild (they must leave the cached prefix); edits ride in the user tail.
+  const refreshSqliteMemoryTurn = async () => {
+    const frozen = currentSession?.memoryCoreFrozen || { facts: [] };
+    let plan;
+    try { plan = refreshSqliteCoreSnapshot({ config, workspaceRoot: root, frozen }); } catch { return { retrievedText: '', inject: null }; }
+  
+    if (plan.action === 'rebuild') {
+      currentSession.memoryBootstrapSnapshot = plan.text || '';
+      currentSession.memoryCoreFrozen = plan.frozen || { facts: [], digest: '' };
+      await saveSession(currentSession).catch(() => {});
+    }
+    return { retrievedText: plan.action === 'correct' ? plan.corrections : '', inject: null };
   };
   const reloadCommandsAndSkills = async ({ force = false } = {}) => {
     if (!force && Date.now() - commandsReloadedAt < COMMAND_RELOAD_TTL_MS) return false;
@@ -8736,7 +8764,8 @@ export async function createChatRuntime({
   };
 
   const captureCompactSummary = async ({ summary, mode, beforeTokens, afterTokens }) => {
-    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false) return null;
+    // The sqlite engine learns from the session review (L2 records + extraction), not the legacy inbox.
+    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false || isSqliteMemory(config)) return null;
     const normalizedSummary = String(summary || '').trim();
     if (!normalizedSummary) return null;
     const entrySummary = `Context compacted (${mode}): ${beforeTokens} -> ${afterTokens} tokens`;
@@ -8752,7 +8781,7 @@ export async function createChatRuntime({
   };
 
   const shouldAutoCaptureUserPrompt = (text) => {
-    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false) return false;
+    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false || isSqliteMemory(config)) return false;
     return shouldAutoCaptureUserPromptShared(text);
   };
 
@@ -8797,13 +8826,20 @@ export async function createChatRuntime({
     includeMemoryGuide = true,
     userQuery = '',
   } = {}) => {
-    const memoryGuide = 'Use save_memory for explicit requests to retain durable information. Coding discoveries go through session review.';
-    const [skillsPrompt, memorySnapshot, recalled] = await Promise.all([
+    const sqliteMemory = isSqliteMemory(config);
+    const memoryGuide = sqliteMemory
+      ? SQLITE_MEMORY_GUIDE
+      : 'Use save_memory for explicit requests to retain durable information. Coding discoveries go through session review.';
+    if (sqliteMemory) await getSessionMemoryBootstrap();
+    const [skillsPrompt, recalled] = await Promise.all([
       includeSkillIndex ? getSkillIndexPrompt() : Promise.resolve(''),
-      getSessionMemoryBootstrap(),
-      composeMemorySnapshot({ config, workspaceRoot: root, query: userQuery, includeBootstrap: false })
-        .catch(() => ({ retrievedText: '', inject: null })),
+      sqliteMemory
+        ? refreshSqliteMemoryTurn()
+        : composeMemorySnapshot({ config, workspaceRoot: root, query: userQuery, includeBootstrap: false })
+          .catch(() => ({ retrievedText: '', inject: null })),
     ]);
+    // Read after the refresh: a rebuild replaces the frozen L0 block.
+    const memorySnapshot = await getSessionMemoryBootstrap();
     turnMemorySnapshot = recalled;
     return composeSystemPrompt({
       shellRulesPrompt: getMemoizedBaseSystemPrompt(),

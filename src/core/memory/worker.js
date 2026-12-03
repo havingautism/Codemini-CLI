@@ -217,6 +217,11 @@ export function createMemoryWorker(store, {
         const refs = new Set(evidence.map((item) => item.ref));
         const verdict = prepared.verdict
           || (row.epistemic === 'fact' && refs.size >= 2 ? 'verify' : 'keep');
+        if (verdict === 'reject') {
+          sql(store, "UPDATE mem_facts SET status = 'invalidated', updated_tx = :tx, revision = revision + 1 WHERE fact_id = :id")
+            .run({ tx, id: row.fact_id });
+          appendEvent(store, { kind: 'invalidate', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });
+        }
         if (verdict === 'verify') {
           sql(store, "UPDATE mem_facts SET status = 'active', updated_tx = :tx, revision = revision + 1 WHERE fact_id = :id")
             .run({ tx, id: row.fact_id });

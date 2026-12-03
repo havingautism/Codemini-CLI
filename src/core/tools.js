@@ -144,6 +144,8 @@ import {
 import { atomicWriteUtf8 } from "./atomic-write.js";
 import { evaluate, fromConfig, mergeRules } from "./permission/index.js";
 import { collectNestedInstructions } from "./project-instructions.js";
+import { isSqliteMemory } from "./memory/runtime.js";
+import { buildSqliteMemoryTools, LEGACY_ONLY_MEMORY_TOOLS, SQLITE_MEMORY_READ_TOOLS } from "./memory/tools.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
 const BACKGROUND_TASK_POLL_MS = 150;
 const SKILL_ALIASES = new Map();
@@ -7565,6 +7567,27 @@ export function getBuiltinTools({
     };
     return Object.assign(wrapped, handler);
   };
+
+  // memory.engine = sqlite: the access-layer tools replace the legacy memory
+  // tools. Reads are direct tools; save/forget stay deferred like before.
+  if (isSqliteMemory(config)) {
+    const sqliteMemory = buildSqliteMemoryTools({ config, workspaceRoot });
+    for (const name of LEGACY_ONLY_MEMORY_TOOLS) {
+      delete handlers[name];
+      delete formatters[name];
+      delete deferredToolCatalog[name];
+    }
+    definitions = definitions.filter((def) => !LEGACY_ONLY_MEMORY_TOOLS.includes(def?.function?.name));
+    for (const name of SQLITE_MEMORY_READ_TOOLS) {
+      if (!definitions.some((def) => def?.function?.name === name)) definitions.push(sqliteMemory.definitions[name]);
+    }
+    for (const name of ["save_memory", "forget_memory"]) {
+      if (deferredToolCatalog[name]) deferredToolCatalog[name] = sqliteMemory.definitions[name];
+      definitions = definitions.map((def) => (def?.function?.name === name ? sqliteMemory.definitions[name] : def));
+    }
+    Object.assign(handlers, sqliteMemory.handlers);
+    Object.assign(formatters, sqliteMemory.formatters);
+  }
 
   const coordinatedHandlers = {};
   for (const [name, handler] of Object.entries(handlers)) {

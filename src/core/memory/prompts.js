@@ -1,0 +1,82 @@
+// Worker prompts (diagram block 3). Output must match admission.js; the
+// admission gate, not the model, has the last word on scope and status.
+
+export const EXTRACTION_PROMPT_VERSION = 1;
+
+export const EXTRACTION_SYSTEM_PROMPT = `You extract durable memory candidates from a finished coding-assistant session.
+
+Keep only what helps future sessions:
+- preference: lasting user preferences or habits the user stated
+- decision: project decisions that were accepted, implemented or verified
+- domain: stable facts about the project, its environment or its domain
+- experience: reusable lessons backed by a correction, a successful fix or observed tool behaviour
+
+Discard current-task instructions, temporary constraints, transient errors, branch names, ports, tokens,
+brainstorms, rejected ideas, anything only the assistant claimed, anything cheaply re-read from files, and secrets.
+
+Every candidate must cite the record indices it rests on. A claim is a "fact" only when a user record or a
+tool record says it; otherwise it is an "inference".
+scope_hint: "project" when the statement is about this repository, its files, modules, build or architecture;
+"user" when it is about the person and holds across projects. Leave it empty if unsure.
+
+Respond with JSON only:
+{"candidates":[{"category":"preference|decision|domain|experience","content":"one durable statement",
+"summary":"under 80 chars","semantic_key":"stable-namespace-key","epistemic":"fact|inference",
+"confidence":0.0,"scope_hint":"project|user|","evidence_indices":[0]}]}
+Return {"candidates":[]} when nothing qualifies.`;
+
+export const REFLECTION_SYSTEM_PROMPT = `You review one memory candidate against its evidence.
+Answer "verify" only if the evidence directly supports the claim and it is durable, "reject" if it is wrong,
+temporary or unsupported, otherwise "keep" (stay a candidate).
+Respond with JSON only: {"verdict":"verify|keep|reject","reason":"short"}`;
+
+function renderRecords(records = [], maxChars = 12000) {
+  const lines = [];
+  let used = 0;
+  for (const record of records) {
+    const line = `[${record.index}|${record.role}] ${String(record.text || '').replace(/\s+/g, ' ').trim()}`;
+    if (used + line.length > maxChars) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  return lines.join('\n');
+}
+
+export function buildExtractionMessages({ sessionId, projectDir = '', records = [], maxChars }) {
+  return [
+    { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
+    { role: 'user', content: `Session ${sessionId}. Project: ${projectDir}\n\n${renderRecords(records, maxChars)}` }
+  ];
+}
+
+export function buildReflectionMessages(row) {
+  return [
+    { role: 'system', content: REFLECTION_SYSTEM_PROMPT },
+    { role: 'user', content: `Candidate (${row.epistemic}, confidence ${row.confidence}): ${row.content}\nEvidence: ${row.evidence_json}` }
+  ];
+}
+
+const EVIDENCE_KIND = { user: 'user_message', tool: 'tool_result', assistant: 'assistant' };
+
+/** Map model output to admission input; evidence indices become refs (and L2 fact ids for lineage). */
+export function toAdmissionCandidates(parsed, { sessionId, records = [] }) {
+  const byIndex = new Map(records.map((record) => [Number(record.index), record]));
+  return (Array.isArray(parsed?.candidates) ? parsed.candidates : []).map((candidate) => ({
+    category: String(candidate?.category || ''),
+    content: String(candidate?.content || ''),
+    summary: String(candidate?.summary || ''),
+    semanticKey: String(candidate?.semantic_key || ''),
+    epistemic: candidate?.epistemic === 'fact' ? 'fact' : 'inference',
+    confidence: Number(candidate?.confidence),
+    scopeHint: ['project', 'user'].includes(candidate?.scope_hint) ? candidate.scope_hint : '',
+    evidence: (Array.isArray(candidate?.evidence_indices) ? candidate.evidence_indices : [])
+      .map((index) => byIndex.get(Number(index)))
+      .filter(Boolean)
+      .map((record) => ({
+        kind: EVIDENCE_KIND[record.role] || 'session',
+        ref: `${sessionId}#${record.index}`,
+        quote: String(record.text || '').slice(0, 240),
+        factId: record.factId || undefined
+      }))
+  }));
+}

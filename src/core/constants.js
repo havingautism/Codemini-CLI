@@ -9,7 +9,11 @@ export const MEMORY_ALWAYS_ALLOW_TOOLS = [
   'list_memory',
   'search_memory',
   'forget_memory',
-  'dream_consolidate'
+  'dream_consolidate',
+  // memory.engine = sqlite (read-only, access-layer gated)
+  'memory_search',
+  'memory_read',
+  'session_search'
 ];
 
 // ─── 工具遍历跳过的目录（glob / list / grep 等）─────────────────────

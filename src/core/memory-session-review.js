@@ -21,6 +21,7 @@ import {
 } from './memory-review-store.js';
 import { appendStructuredOutputLanguageRule } from './reply-language.js';
 import { parseModelJsonObject } from './model-json.js';
+import { isSqliteMemory, reviewSessionIntoSqlite } from './memory/runtime.js';
 
 export const SESSION_MEMORY_REVIEWER_VERSION = 1;
 
@@ -223,6 +224,9 @@ export async function reviewSessionMemory({ sessionId, config }) {
   const session = await loadSession(sessionId);
   const messages = visibleConversationMessages(session);
   if (messages.length < 2) return { skipped: true, reason: 'insufficient-conversation' };
+  // memory.engine = sqlite: L2 session records + one extraction job; the
+  // worker's admission gate decides scope and status. Idempotent per message.
+  if (isSqliteMemory(config)) return reviewSessionIntoSqlite({ session, messages, config });
   // A changed decision policy must not reuse an earlier review's completion marker.
   const contentHash = config?.harness?.distillation?.memory_enabled === true ? sha256(JSON.stringify({ conversation: conversationHash(messages),
     distillation: config?.harness?.distillation || {}, enabled: config?.harness?.enabled,
