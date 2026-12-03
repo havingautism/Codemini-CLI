@@ -272,21 +272,27 @@ export function createMemoryWorker(store, {
         if (!scopeHasPurpose(store, scope, 'consolidation')) return { skipped: 'not_authorized' };
         const promoted = [];
         const demoted = [];
-        const decayed = sql(store, `SELECT f.fact_id, v.vid, v.confidence, t.at_ms FROM mem_facts f
-          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL JOIN mem_tx t ON t.tx = f.updated_tx
+        // Decay runs on freshness: the newest version or independent
+        // confirmation. updated_tx is bumped by promote/demote themselves, so
+        // using it reset the clock and a demoted fact was re-promoted in the
+        // same job.
+        const FRESH_SQL = `(SELECT at_ms FROM mem_tx WHERE tx = MAX(v.tx_from,
+          COALESCE((SELECT MAX(c.tx) FROM mem_confirmations c WHERE c.fact_id = f.fact_id), 0)))`;
+        const weightOf = (row) => Number(row.confidence)
+          * 0.5 ** (Math.max(0, (at - Number(row.fresh_ms)) / 86_400_000) / halfLifeDays);
+        const decayed = sql(store, `SELECT f.fact_id, v.vid, v.confidence, ${FRESH_SQL} AS fresh_ms FROM mem_facts f
+          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
           WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer = 'L0' AND f.pinned = 0`)
           .all({ type: scope.type, id: scope.id });
         for (const row of decayed) {
-          const ageDays = Math.max(0, (at - Number(row.at_ms)) / 86_400_000);
-          const weight = Number(row.confidence) * 0.5 ** (ageDays / halfLifeDays);
-          if (weight >= demoteBelow) continue;
+          if (weightOf(row) >= demoteBelow) continue;
           sql(store, "UPDATE mem_facts SET layer = 'L1', updated_tx = :tx WHERE fact_id = :id").run({ tx, id: row.fact_id });
           appendEvent(store, { kind: 'demote', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });
           demoted.push(row.fact_id);
         }
         let core = Number(sql(store, `SELECT COUNT(*) AS n FROM mem_facts WHERE scope_type = :type AND scope_id = :id
           AND status = 'active' AND layer = 'L0'`).get({ type: scope.type, id: scope.id }).n);
-        const eligible = sql(store, `SELECT f.fact_id, v.vid FROM mem_facts f
+        const eligible = sql(store, `SELECT f.fact_id, v.vid, v.confidence, ${FRESH_SQL} AS fresh_ms FROM mem_facts f
           JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
           WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer = 'L1'
             AND f.category IN ('preference','decision') AND v.epistemic = 'fact' AND v.confidence >= 0.8
@@ -294,6 +300,7 @@ export function createMemoryWorker(store, {
           ORDER BY f.confirm_count DESC, f.created_tx, f.fact_id`).all({ type: scope.type, id: scope.id, min: promoteConfirmations });
         for (const row of eligible) {
           if (core >= coreLimit) break;
+          if (weightOf(row) < demoteBelow) continue; // stale: needs fresh evidence first
           sql(store, "UPDATE mem_facts SET layer = 'L0', updated_tx = :tx WHERE fact_id = :id").run({ tx, id: row.fact_id });
           appendEvent(store, { kind: 'promote', factId: row.fact_id, vid: row.vid, origin: 'worker', tx });
           promoted.push(row.fact_id);

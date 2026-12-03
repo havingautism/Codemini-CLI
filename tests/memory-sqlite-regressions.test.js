@@ -99,3 +99,40 @@ test('project wins even when the project entry ranks outside the Top-K pool', as
   // Without a project scope in view the personal entry is visible again.
   assert.ok(access.search('indent', { k: 3, scopes: [USER] }).some((item) => item.factId === shadowed.factId));
 });
+
+test('a decayed L0 fact stays demoted until it is confirmed again', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memdecay-'));
+  let clock = Date.UTC(2026, 0, 1);
+  const store = openMemoryDatabase(path.join(dir, 'memory.sqlite'), { now: () => clock });
+  t.after(async () => { store.db.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const writer = createMemoryWriter(store, { principal: OWNER });
+  writer.ensureOwner(USER);
+  for (const purpose of PURPOSES) writer.grantPurpose({ scope: USER, purpose });
+  let next = [];
+  const worker = createMemoryWorker(store, { extractor: async () => next, backoffMs: () => 0 });
+  const layer = (id) => store.db.prepare('SELECT layer FROM mem_facts WHERE fact_id = ?').get(id).layer;
+
+  const fact = writer.save({ scope: USER, category: 'preference', content: 'answers in Chinese', confidence: 0.9 });
+  store.db.prepare('UPDATE mem_facts SET confirm_count = 3 WHERE fact_id = ?').run(fact.factId);
+  writer.save({ scope: USER, content: 'nudge one' });
+  await worker.drain();
+  assert.equal(layer(fact.factId), 'L0');
+
+  clock += 400 * 86_400_000; // 0.9 * 0.5^(400/90) ≈ 0.04, below the demotion threshold
+  writer.save({ scope: USER, content: 'nudge two' });
+  await worker.drain();
+  assert.equal(layer(fact.factId), 'L1', 'decayed fact was demoted and immediately re-promoted');
+
+  writer.save({ scope: USER, content: 'nudge three' });
+  await worker.drain();
+  assert.equal(layer(fact.factId), 'L1');
+
+  // New, independent evidence refreshes it.
+  next = [{ category: 'preference', content: 'answers in Chinese', epistemic: 'fact', confidence: 0.9,
+    evidence: [{ kind: 'user_message', ref: 's9#0' }] }];
+  worker.enqueueExtraction({ sessionId: 's9', scopes: { user: USER }, records: [{ index: 0, role: 'user', text: 'answer in Chinese please' }] });
+  await worker.drain();
+  writer.save({ scope: USER, content: 'nudge four' });
+  await worker.drain();
+  assert.equal(layer(fact.factId), 'L0');
+});
