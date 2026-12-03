@@ -62,3 +62,25 @@ test('legacy migration does not resurrect content deleted in another scope', asy
   assert.equal(report.migrated, 0);
   assert.equal(report.skipped.tombstoned, 1);
 });
+
+test('re-extracting the same evidence does not count as a new confirmation', async (t) => {
+  const candidate = { category: 'preference', content: 'reply in Chinese by default', epistemic: 'fact', confidence: 0.9,
+    evidence: [{ kind: 'user_message', ref: 'sess#0' }] };
+  let evidence = candidate.evidence;
+  const { store, worker } = await setup(t, { extractor: async () => [{ ...candidate, evidence }] });
+  for (let i = 0; i < 3; i += 1) {
+    // A growing session is reviewed again; the old message is cited again.
+    worker.enqueueExtraction({ sessionId: 'sess', scopes: { user: USER, project: PROJECT }, records: [{ index: 0 }, { index: i + 1 }] });
+    await worker.drain();
+  }
+  let [fact] = workerFacts(store);
+  assert.equal(fact.confirm_count, 0, 'same evidence, no confirmation');
+  assert.equal(store.db.prepare("SELECT layer FROM mem_facts WHERE fact_id = ?").get(fact.fact_id).layer, 'L1', 'not promoted by repetition');
+
+  // Independent evidence from another session does confirm.
+  evidence = [{ kind: 'user_message', ref: 'other#3' }];
+  worker.enqueueExtraction({ sessionId: 'other', scopes: { user: USER, project: PROJECT }, records: [{ index: 3 }] });
+  await worker.drain();
+  [fact] = workerFacts(store);
+  assert.equal(fact.confirm_count, 1);
+});

@@ -10,7 +10,7 @@
 import { admitCandidates } from './admission.js';
 import { freshRead, sql, writeTx } from './db.js';
 import { contentHash } from './text.js';
-import { appendEvent, insertFact, isTombstonedAnywhere, scopeHasPurpose } from './writer.js';
+import { appendEvent, insertFact, isTombstonedAnywhere, recordConfirmations, scopeHasPurpose } from './writer.js';
 
 const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect']);
 
@@ -182,8 +182,13 @@ export function createMemoryWorker(store, {
             AND v.tx_to IS NULL WHERE f.scope_type = :type AND f.scope_id = :id AND f.status IN ('active','candidate')
             AND v.content_hash = :hash LIMIT 1`).get({ type: scope.type, id: scope.id, hash });
           if (duplicate) {
-            sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 WHERE fact_id = :id').run({ id: duplicate.fact_id });
-            dropped.push('duplicate_confirmed');
+            // Only independent evidence confirms; re-citing a counted message does not.
+            if (recordConfirmations(store, duplicate.fact_id, candidate.evidence, tx) > 0) {
+              sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 WHERE fact_id = :id').run({ id: duplicate.fact_id });
+              dropped.push('duplicate_confirmed');
+            } else {
+              dropped.push('duplicate_same_evidence');
+            }
             continue;
           }
           const created = insertFact(store, { tx, at, actor: 'system:memory-worker', origin: 'worker', scope,

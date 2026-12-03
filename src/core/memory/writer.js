@@ -73,6 +73,16 @@ export function isTombstonedAnywhere(store, scopes, hash, semanticKey = '') {
   return scopes.some((scope) => keys.some((key) => isTombstonedContent(store, scope, key)));
 }
 
+/** Record evidence refs for a fact; returns how many were new. */
+export function recordConfirmations(store, factId, evidence = [], tx) {
+  let added = 0;
+  for (const ref of new Set((evidence || []).map((item) => String(item?.ref || '')).filter(Boolean))) {
+    added += Number(sql(store, 'INSERT OR IGNORE INTO mem_confirmations(fact_id, ref, tx) VALUES (:factId, :ref, :tx)')
+      .run({ factId, ref, tx }).changes || 0);
+  }
+  return added;
+}
+
 export function isTombstonedContent(store, scope, hash) {
   return Boolean(sql(store, `SELECT 1 FROM mem_tombstone_hashes WHERE scope_type = :type AND scope_id = :id
     AND content_hash = :hash`).get({ type: scope.type, id: scope.id, hash }));
@@ -132,6 +142,7 @@ export function insertFact(store, { tx, at, actor, origin, scope, category, laye
     sql(store, `INSERT INTO mem_purpose_grants(fact_id, purpose, granted_tx) VALUES (:id, :purpose, :tx)`)
       .run({ id, purpose, tx });
   }
+  recordConfirmations(store, id, evidence, tx);
   appendEvent(store, { kind: 'add', factId: id, vid, origin, tx });
   return { factId: id, vid, revision: 1, version: 1 };
 }

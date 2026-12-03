@@ -172,6 +172,15 @@ export const MEMORY_DDL = `
     fts INTEGER NOT NULL DEFAULT 0
   ) STRICT;
 
+  -- Evidence refs already counted for a fact: re-citing the same message is
+  -- not a new confirmation (prevents promotion by repeated re-review).
+  CREATE TABLE IF NOT EXISTS mem_confirmations (
+    fact_id TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    tx INTEGER NOT NULL,
+    PRIMARY KEY (fact_id, ref)
+  ) STRICT;
+
   -- Legacy memory ids already migrated (idempotent migration).
   CREATE TABLE IF NOT EXISTS mem_migrations (
     source TEXT NOT NULL,
