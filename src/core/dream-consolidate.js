@@ -1,10 +1,10 @@
 import {
+  applyMemoryMaintenance,
   getMemoryBucketMaintenance,
   listMemories,
   listInbox,
   archiveEntry,
-  promoteMemory,
-  replaceMemoryBucket
+  promoteMemory
 } from './memory-store.js';
 import { writeDreamAuditReport } from './dream-audit.js';
 import { evaluateInboxBatch, evaluateMemoryMaintenance } from './dream-evaluator.js';
@@ -143,10 +143,13 @@ async function runMemoryMaintenance({
       JSON.stringify(nextItems.map((item) => [item.id, item.kind, item.content, item.summary, item.lifecycle || '', item.expectedValidDays || 0])) !==
       JSON.stringify(items.map((item) => [item.id, item.kind, item.content, item.summary, item.lifecycle || '', item.expectedValidDays || 0]));
 
+    let committed = applied;
     if (!dryRun) {
-      await replaceMemoryBucket({
+      // Diff against the live bucket; never write back the stale snapshot.
+      committed = await applyMemoryMaintenance({
         scope: memoryScope,
-        items: nextItems,
+        baseItems: items,
+        applied,
         workspaceRoot,
         markMaintained: true
       });
@@ -156,8 +159,8 @@ async function runMemoryMaintenance({
           ? `LLM-maintained ${items.length} item(s) into ${nextItems.length} item(s)`
           : `Marked ${items.length} item(s) as maintained`
       });
-      const invalidatedCount = applied.archives.length
-        + applied.consolidations.reduce((sum, action) => sum + action.sourceIds.length, 0);
+      const invalidatedCount = committed.archives.length
+        + committed.consolidations.reduce((sum, action) => sum + action.sourceIds.length, 0);
       if (invalidatedCount) {
         incrementMemoryMetric({ name: 'archive_count', scope: memoryScope, workspaceRoot, delta: invalidatedCount });
         incrementMemoryMetric({ name: 'invalidated_memory_count', scope: memoryScope, workspaceRoot, delta: invalidatedCount });
@@ -171,9 +174,10 @@ async function runMemoryMaintenance({
       after: nextItems.length,
       changed,
       promotions: applied.promotions,
-      staleness: applied.staleness,
-      consolidations: applied.consolidations,
-      archives: applied.archives,
+      staleness: committed.staleness,
+      consolidations: committed.consolidations,
+      archives: committed.archives,
+      ...(committed.skipped?.length ? { skippedConflicts: committed.skipped } : {}),
       dryRun
     });
   }
