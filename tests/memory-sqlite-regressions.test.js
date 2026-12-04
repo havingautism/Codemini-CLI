@@ -217,3 +217,37 @@ test('core and recalled memory lines say where a fact applies', async (t) => {
   assert.match(text, /\(personal, all projects\) Prefers 4-space/);
   assert.match(text, /\(this project\) This repo uses 2-space/);
 });
+
+test('repo files contradicting a project fact mark it disputed: out of L0, flagged in search, cleared by a new version', async (t) => {
+  const { buildCoreSnapshot, planSnapshotRefresh } = await import('../src/core/memory/core-snapshot.js');
+  let next = { candidates: [], disputes: [] };
+  const { writer, access, worker } = await setup(t, { extractor: async () => next });
+  const fact = writer.save({ scope: PROJECT, layer: 'L0', category: 'domain', content: 'Unit tests run with `pnpm test:unit`.' });
+  const userFact = writer.save({ scope: USER, layer: 'L0', content: 'Prefers pnpm for personal projects.' });
+  await worker.drain();
+  const frozen = buildCoreSnapshot(access, {});
+  assert.match(frozen.text, /pnpm test:unit/);
+
+  // A user remark cannot dispute; neither can a dispute against a personal fact.
+  next = { candidates: [], disputes: [
+    { id: fact.factId, reason: 'user said so', evidence: [{ kind: 'user_message', ref: 's1#0' }] },
+    { id: userFact.factId, reason: 'file', evidence: [{ kind: 'tool_result', ref: 's1#1' }] }
+  ] };
+  worker.enqueueExtraction({ sessionId: 's1', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'is pnpm test:unit right?' }] });
+  await worker.drain();
+  assert.equal(access.read(fact.factId).disputed, false);
+  assert.equal(access.read(userFact.factId).disputed, false);
+
+  next = { candidates: [], disputes: [{ id: fact.factId, reason: 'package.json has no test:unit script', evidence: [{ kind: 'tool_result', ref: 's2#1' }] }] };
+  worker.enqueueExtraction({ sessionId: 's2', scopes: { project: PROJECT, user: USER }, records: [{ index: 1, role: 'tool', text: '{"scripts":{"test":"vitest"}} pnpm test:unit' }] });
+  await worker.drain();
+  assert.equal(access.read(fact.factId).disputed, true);
+  assert.doesNotMatch(buildCoreSnapshot(access, {}).text, /pnpm test:unit/, 'disputed facts are not injected');
+  assert.equal(planSnapshotRefresh(access, frozen).action, 'rebuild', 'a frozen fact that became disputed leaves the prefix');
+  const hit = access.search('pnpm test:unit', { k: 5 }).find((item) => item.factId === fact.factId);
+  assert.ok(hit?.disputed && /no test:unit script/.test(hit.disputeNote), 'still searchable, flagged');
+
+  const current = access.read(fact.factId);
+  writer.update({ factId: fact.factId, expectedRevision: current.revision, content: 'Unit tests run with `pnpm test` (vitest).' });
+  assert.equal(access.read(fact.factId).disputed, false, 'a new version clears the dispute');
+});

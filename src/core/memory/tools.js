@@ -57,6 +57,10 @@ function parseTime(value) {
 
 const clampK = (k) => Math.max(1, Math.min(10, Number(k) || 5));
 
+function disputedTag(item) {
+  return item?.disputed ? ` [DISPUTED: ${item.dispute_note || 'contradicted by repo files'}; verify before relying on it]` : '';
+}
+
 function compact(item) {
   return {
     fact_id: item.factId,
@@ -67,7 +71,8 @@ function compact(item) {
     epistemic: item.epistemic,
     content: item.content,
     ...(item.summary && item.summary !== item.content ? { summary: item.summary } : {}),
-    source: item.source?.ref || item.source?.kind || ''
+    source: item.source?.ref || item.source?.kind || '',
+    ...(item.disputed ? { disputed: true, dispute_note: item.disputeNote || '' } : {})
   };
 }
 
@@ -137,7 +142,7 @@ export function buildSqliteMemoryTools({ config, workspaceRoot }) {
   };
 
   const list = (result, empty) => (result?.items?.length
-    ? result.items.map((item) => `${item.fact_id} [${item.scope}/${item.category} v${item.version}] ${item.content}`).join('\n')
+    ? result.items.map((item) => `${item.fact_id} [${item.scope}/${item.category} v${item.version}]${disputedTag(item)} ${item.content}`).join('\n')
     : empty);
   const formatters = {
     memory_search: (result) => list(result, `No memory matched "${result?.query || ''}".`),
@@ -146,7 +151,7 @@ export function buildSqliteMemoryTools({ config, workspaceRoot }) {
       if (Array.isArray(result?.versions)) {
         return result.versions.length ? result.versions.map((item) => `v${item.version} ${item.content}`).join('\n') : 'Not found.';
       }
-      return result?.item ? `${result.item.fact_id} [${result.item.scope}/${result.item.category} v${result.item.version}] ${result.item.content}` : 'Not found.';
+      return result?.item ? `${result.item.fact_id} [${result.item.scope}/${result.item.category} v${result.item.version}]${disputedTag(result.item)} ${result.item.content}` : 'Not found.';
     },
     save_memory: (result) => result?.pending_scope
       ? `saved ${result.fact_id} as a candidate; ask the user whether it is personal or project-specific.`

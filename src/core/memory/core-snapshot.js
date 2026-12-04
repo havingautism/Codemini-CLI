@@ -48,7 +48,7 @@ export function planSnapshotRefresh(access, frozen, { scopes = [] } = {}) {
     if (!current) {
       // Could be demoted to L1 rather than deleted; check whether it is still readable.
       const readable = access.read(fact.factId, { purpose: 'context_injection', includeCandidates: false });
-      if (!readable) removed.push(fact.factId);
+      if (!readable || readable.disputed) removed.push(fact.factId);
       else if (readable.vid !== fact.vid) changed.push(readable);
       continue;
     }

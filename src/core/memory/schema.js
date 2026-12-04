@@ -3,7 +3,7 @@
 // rebuilt by the worker; reads never trust them without joining back.
 // Scope types agent/team exist in the schema but are disabled (see writer.js).
 
-export const MEMORY_SCHEMA_VERSION = 2;
+export const MEMORY_SCHEMA_VERSION = 3;
 
 export const MEMORY_DDL = `
   -- Transaction time: one row per write transaction (monotonic).
@@ -41,8 +41,14 @@ export const MEMORY_DDL = `
     pinned INTEGER NOT NULL DEFAULT 0,
     -- 1 = admission could not tell user vs project; waits for a human decision.
     scope_pending INTEGER NOT NULL DEFAULT 0,
+    -- Times the fact was actually used (memory_read, cited in a reply); drives decay.
     hit_count INTEGER NOT NULL DEFAULT 0,
+    last_used_ms INTEGER,
     confirm_count INTEGER NOT NULL DEFAULT 0,
+    -- 1 = repo files read in a session contradict it (or reconciliation flagged a conflict):
+    -- kept for review, never injected into L0, flagged in search results.
+    disputed INTEGER NOT NULL DEFAULT 0,
+    dispute_note TEXT NOT NULL DEFAULT '',
     created_tx INTEGER NOT NULL,
     updated_tx INTEGER NOT NULL,
     deleted_tx INTEGER

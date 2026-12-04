@@ -302,7 +302,7 @@ export function createMemoryWriter(store, { principal } = {}) {
         validFromMs: mode === 'change' ? changeAt : (head ? Number(head.valid_from_ms) : at), tx, supersedesVid: head?.vid ?? null
       });
       sql(store, `UPDATE mem_facts SET revision = revision + 1, current_version = :version, updated_tx = :tx,
-          layer = COALESCE(:layer, layer) WHERE fact_id = :factId`).run({ version, tx, factId, layer: layer ?? null });
+          layer = COALESCE(:layer, layer), disputed = 0, dispute_note = '' WHERE fact_id = :factId`).run({ version, tx, factId, layer: layer ?? null });
       for (const row of replaced) appendEvent(store, { kind: 'supersede', factId, vid: row.vid, origin: 'user', tx });
       appendEvent(store, { kind: 'update', factId, vid, origin: 'user', tx });
       return { factId, vid, version, revision: Number(fact.revision) + 1 };

@@ -27,6 +27,9 @@ export function openMemoryDatabase(filePath = ':memory:', { now = () => Date.now
 function upgradeSchema(db) {
   const factColumns = new Set(db.prepare('PRAGMA table_info(mem_facts)').all().map((column) => column.name));
   if (!factColumns.has('scope_pending')) db.exec('ALTER TABLE mem_facts ADD COLUMN scope_pending INTEGER NOT NULL DEFAULT 0');
+  if (!factColumns.has('last_used_ms')) db.exec('ALTER TABLE mem_facts ADD COLUMN last_used_ms INTEGER');
+  if (!factColumns.has('disputed')) db.exec('ALTER TABLE mem_facts ADD COLUMN disputed INTEGER NOT NULL DEFAULT 0');
+  if (!factColumns.has('dispute_note')) db.exec("ALTER TABLE mem_facts ADD COLUMN dispute_note TEXT NOT NULL DEFAULT ''");
   const indexColumns = new Set(db.prepare('PRAGMA table_info(mem_index_state)').all().map((column) => column.name));
   if (indexColumns.has('vec_model')) db.exec('ALTER TABLE mem_index_state DROP COLUMN vec_model');
   db.exec('DROP TABLE IF EXISTS mem_vectors');

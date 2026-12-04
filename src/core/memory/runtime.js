@@ -6,7 +6,7 @@
 
 import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, resolveMemoryEngine } from './index.js';
 import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snapshot.js';
-import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates } from './prompts.js';
+import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
 import { contentHash } from './text.js';
 import { redactSecretValues } from '../memory-policy.js';
 
@@ -109,7 +109,8 @@ export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
   let used = 0;
   for (const hit of hits.slice(0, k)) {
     if (top > 0 && Number(hit.score) < top * 0.35) break;
-    const line = `- [${hit.factId}] ${scopeLabel(hit)}${String(hit.content).replace(/\s+/g, ' ').trim()}`;
+    const flag = hit.disputed ? `[DISPUTED: ${hit.disputeNote || 'contradicted by repo files'}] ` : '';
+    const line = `- [${hit.factId}] ${scopeLabel(hit)}${flag}${String(hit.content).replace(/\s+/g, ' ').trim()}`;
     if (used + line.length > maxChars) break;
     lines.push(line);
     used += line.length;
@@ -168,7 +169,7 @@ export function createLlmWorkerHooks({ config, complete, projectDir = '' } = {})
   const extractor = async (payload) => {
     const parsed = await ask(buildExtractionMessages({ sessionId: payload.sessionId, projectDir, records: payload.records, known: payload.known || [] }));
     if (!parsed) throw new Error('extractor returned invalid JSON');
-    return toAdmissionCandidates(parsed, payload);
+    return { candidates: toAdmissionCandidates(parsed, payload), disputes: toDisputes(parsed, payload) };
   };
   const reviewer = config?.memory?.sqlite?.llm_reflection === true
     ? async (row) => (await ask(buildReflectionMessages(row)))?.verdict || null

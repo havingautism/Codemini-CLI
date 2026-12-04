@@ -1,7 +1,7 @@
 // Worker prompts (diagram block 3). Output must match admission.js; the
 // admission gate, not the model, has the last word on scope and status.
 
-export const EXTRACTION_PROMPT_VERSION = 2;
+export const EXTRACTION_PROMPT_VERSION = 3;
 
 export const EXTRACTION_SYSTEM_PROMPT = `You extract durable memory candidates from a finished coding-assistant session.
 
@@ -21,6 +21,9 @@ Existing memories (if listed) are what is already stored. Never restate one as a
 - the session repeats an existing memory: emit it with "same_as":"<id>" (this records a confirmation)
 - the session changes or replaces an existing memory: emit the new statement with "updates":"<id>"
 - otherwise leave both empty.
+If a tool record (a file the assistant read, command output) shows that an existing project memory is no longer
+true (e.g. package.json has no such script, the file or directory does not exist), list it under "disputes" with
+the tool record indices. Never dispute from what the user or the assistant merely said.
 
 Every candidate must cite the record indices it rests on. A claim is a "fact" only when a user record or a
 tool record says it; otherwise it is an "inference".
@@ -30,8 +33,9 @@ scope_hint: "project" when the statement is about this repository, its files, mo
 Respond with JSON only:
 {"candidates":[{"category":"preference|decision|domain|experience","content":"one durable statement",
 "summary":"under 80 chars","semantic_key":"stable-namespace-key","epistemic":"fact|inference",
-"confidence":0.0,"scope_hint":"project|user|","evidence_indices":[0],"same_as":"","updates":""}]}
-Return {"candidates":[]} when nothing qualifies.`;
+"confidence":0.0,"scope_hint":"project|user|","evidence_indices":[0],"same_as":"","updates":""}],
+"disputes":[{"id":"<existing memory id>","evidence_indices":[0],"reason":"short"}]}
+Return {"candidates":[],"disputes":[]} when nothing qualifies.`;
 
 export const REFLECTION_SYSTEM_PROMPT = `You review one memory candidate against its evidence.
 Answer "verify" only if the evidence directly supports the claim and it is durable, "reject" if it is wrong,
@@ -94,4 +98,19 @@ export function toAdmissionCandidates(parsed, { sessionId, records = [], known =
         factId: record.factId || undefined
       }))
   }));
+}
+
+/** Disputes from the extractor: only known ids, evidence must be tool records of this session. */
+export function toDisputes(parsed, { sessionId, records = [], known = [] }) {
+  const byIndex = new Map(records.map((record) => [Number(record.index), record]));
+  const knownIds = new Set(known.map((item) => item.id));
+  return (Array.isArray(parsed?.disputes) ? parsed.disputes : [])
+    .filter((item) => knownIds.has(String(item?.id || '')))
+    .map((item) => ({
+      id: String(item.id),
+      reason: String(item.reason || ''),
+      evidence: (Array.isArray(item.evidence_indices) ? item.evidence_indices : [])
+        .map((index) => byIndex.get(Number(index))).filter(Boolean)
+        .map((record) => ({ kind: EVIDENCE_KIND[record.role] || 'session', ref: `${sessionId}#${record.index}` }))
+    }));
 }

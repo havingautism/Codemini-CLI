@@ -113,10 +113,32 @@ function reviseFact(store, { fact, candidate, tx, at }) {
     epistemic: candidate.epistemic, confidence: candidate.confidence, source: candidate.source, evidence: candidate.evidence,
     validFromMs: at, tx, supersedesVid: fact.vid });
   sql(store, `UPDATE mem_facts SET revision = revision + 1, current_version = :version, updated_tx = :tx,
+    disputed = 0, dispute_note = '',
     semantic_key = CASE WHEN semantic_key = '' THEN :key ELSE semantic_key END WHERE fact_id = :id`)
     .run({ version, tx, id: fact.fact_id, key: candidate.semanticKey || '' });
   appendEvent(store, { kind: 'supersede', factId: fact.fact_id, vid: fact.vid, origin: 'worker', tx });
   appendEvent(store, { kind: 'update', factId: fact.fact_id, vid, origin: 'worker', tx });
+}
+
+/**
+ * Repo files read in the session contradict a stored project fact: flag it
+ * (kept, out of L0, marked in search). Only a tool_result (what the files
+ * actually say) can dispute, only project facts, re-checked at commit.
+ */
+function markDisputes(store, disputes, scopes, tx) {
+  const marked = [];
+  for (const dispute of disputes) {
+    const evidence = (dispute?.evidence || []).filter((item) => item?.kind === 'tool_result');
+    if (!evidence.length) continue;
+    const target = liveLinkTarget(store, String(dispute.id || ''), scopes);
+    if (!target || target.scope_type !== 'project' || Number(target.disputed) === 1) continue;
+    const note = `${String(dispute.reason || 'contradicted by repo files').replace(/\s+/g, ' ').slice(0, 160)} (${evidence[0].ref})`;
+    sql(store, 'UPDATE mem_facts SET disputed = 1, dispute_note = :note, updated_tx = :tx WHERE fact_id = :id')
+      .run({ note, tx, id: target.fact_id });
+    appendEvent(store, { kind: 'dispute', factId: target.fact_id, vid: target.vid, origin: 'worker', tx });
+    marked.push(target.fact_id);
+  }
+  return marked;
 }
 
 export function createMemoryWorker(store, {
@@ -228,7 +250,9 @@ export function createMemoryWorker(store, {
         // Show the extractor what is already stored, so restatements become
         // confirmations and changes become new versions instead of duplicates.
         const known = freshRead(store, () => relatedFacts(store, job.payload));
-        return { candidates: await extractor({ ...job.payload, known }) };
+        const out = await extractor({ ...job.payload, known });
+        return Array.isArray(out) ? { candidates: out, disputes: [] }
+          : { candidates: out?.candidates || [], disputes: out?.disputes || [] };
       },
       commit(job, prepared, { tx, at }) {
         // Write-time authorization: a revoke between enqueue and now wins.
@@ -238,7 +262,8 @@ export function createMemoryWorker(store, {
           if (scopeHasPurpose(store, scope, 'cross_session')) scopes[name] = scope;
         }
         if (!Object.keys(scopes).length) return { skipped: 'not_authorized' };
-        const { admitted, rejected } = admitCandidates(prepared.candidates, { scopes });
+        const { admitted, rejected } = admitCandidates(prepared.candidates, { scopes, projectNames: job.payload.projectNames || [] });
+        const disputed = markDisputes(store, prepared.disputes || [], Object.values(scopes), tx);
         const written = [];
         const dropped = rejected.map((item) => item.reason);
         for (const candidate of admitted) {
@@ -283,7 +308,7 @@ export function createMemoryWorker(store, {
           }
           written.push(created.factId);
         }
-        return { written, dropped };
+        return { written, dropped, disputed };
       }
     },
     reflect: {

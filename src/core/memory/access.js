@@ -124,6 +124,8 @@ function rowToResult(row, extra = {}) {
     validToMs: row.valid_to_ms == null ? null : Number(row.valid_to_ms),
     txFrom: Number(row.tx_from),
     txTo: row.tx_to == null ? null : Number(row.tx_to),
+    disputed: Number(row.disputed || 0) === 1,
+    disputeNote: row.dispute_note || '',
     ...extra
   };
 }
@@ -132,7 +134,7 @@ const RESULT_COLUMNS = `
   v.vid, v.version, v.content, v.summary, v.epistemic, v.confidence, v.source_kind, v.source_ref,
   v.evidence_json, v.valid_from_ms, v.valid_to_ms, v.tx_from, v.tx_to, v.content_hash,
   f.fact_id, f.revision, f.scope_type, f.scope_id, f.category, f.layer, f.status, f.semantic_key,
-  f.hit_count, f.confirm_count, f.updated_tx`;
+  f.hit_count, f.confirm_count, f.updated_tx, f.disputed, f.dispute_note, f.last_used_ms`;
 
 /** Project beats user when both carry the same semantic key or content. Order is preserved. */
 export function preferProjectScope(items) {
@@ -227,6 +229,7 @@ export function createMemoryAccess(store, { principal, defaultScopes = [] } = {}
       const items = sql(store, `${cte.text}
         SELECT ${RESULT_COLUMNS} FROM auth
         JOIN mem_versions v ON v.vid = auth.vid JOIN mem_facts f ON f.fact_id = auth.fact_id
+        WHERE f.disputed = 0 -- a disputed fact is never injected; it waits for review
         ORDER BY CASE f.scope_type WHEN 'project' THEN 0 ELSE 1 END, f.scope_id, f.created_tx, f.fact_id`)
         .all({ ...base('context_injection'), ...cte.params })
         .map((row) => rowToResult(row, { purpose: 'context_injection' }));
