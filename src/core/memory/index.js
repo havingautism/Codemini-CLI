@@ -95,7 +95,7 @@ export function closeRuntimeMemoryEngines() {
 }
 
 export { createMemoryAccess, PURPOSES, preferProjectScope } from './access.js';
-export { createMemoryWriter, MemoryConflictError, MemoryPermissionError, ACTIVE_SCOPE_TYPES } from './writer.js';
+export { createMemoryWriter, MemoryConflictError, MemoryPermissionError, ACTIVE_SCOPE_TYPES, recordMemoryUse } from './writer.js';
 export { createMemoryWorker } from './worker.js';
 export { openMemoryDatabase } from './db.js';
 export { admitCandidates, classifyScope } from './admission.js';

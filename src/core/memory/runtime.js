@@ -4,7 +4,7 @@
 // memory content except the per-session frozen L0 snapshot, which is
 // re-validated against the latest state every turn (planSnapshotRefresh).
 
-import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, resolveMemoryEngine } from './index.js';
+import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, recordMemoryUse, resolveMemoryEngine } from './index.js';
 import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snapshot.js';
 import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
 import { contentHash } from './text.js';
@@ -116,6 +116,21 @@ export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
     used += line.length;
   }
   return lines.length ? ['<retrieved_memory>', 'Stored memories that may be relevant (cite the id if you use one). Personal entries apply in every project; a this-project entry wins when they conflict:', ...lines, '</retrieved_memory>'].join('\n') : '';
+}
+
+const FACT_ID = /\bm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;
+
+/**
+ * After a turn: fact ids the reply cites (L0, recalled or searched memory)
+ * count as used. Only facts this principal can read are bumped.
+ */
+export function recordSqliteMemoryCitations({ config, workspaceRoot, text }) {
+  const ids = [...new Set(String(text || '').match(FACT_ID) || [])];
+  if (!ids.length) return 0;
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
+  if (!engine) return 0;
+  const readable = ids.filter((id) => engine.access.read(id, { includeCandidates: false }));
+  return recordMemoryUse(engine.store, readable);
 }
 
 const draining = new WeakMap();

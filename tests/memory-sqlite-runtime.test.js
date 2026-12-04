@@ -319,3 +319,19 @@ test('secrets in a reviewed session never reach the memory DB or the extractor p
   assert.ok(prompts.length === 1 && !prompts[0].includes(token), 'token sent to the extractor');
   assert.match(prompts[0], /\[REDACTED\]/);
 });
+
+test('use signal: memory_read and fact ids cited in a reply bump hit_count; unknown ids are ignored', async (t) => {
+  const { project } = await withHome(t);
+  const { recordSqliteMemoryCitations } = await import('../src/core/memory/runtime.js');
+  const tools = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
+  const a = await tools.handlers.save_memory({ content: 'Prefers ripgrep over grep.', scope: 'user', kind: 'preference' });
+  const b = await tools.handlers.save_memory({ content: 'Unit tests run with `bun test`.', scope: 'project', kind: 'domain' });
+  await tools.handlers.memory_read({ fact_id: a.fact_id });
+  const n = recordSqliteMemoryCitations({ config: SQLITE, workspaceRoot: project,
+    text: `Run bun test (${b.fact_id}); see also m_00000000-0000-0000-0000-000000000000.` });
+  assert.equal(n, 1);
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  const hits = Object.fromEntries(engine.store.db.prepare('SELECT fact_id, hit_count FROM mem_facts').all().map((row) => [row.fact_id, row.hit_count]));
+  assert.equal(hits[a.fact_id], 1);
+  assert.equal(hits[b.fact_id], 1);
+});

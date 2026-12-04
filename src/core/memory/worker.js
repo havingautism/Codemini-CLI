@@ -12,7 +12,7 @@ import { freshRead, sql, writeTx } from './db.js';
 import { contentHash, toFtsQuery } from './text.js';
 import { appendEvent, insertFact, insertVersion, isTombstonedAnywhere, recordConfirmations, scopeHasPurpose } from './writer.js';
 
-const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect']);
+const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect', 'reconcile']);
 
 function scopeKey(scope) {
   return `${scope.type}:${scope.id}`;
@@ -144,10 +144,13 @@ function markDisputes(store, disputes, scopes, tx) {
 export function createMemoryWorker(store, {
   extractor = null,
   reviewer = null,
+  reconciler = null,
   backoffMs = (attempt) => Math.min(60_000, 500 * 2 ** attempt),
   leaseMs = 60_000,
   coreLimit = 12,
   promoteConfirmations = 2,
+  promoteUses = 3,
+  maintenanceIntervalMs = 6 * 3_600_000,
   demoteBelow = 0.2,
   halfLifeDays = 90,
   cursorName = 'dream'
@@ -383,8 +386,10 @@ export function createMemoryWorker(store, {
         // confirmation. updated_tx is bumped by promote/demote themselves, so
         // using it reset the clock and a demoted fact was re-promoted in the
         // same job.
-        const FRESH_SQL = `(SELECT at_ms FROM mem_tx WHERE tx = MAX(v.tx_from,
-          COALESCE((SELECT MAX(c.tx) FROM mem_confirmations c WHERE c.fact_id = f.fact_id), 0)))`;
+        // Actual use (memory_read, a citation in a reply) refreshes a fact
+        // too, so what is used stays and what is merely re-confirmed decays.
+        const FRESH_SQL = `MAX(COALESCE(f.last_used_ms, 0), (SELECT at_ms FROM mem_tx WHERE tx = MAX(v.tx_from,
+          COALESCE((SELECT MAX(c.tx) FROM mem_confirmations c WHERE c.fact_id = f.fact_id), 0))))`;
         const weightOf = (row) => Number(row.confidence)
           * 0.5 ** (Math.max(0, (at - Number(row.fresh_ms)) / 86_400_000) / halfLifeDays);
         const decayed = sql(store, `SELECT f.fact_id, v.vid, v.confidence, ${FRESH_SQL} AS fresh_ms FROM mem_facts f
@@ -403,8 +408,9 @@ export function createMemoryWorker(store, {
           JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
           WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer = 'L1'
             AND f.category IN ('preference','decision') AND v.epistemic = 'fact' AND v.confidence >= 0.8
-            AND f.confirm_count >= :min
-          ORDER BY f.confirm_count DESC, f.created_tx, f.fact_id`).all({ type: scope.type, id: scope.id, min: promoteConfirmations });
+            AND f.disputed = 0 AND (f.confirm_count >= :min OR f.hit_count >= :uses)
+          ORDER BY f.confirm_count + f.hit_count DESC, f.created_tx, f.fact_id`)
+          .all({ type: scope.type, id: scope.id, min: promoteConfirmations, uses: promoteUses });
         for (const row of eligible) {
           if (core >= coreLimit) break;
           if (weightOf(row) < demoteBelow) continue; // stale: needs fresh evidence first
@@ -449,8 +455,31 @@ export function createMemoryWorker(store, {
   }
 
   /** Pump events and run due jobs until idle (bounded). */
+  /**
+   * Periodic maintenance, at most once per scope per interval: decay needs
+   * time to pass (and use is not an event), reconciliation needs a quiet
+   * look at a whole scope. Dedupe keys carry the time bucket.
+   */
+  function scheduleMaintenance() {
+    return writeTx(store, 'worker', ({ tx, at }) => {
+      const bucket = Math.floor(at / Math.max(1, maintenanceIntervalMs));
+      const scopes = sql(store, `SELECT DISTINCT scope_type, scope_id FROM mem_facts
+        WHERE status = 'active' AND layer IN ('L0','L1')`).all();
+      let created = 0;
+      for (const row of scopes) {
+        const key = `${row.scope_type}:${row.scope_id}`;
+        created += enqueue(store, { kind: 'promote_demote', dedupeKey: `promote_demote:${key}:t${bucket}`, payload: { scope: key }, origin: 'worker', tx });
+        if (typeof reconciler === 'function') {
+          created += enqueue(store, { kind: 'reconcile', dedupeKey: `reconcile:${key}:t${bucket}`, payload: { scope: key }, origin: 'worker', tx });
+        }
+      }
+      return created;
+    });
+  }
+
   async function drain({ maxJobs = 1000 } = {}) {
     const results = [];
+    scheduleMaintenance();
     for (let round = 0; round < 20; round += 1) {
       const pumped = pump();
       let ran = 0;
@@ -465,5 +494,5 @@ export function createMemoryWorker(store, {
     return results;
   }
 
-  return { pump, runOnce, drain, enqueueExtraction, isDreamKind: (kind) => DREAM_KINDS.has(kind) };
+  return { pump, runOnce, drain, enqueueExtraction, scheduleMaintenance, isDreamKind: (kind) => DREAM_KINDS.has(kind) };
 }

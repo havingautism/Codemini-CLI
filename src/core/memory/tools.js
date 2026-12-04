@@ -5,6 +5,7 @@
 
 import { classifyScope } from './admission.js';
 import { getRuntimeMemoryEngine, kickMemoryWorker } from './runtime.js';
+import { recordMemoryUse } from './writer.js';
 
 export const SQLITE_MEMORY_READ_TOOLS = Object.freeze(['memory_search', 'memory_read', 'session_search']);
 export const SQLITE_MEMORY_WRITE_TOOLS = Object.freeze(['save_memory', 'forget_memory']);
@@ -99,6 +100,8 @@ export function buildSqliteMemoryTools({ config, workspaceRoot }) {
       const factId = String(args.fact_id || '');
       if (args.history === true) return { fact_id: factId, versions: current.access.history(factId).map(compact) };
       const item = current.access.read(factId, { asOfMs: parseTime(args.as_of), validAtMs: parseTime(args.valid_at) });
+      // Reading the current version in full is a use (decay/promotion signal).
+      if (item && !args.as_of && !args.valid_at) { try { recordMemoryUse(current.store, [item.factId]); } catch { /* best effort */ } }
       return { fact_id: factId, item: item ? compact(item) : null };
     },
     session_search: async (args = {}) => {

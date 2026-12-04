@@ -251,3 +251,30 @@ test('repo files contradicting a project fact mark it disputed: out of L0, flagg
   writer.update({ factId: fact.factId, expectedRevision: current.revision, content: 'Unit tests run with `pnpm test` (vitest).' });
   assert.equal(access.read(fact.factId).disputed, false, 'a new version clears the dispute');
 });
+
+test('decay follows actual use: a cited L0 fact stays, an unused one is demoted; repeated use promotes', async (t) => {
+  const { recordMemoryUse } = await import('../src/core/memory/index.js');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memuse-'));
+  let clock = Date.UTC(2026, 0, 1);
+  const store = openMemoryDatabase(path.join(dir, 'memory.sqlite'), { now: () => clock });
+  t.after(async () => { store.db.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const writer = createMemoryWriter(store, { principal: OWNER });
+  writer.ensureOwner(USER);
+  for (const purpose of PURPOSES) writer.grantPurpose({ scope: USER, purpose });
+  const worker = createMemoryWorker(store, { backoffMs: () => 0, maintenanceIntervalMs: 86_400_000 });
+  const layer = (id) => store.db.prepare('SELECT layer FROM mem_facts WHERE fact_id = ?').get(id).layer;
+  const used = writer.save({ scope: USER, layer: 'L0', category: 'preference', content: 'Answers start with the conclusion.', confidence: 0.9 });
+  const unused = writer.save({ scope: USER, layer: 'L0', category: 'preference', content: 'Prefers tabs in Makefiles.', confidence: 0.9 });
+  const popular = writer.save({ scope: USER, category: 'preference', content: 'Prefers ripgrep over grep.', confidence: 0.9 });
+  store.db.prepare('UPDATE mem_facts SET pinned = 0').run(); // as if promoted by the worker, not pinned by the user
+  await worker.drain();
+
+  clock += 400 * 86_400_000; // no new writes at all: only the periodic pass can notice
+  assert.equal(recordMemoryUse(store, [used.factId, popular.factId]), 2);
+  recordMemoryUse(store, [popular.factId]);
+  recordMemoryUse(store, [popular.factId]);
+  await worker.drain();
+  assert.equal(layer(used.factId), 'L0', 'cited recently: stays');
+  assert.equal(layer(unused.factId), 'L1', 'never used for 400 days: demoted');
+  assert.equal(layer(popular.factId), 'L0', 'used 3 times recently: promoted without confirmations');
+});

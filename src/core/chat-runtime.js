@@ -131,7 +131,7 @@ import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
 import { composeMemorySnapshot, isMemoryBootstrapEnabled } from './memory-prompt.js';
-import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory, recallSqliteMemory, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
+import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
 import {
@@ -9391,6 +9391,10 @@ export async function createChatRuntime({
     });
     syncExecutionModeWithSession();
     void captureUserPromptForDream(expandedText);
+    if (isSqliteMemory(config)) {
+      // Cited fact ids are the usage signal for L0 decay and promotion.
+      try { recordSqliteMemoryCitations({ config, workspaceRoot: root, text: result.text }); } catch { /* best effort */ }
+    }
     return { type: 'assistant', text: result.text, aborted: !!result.aborted };
     } finally {
       activeTurnCount -= 1;

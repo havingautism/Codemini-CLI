@@ -352,6 +352,22 @@ export function createMemoryWriter(store, { principal } = {}) {
  * hash (no regeneration), cancel its pending jobs, and invalidate derived
  * facts transitively through lineage.
  */
+/**
+ * Usage signal for decay/promotion: the fact was actually used (read in full,
+ * or cited in a reply). Not a content change: no revision, no event.
+ */
+export function recordMemoryUse(store, factIds = []) {
+  const ids = [...new Set(factIds.map(String).filter(Boolean))];
+  if (!ids.length) return 0;
+  return writeTx(store, 'use', ({ at }) => {
+    const bump = sql(store, `UPDATE mem_facts SET hit_count = hit_count + 1, last_used_ms = :at
+      WHERE fact_id = :id AND status = 'active' AND layer IN ('L0','L1')`);
+    let n = 0;
+    for (const id of ids) n += Number(bump.run({ at, id }).changes || 0);
+    return n;
+  });
+}
+
 export function tombstoneFact(store, { factId, tx, reason, origin }) {
   const invalidated = [];
   const queue = [factId];
