@@ -69,7 +69,7 @@ Codemini provides two interfaces powered by the same runtime:
 Codemini keeps the prompt small instead of making every feature part of every turn.
 
 - **Managed context.** Compaction, prompt preflight, and tool-result spill keep long sessions usable.
-- **Lazy-loaded skills.** Routing metadata stays small; the full `SKILL.md` is loaded only when a skill is selected.
+- **Lazy-loaded skills.** The model sees a compact skill index. Skill instructions enter the conversation when a skill is invoked, selected, or configured to run on every turn.
 - **Project-aware retrieval.** Symbols, AST structure, dependencies, and the project graph locate evidence before large files are read.
 - **Proportional approvals.** Read-only work can proceed while risky actions remain visible and reviewable.
 - **Local persistence.** Sessions, memory, indexes, and checkpoints live on your machine.
@@ -293,7 +293,7 @@ Codemini 提供两个共享同一运行时的界面：
 Codemini 不会让每项功能都进入每次提示词，而是保持提示词精简。
 
 - **上下文可控。** 压缩、prompt preflight 与工具结果落盘让长会话保持可用。
-- **Skills 懒加载。** 启动时只读取轻量路由信息，选中后才加载完整 `SKILL.md`。
+- **Skills 懒加载。** 模型先看到精简的技能索引。手动调用、模型选中或配置为每轮启用时，技能正文才进入对话。
 - **按证据理解项目。** 符号、AST、依赖关系与项目图帮助 Agent 先定位，再读取必要文件。
 - **审批与风险匹配。** 只读工作可以继续，危险操作保持可见、可审阅。
 - **本地持久化。** 会话、记忆、索引和 checkpoint 留在本机。

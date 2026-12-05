@@ -117,6 +117,7 @@ for (const platform of ['win32', 'linux', 'darwin']) {
     try {
       const system = buildDefaultSystemPrompt(config, { platform, workspaceRoot: FAKE_ROOT });
       const examples = [...system.matchAll(/^Tool: (\w+)\((.+)\)$/gm)];
+      assert.ok(examples.length, 'shared prompt advertises tool examples');
       for (const [, name, args] of examples) {
         const definition = tools.definitions.find((entry) => entry.function.name === name);
         assert.ok(definition, `${name} is shown as a direct tool`);
