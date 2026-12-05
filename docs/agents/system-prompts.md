@@ -11,13 +11,19 @@ changing prompts; a short individual block can still repeat another layer.
 | Execution mode | `chat-runtime.js:buildExecutionModePromptBlock` | Daily interaction/research or coding workflow, quality, delegation, and material decisions |
 | Crew overlay | `crew-store.js:buildCrewModePromptBlock` | Coordinator workflow instead of ordinary daily/coding mode rules |
 | Reply language | `reply-language.js` | Response and durable prose language, including memory; do not repeat language rules in the memory guide |
-| Bootstrap memory | `system-prompt-composer.js` | Frozen session snapshot at the end, after reply language |
+| Bootstrap memory | `memory-prompt.js`, `chat-runtime.js` | Session snapshot at the end when enabled; reused across turns and session reloads |
 
-The live runtime inserts the mode block before reply language. Turn-specific
-recall, hook output, routing hints, and always-skill content belong to the user
-turn. Project navigation is injected once and retained in history. Forks inherit
-the parent's assembled prompt and skip mode/system re-insertion to preserve the
-exact cached prefix. Subagents use their own stable shell prompt and scoped task.
+The shared base precedes the reply-language directive, Soul, project instructions,
+and skill index. The runtime inserts the mode block just before bootstrap memory.
+Turn-specific recall, hooks, and skill routing go in the user turn. The initial
+project overview is retained in history; later turns can add refreshed matches.
+Forks inherit the parent system text and tool definitions. Subagents assemble
+their own shell prompt and carry the scoped task separately.
+
+`prompt-request-audit.js` compares normalized request sections and identifies
+local changes. A deferred tool activation changes the tool list. Provider cache
+use is reported separately by `model-usage.js`, which distinguishes missing cache
+fields from a reported zero.
 
 Do not deduplicate arbitrary supplied project, skill, or memory text by line or
 substring. Repetition there may be intentional. Remove overlapping rules at
@@ -48,9 +54,10 @@ web examples, and removal of generic writing rules repeated in the default Soul.
 
 ## Verification
 
-- `tests/system-prompt-composition.test.js`: assembled daily/coding layers on
-  Windows, Linux, macOS, Windows VM, and OS confinement; Crew overlay; preservation
-  of supplied instructions; size budgets and memory placement.
+- `tests/system-prompt-composition.test.js`: assembled daily/coding layers for
+  Windows, Linux, macOS and OS confinement configurations, plus Crew overlay,
+  supplied instruction preservation, size budgets, memory placement, and
+  tool examples checked against the registered schemas.
 - `tests/memory-cache-prefix.test.js`: actual local model requests across turns,
   including full base prompts, project instructions, frozen memory, and exactly
   one execution-mode/language/Soul guard block.
