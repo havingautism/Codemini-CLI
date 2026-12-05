@@ -269,6 +269,36 @@ test('request auditing is opt-in and normal usage remains available', async () =
   });
 });
 
+test('an unchanged request prefix can have unreported, zero, or positive cache usage', async () => {
+  await withRuntime(async ({ runtime, config, bodies, setResponder }) => {
+    config.context.prompt_request_audit = true;
+    let cacheTokens;
+    setResponder(({ body }) => {
+      if (!body.stream) return JSON.stringify({ choices: [{ message: { content: 'Fixture title' } }] });
+      const usage = { prompt_tokens: 20, completion_tokens: 1 };
+      if (cacheTokens !== undefined) usage.prompt_tokens_details = { cached_tokens: cacheTokens };
+      const response = { choices: [{ delta: { content: 'fixture answer' }, finish_reason: 'stop' }], usage };
+      return `data: ${JSON.stringify(response)}\n\ndata: [DONE]\n\n`;
+    });
+
+    const events = [];
+    for (const [index, cached] of [undefined, 0, 10].entries()) {
+      cacheTokens = cached;
+      await runtime.submitMessage({ text: `Fixture turn ${index + 1}` }, (event) => events.push(event));
+    }
+    const requests = bodies.filter((body) => body.stream);
+    assert.equal(requests.length, 3);
+    assert.ok(requests.every((body) => body.messages[0].content === requests[0].messages[0].content));
+    assert.ok(requests.every((body) => JSON.stringify(body.tools) === JSON.stringify(requests[0].tools)));
+    const audits = events.filter((event) => event.type === 'prompt:request_audit');
+    assert.deepEqual(audits.map(({ details }) => details.promptRevision), [1, 1, 1]);
+    const replies = runtime.getSessionMessages().filter((message) => message.role === 'assistant');
+    assert.deepEqual(replies.map(({ usage }) => [usage?.cacheUsageStatus, usage?.cachedInputTokens]), [
+      ['unreported', 0], ['reported', 0], ['reported', 10],
+    ]);
+  });
+});
+
 test('project navigation refreshes for a new indexed file and preserves earlier messages', async () => {
   await withRuntime(async ({ runtime, config, dir, bodies }) => {
     config.context.project_context_enabled = true;
