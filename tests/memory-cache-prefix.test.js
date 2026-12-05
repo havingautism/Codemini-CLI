@@ -19,7 +19,9 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memory-cache-'));
   process.env.CODEMINI_GLOBAL_DIR = dir;
   const bodies = [];
-  let respond = () => 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  let respond = ({ body }) => body.stream
+    ? 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    : JSON.stringify({ choices: [{ message: { content: 'Fixture title' } }] });
   const server = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
@@ -162,6 +164,8 @@ for (const mode of ['normal', 'code']) {
         scope: 'project', family: 'repo', kind: 'convention',
         content: 'Private bootstrap marker.', workspaceRoot: dir, config,
       });
+      // The first turn can load config asynchronously to generate a title.
+      await saveConfig(config);
       await runtime.submitMessage({ text: 'first turn' });
       config.memory.enabled = false;
       await saveConfig(config);
@@ -272,6 +276,7 @@ test('request auditing is opt-in and normal usage remains available', async () =
 test('an unchanged request prefix can have unreported, zero, or positive cache usage', async () => {
   await withRuntime(async ({ runtime, config, bodies, setResponder }) => {
     config.context.prompt_request_audit = true;
+    await saveConfig(config);
     let cacheTokens;
     setResponder(({ body }) => {
       if (!body.stream) return JSON.stringify({ choices: [{ message: { content: 'Fixture title' } }] });
