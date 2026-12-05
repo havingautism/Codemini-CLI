@@ -130,7 +130,7 @@ import { createCrewWorkerScheduler } from './crew-scheduler.js';
 import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
-import { composeMemorySnapshot } from './memory-prompt.js';
+import { composeMemorySnapshot, isMemoryBootstrapEnabled } from './memory-prompt.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
 import {
@@ -8406,6 +8406,7 @@ export async function createChatRuntime({
     return value;
   };
   const getSessionMemoryBootstrap = async () => {
+    if (!isMemoryBootstrapEnabled(config)) return '';
     if (typeof currentSession?.memoryBootstrapSnapshot === 'string') {
       return currentSession.memoryBootstrapSnapshot;
     }

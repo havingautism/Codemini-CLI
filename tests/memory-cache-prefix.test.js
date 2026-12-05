@@ -155,6 +155,39 @@ test('bootstrap memory stays byte-identical for the lifetime of a session', asyn
   });
 });
 
+for (const mode of ['normal', 'code']) {
+  test(`${mode} excludes saved bootstrap memory while memory is disabled`, async () => {
+    await withRuntime(async ({ dir, bodies, runtime, config }) => {
+      await rememberMemory({
+        scope: 'project', family: 'repo', kind: 'convention',
+        content: 'Private bootstrap marker.', workspaceRoot: dir, config,
+      });
+      await runtime.submitMessage({ text: 'first turn' });
+      config.memory.enabled = false;
+      await saveConfig(config);
+      await runtime.reloadConfig();
+      await runtime.submitMessage({ text: 'second turn' });
+      config.memory.enabled = true;
+      config.memory.bootstrap.enabled = false;
+      await saveConfig(config);
+      await runtime.reloadConfig();
+      await runtime.submitMessage({ text: 'third turn' });
+      config.memory.bootstrap.enabled = true;
+      await saveConfig(config);
+      await runtime.reloadConfig();
+      await runtime.submitMessage({ text: 'fourth turn' });
+
+      const systems = bodies.filter((body) => body.stream)
+        .map((body) => body.messages.find((message) => message.role === 'system').content);
+      assert.equal(systems.length, 4);
+      assert.match(systems[0], /Private bootstrap marker/);
+      assert.doesNotMatch(systems[1], /Private bootstrap marker|<relevant_memory>|Use save_memory only/);
+      assert.doesNotMatch(systems[2], /Private bootstrap marker|<relevant_memory>/);
+      assert.equal(systems[3], systems[0]);
+    }, mode, false, true);
+  });
+}
+
 test('file-expanded user content remains byte-identical in later requests', async () => {
   await withRuntime(async ({ bodies, runtime }) => {
     await runtime.submitMessage({ text: 'inspect @file', modelText: 'expanded file contents' });

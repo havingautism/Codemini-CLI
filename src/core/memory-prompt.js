@@ -55,7 +55,7 @@ function pickGuaranteed(items = [], { max = 6 } = {}) {
   });
 }
 
-function bootstrapEnabled(config = {}) {
+export function isMemoryBootstrapEnabled(config = {}) {
   if (config?.memory?.enabled === false) return false;
   if (config?.memory?.bootstrap?.enabled === false) return false;
   if (config?.memory?.bootstrap?.enabled === true) return true;
@@ -92,7 +92,7 @@ export async function composeMemorySnapshot({
   config = {},
   workspaceRoot = process.cwd(),
   query = '',
-  includeBootstrap = bootstrapEnabled(config)
+  includeBootstrap = true
 } = {}) {
   const emptyInject = {
     query: String(query || ''),
@@ -103,7 +103,7 @@ export async function composeMemorySnapshot({
   };
   if (config?.memory?.enabled === false) return { text: '', retrievedText: '', inject: null };
 
-  const bootstrap = includeBootstrap && bootstrapEnabled(config);
+  const bootstrap = includeBootstrap && isMemoryBootstrapEnabled(config);
   const retrieval = config?.memory?.retrieval?.enabled !== false && String(query || '').trim();
   if (!bootstrap && !retrieval) return { text: '', retrievedText: '', inject: emptyInject };
   const [user, globalItems, project, retrieved] = await Promise.all([
