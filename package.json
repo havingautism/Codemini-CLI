@@ -1,6 +1,6 @@
 {
   "name": "codemini-cli",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "An extremely restrained coding + tasks CLI. Every platform. Every terminal. Minimal by design.",
   "keywords": [
     "cli",
@@ -47,6 +47,9 @@
   "files": [
     "bin",
     "src",
+    "desktop/main.cjs",
+    "desktop/preload.cjs",
+    "desktop/runtime-plan.cjs",
     "codemini-web/server.js",
     "codemini-web/lib",
     "codemini-web/shared",
