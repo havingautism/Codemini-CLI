@@ -81,7 +81,6 @@ function renderBootstrapRecords(records = []) {
     '<relevant_memory>',
     'Use these durable notes only as stable guidance. Prefer fresh reads when code or files can verify the answer.',
     'When recalling memory, preserve command names, file paths, identifiers, and punctuation exactly. Do not rewrite exact_text values.',
-    'Save lasting user preferences with save_memory(scope="user", kind="preference") only when the user states them explicitly. Write new memory content/summary in the active reply language from the system prompt.',
     profileSections.length ? `<memory_profile>\n${profileSections.join('\n\n')}\n</memory_profile>` : '',
     guaranteedBlock,
     '</relevant_memory>'

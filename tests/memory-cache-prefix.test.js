@@ -185,7 +185,8 @@ for (const mode of ['normal', 'code']) {
         .map((body) => body.messages.find((message) => message.role === 'system').content);
       assert.equal(systems.length, 4);
       assert.match(systems[0], /Private bootstrap marker/);
-      assert.doesNotMatch(systems[1], /Private bootstrap marker|<relevant_memory>|Use save_memory only/);
+      assert.match(systems[0], /Use save_memory for explicit requests/);
+      assert.doesNotMatch(systems[1], /Private bootstrap marker|<relevant_memory>|Use save_memory for explicit requests/);
       assert.doesNotMatch(systems[2], /Private bootstrap marker|<relevant_memory>/);
       assert.equal(systems[3], systems[0]);
     }, mode, false, true);

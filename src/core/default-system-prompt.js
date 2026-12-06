@@ -32,7 +32,6 @@ function getToolCallConventionsBlock(config = {}, cwd = process.cwd(), platform 
     `Tool: edit({"file_path":${authServicePath},"old_string":"loginUser","new_string":"signInUser"})`,
     `Tool: write({"file_path":${toolPath('notes.txt')},"content":"todo\\n"})`,
     'Use skill({"query":"workflow"}) for skill discovery instead of scanning skill directories.',
-    'tasks replaces the whole checklist on each call:',
     'Tool: tasks({"tasks":[{"content":"Inspect relevant code","status":"in_progress"},{"content":"Run focused verification","status":"pending"}]})',
   ];
   if (isWin) {
