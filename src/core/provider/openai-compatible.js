@@ -7,6 +7,7 @@ import {
 import { normalizeFinishReason } from './completion-status.js';
 import { stringifyGatewayJson } from './json-body.js';
 import { iterateSseJsonEvents } from '../sse.js';
+import { normalizeModelUsage } from '../model-usage.js';
 import { gatewaySessionHeaders } from './gateway-session-headers.js';
 
 function extractTextContent(content) {
@@ -96,18 +97,20 @@ function normalizeIncomingToolCallArguments(argumentsValue) {
 
 function extractUsageObject(data) {
   if (!data || typeof data !== 'object') return null;
-  return data.usage
-    || data.usage_metadata
-    || data.usageMetadata
-    || data.token_usage
-    || data.tokenUsage
-    || data.meta?.tokens
-    || data.meta?.billed_units
-    || data.meta?.billedUnits
-    || data.response?.usage
-    || data.response?.usage_metadata
-    || data.choices?.[0]?.usage
-    || null;
+  return [
+    data.usage,
+    data.usage_metadata,
+    data.usageMetadata,
+    data.token_usage,
+    data.tokenUsage,
+    data.meta?.tokens,
+    data.meta?.billed_units,
+    data.meta?.billedUnits,
+    data.response?.usage,
+    data.response?.usage_metadata,
+    data.response?.usageMetadata,
+    data.choices?.[0]?.usage,
+  ].find((candidate) => normalizeModelUsage(candidate) !== null) ?? null;
 }
 
 // Chat Completions (and most compatible gateways) only take images in user
@@ -582,6 +585,7 @@ export async function createChatCompletionStream({
       break;
     }
     const chunk = event.data;
+    // Usage frames are request snapshots and may arrive after finish_reason.
     usage = extractUsageObject(chunk) || usage;
     const choice0 = chunk?.choices?.[0] || {};
     const delta = choice0?.delta || {};

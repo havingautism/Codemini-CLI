@@ -38,7 +38,9 @@ test('Kimi streaming completion returns usage nested on the final choice', async
   globalThis.fetch = async () => new Response([
     'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}',
     '',
-    'data: {"choices":[{"delta":{},"finish_reason":"stop","usage":{"prompt_tokens":19,"completion_tokens":13,"total_tokens":32,"cached_tokens":10}}]}',
+    'data: {"usage":{},"choices":[{"delta":{},"finish_reason":"stop","usage":{"prompt_tokens":19,"completion_tokens":13,"total_tokens":32,"cached_tokens":10}}]}',
+    '',
+    'data: {"choices":[],"usage":{"total_tokens":false}}',
     '',
     'data: [DONE]',
     ''

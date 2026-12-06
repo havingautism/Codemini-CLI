@@ -78,6 +78,57 @@ test('OpenAI streaming and Anthropic non-streaming calls each record once, inclu
   assert.equal(cached.cache_write_input_tokens, 3);
 });
 
+test('Qwen tool-call finish is followed by a recorded usage frame with an empty delta', async (t) => {
+  await isolate(t);
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const frames = [
+    { choices: [{ index: 0, delta: { tool_calls: [
+      { index: 0, id: 'call-1', type: 'function', function: { name: 'example', arguments: '{}' } },
+    ] } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] },
+    { choices: [{ index: 0, delta: {} }], usage: {
+      prompt_tokens: 86604, completion_tokens: 3561, total_tokens: 90165,
+      completion_tokens_details: { reasoning_tokens: 3410 },
+    } },
+  ];
+  globalThis.fetch = async (_url, request) => {
+    assert.deepEqual(JSON.parse(request.body).stream_options, { include_usage: true });
+    const body = frames.map((frame) => `data: ${JSON.stringify(frame)}\r\n\r\n`).join('') + 'data: [DONE]\r\n\r\n';
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  };
+  const result = await createChatCompletionStream({
+    baseUrl: 'https://example.test/v1', apiKey: 'test', model: 'qwen-intranet', messages: [], maxRetries: 0,
+  });
+  assert.equal(result.toolCalls[0].argumentsComplete, true);
+  const rows = getGlobalDatabase().prepare(`SELECT input_tokens, output_tokens, total_tokens,
+    reasoning_output_tokens, reported FROM token_usage_records`).all();
+  assert.deepEqual(rows.map((row) => ({ ...row })), [{
+    input_tokens: 86604, output_tokens: 3561, total_tokens: 90165, reasoning_output_tokens: 3410, reported: 1,
+  }]);
+});
+
+test('cumulative Chat Completions usage is recorded once with the final cache breakdown', async (t) => {
+  await isolate(t);
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const frames = [
+    { choices: [{ delta: { content: 'done' } }], usage: { prompt_tokens: 100, completion_tokens: 1, total_tokens: 101 } },
+    { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 } },
+    { choices: [], usage: { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105,
+      prompt_tokens_details: { cached_tokens: 60, cache_write_tokens: 10 },
+    } },
+  ];
+  const body = frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
+  globalThis.fetch = async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  await createChatCompletionStream({ baseUrl: 'https://example.test/v1', apiKey: 'test', model: 'test', messages: [], maxRetries: 0 });
+  const rows = getGlobalDatabase().prepare(`SELECT input_tokens, output_tokens, total_tokens,
+    cached_input_tokens, cache_write_input_tokens FROM token_usage_records`).all();
+  assert.deepEqual(rows.map((row) => ({ ...row })), [{
+    input_tokens: 100, output_tokens: 5, total_tokens: 105, cached_input_tokens: 60, cache_write_input_tokens: 10,
+  }]);
+});
+
 test('calendar handles DST, leap days, partial weeks and empty data without inventing activity', () => {
   const activity = { start: '2024-02-29', end: '2025-02-28', days: [{ date: '2024-02-29', totalTokens: 10, requests: 1 }, { date: '2025-02-28', totalTokens: 20, requests: 1 }] };
   const grid = buildActivityGrid(activity);
