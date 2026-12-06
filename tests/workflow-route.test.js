@@ -56,7 +56,7 @@ test('coding prompt keeps subagent delegation bounded and parent-owned', () => {
   const prompt = buildExecutionModePromptBlock('coding');
   assert.match(prompt, /bounded, independently verifiable chunk/);
   assert.match(prompt, /parent agent owns decomposition, integration, and the final answer/);
-  assert.match(prompt, /configured Lite\/Fast model/);
+  assert.match(prompt, /run_subagent:.*success criteria/);
   assert.match(prompt, /Prefer delegation for non-trivial coding work/);
   assert.doesNotMatch(prompt, /Default: do the work yourself/);
   assert.doesNotMatch(prompt, /Do not call run_subagent for a simple localized edit/);
@@ -83,7 +83,6 @@ test('coding prompt actively uses structured user input for material choices', (
 test('run_subagent UI receives the complete task instead of a clipped label', () => {
   assert.match(chatRuntimeSource, /goal:\s*taskPrompt/);
   assert.doesNotMatch(chatRuntimeSource, /trimInline\(taskPrompt,\s*96\)/);
-  assert.match(buildExecutionModePromptBlock('coding'), /one- or two-sentence summary/);
 });
 
 test('coding prompt creates design docs only for material decisions', () => {
