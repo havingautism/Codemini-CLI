@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { z } from 'zod';
 import { buildDefaultSystemPrompt } from '../src/core/default-system-prompt.js';
 import { buildExecutionModePromptBlock } from '../src/core/chat-runtime.js';
 import { composeSystemPrompt, insertBeforeVolatileTail } from '../src/core/system-prompt-composer.js';
 import { resolveShellContext } from '../src/core/shell-profile.js';
 import { buildCrewModePromptBlock } from '../src/core/crew-store.js';
+import { getBuiltinTools } from '../src/core/tools.js';
 
 // Check the assembled layers: individual prompt budgets miss repeated rules
 // and mode leakage introduced by composition. Fixed fake root so budgets do
@@ -107,3 +109,24 @@ test('composition preserves intentional repeats in supplied project and skill in
   assert.equal(prompt.split(instruction).length - 1, 2);
   assert.doesNotMatch(prompt, /Soul guard|relevant_memory/);
 });
+
+for (const platform of ['win32', 'linux', 'darwin']) {
+  test(`${platform} advertised example arguments match the registered tool schemas`, async () => {
+    const config = { sandbox: { enabled: false } };
+    const tools = getBuiltinTools({ config, workspaceRoot: FAKE_ROOT, platform });
+    try {
+      const system = buildDefaultSystemPrompt(config, { platform, workspaceRoot: FAKE_ROOT });
+      const examples = [...system.matchAll(/^Tool: (\w+)\((.+)\)$/gm)];
+      assert.ok(examples.length, 'shared prompt advertises tool examples');
+      for (const [, name, args] of examples) {
+        const definition = tools.definitions.find((entry) => entry.function.name === name);
+        assert.ok(definition, `${name} is shown as a direct tool`);
+        const parsed = z.fromJSONSchema({ ...definition.function.parameters, additionalProperties: false })
+          .safeParse(JSON.parse(args));
+        assert.ok(parsed.success, `${name}: ${parsed.error?.message}`);
+      }
+    } finally {
+      await tools.dispose?.();
+    }
+  });
+}

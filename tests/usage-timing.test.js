@@ -225,6 +225,38 @@ test('usage normalization preserves whether the provider reported cache fields',
   }).cacheUsageStatus, 'reported');
 });
 
+test('Gemini usage counts tool prompts as input and thoughts as output', () => {
+  const normalized = normalizeModelUsage({ usageMetadata: {
+    promptTokenCount: 100, cachedContentTokenCount: 70, toolUsePromptTokenCount: 8,
+    candidatesTokenCount: 12, thoughtsTokenCount: 30, totalTokenCount: 150,
+  } });
+  assert.equal(normalized.inputTokens, 108);
+  assert.equal(normalized.outputTokens, 42);
+  assert.equal(normalized.totalTokens, 150);
+  assert.equal(normalized.cachedInputTokens, 70);
+  assert.equal(normalized.reasoningOutputTokens, 30);
+  assert.equal(normalizeModelUsage(normalized).outputTokens, 42);
+});
+
+test('inclusive input usage counts cache reads and writes only once', () => {
+  const normalized = normalizeModelUsage({ usage: {
+    input_tokens: 100, output_tokens: 5,
+    input_tokens_details: { cached_tokens: 60, cache_write_tokens: 10 },
+    output_tokens_details: { reasoning_tokens: 3 },
+  } });
+  assert.equal(normalized.inputTokens, 100);
+  assert.equal(normalized.outputTokens, 5);
+  assert.equal(normalized.totalTokens, 105);
+  assert.equal(normalized.cachedInputTokens, 60);
+  assert.equal(normalized.cacheWriteInputTokens, 10);
+  assert.equal(normalized.reasoningOutputTokens, 3);
+  const compatible = normalizeModelUsage({
+    prompt_tokens: 100, completion_tokens: 5, cache_read_input_tokens: 60, cache_creation_input_tokens: 10,
+  });
+  assert.equal(compatible.inputTokens, 100);
+  assert.equal(compatible.totalTokens, 105);
+});
+
 test('buildUsagePanelModel barInput excludes cached tokens already counted in input', () => {
   const cachedExceedsInput = buildUsagePanelModel({
     inputTokens: 8884,

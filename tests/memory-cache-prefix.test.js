@@ -19,7 +19,9 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memory-cache-'));
   process.env.CODEMINI_GLOBAL_DIR = dir;
   const bodies = [];
-  let respond = () => 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+  let respond = ({ body }) => body.stream
+    ? 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    : JSON.stringify({ choices: [{ message: { content: 'Fixture title' } }] });
   const server = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
@@ -155,6 +157,42 @@ test('bootstrap memory stays byte-identical for the lifetime of a session', asyn
   });
 });
 
+for (const mode of ['normal', 'code']) {
+  test(`${mode} excludes saved bootstrap memory while memory is disabled`, async () => {
+    await withRuntime(async ({ dir, bodies, runtime, config }) => {
+      await rememberMemory({
+        scope: 'project', family: 'repo', kind: 'convention',
+        content: 'Private bootstrap marker.', workspaceRoot: dir, config,
+      });
+      // The first turn can load config asynchronously to generate a title.
+      await saveConfig(config);
+      await runtime.submitMessage({ text: 'first turn' });
+      config.memory.enabled = false;
+      await saveConfig(config);
+      await runtime.reloadConfig();
+      await runtime.submitMessage({ text: 'second turn' });
+      config.memory.enabled = true;
+      config.memory.bootstrap.enabled = false;
+      await saveConfig(config);
+      await runtime.reloadConfig();
+      await runtime.submitMessage({ text: 'third turn' });
+      config.memory.bootstrap.enabled = true;
+      await saveConfig(config);
+      await runtime.reloadConfig();
+      await runtime.submitMessage({ text: 'fourth turn' });
+
+      const systems = bodies.filter((body) => body.stream)
+        .map((body) => body.messages.find((message) => message.role === 'system').content);
+      assert.equal(systems.length, 4);
+      assert.match(systems[0], /Private bootstrap marker/);
+      assert.match(systems[0], /Use save_memory for explicit requests/);
+      assert.doesNotMatch(systems[1], /Private bootstrap marker|<relevant_memory>|Use save_memory for explicit requests/);
+      assert.doesNotMatch(systems[2], /Private bootstrap marker|<relevant_memory>/);
+      assert.equal(systems[3], systems[0]);
+    }, mode, false, true);
+  });
+}
+
 test('file-expanded user content remains byte-identical in later requests', async () => {
   await withRuntime(async ({ bodies, runtime }) => {
     await runtime.submitMessage({ text: 'inspect @file', modelText: 'expanded file contents' });
@@ -233,6 +271,37 @@ test('request auditing is opt-in and normal usage remains available', async () =
     await runtime.submitMessage({ text: 'continue' }, (event) => events.push(event));
     assert.equal(events.some((event) => event.type === 'prompt:request_audit'), true);
     assert.ok((await loadSession(session.id)).promptRequestSnapshot);
+  });
+});
+
+test('an unchanged request prefix can have unreported, zero, or positive cache usage', async () => {
+  await withRuntime(async ({ runtime, config, bodies, setResponder }) => {
+    config.context.prompt_request_audit = true;
+    await saveConfig(config);
+    let cacheTokens;
+    setResponder(({ body }) => {
+      if (!body.stream) return JSON.stringify({ choices: [{ message: { content: 'Fixture title' } }] });
+      const usage = { prompt_tokens: 20, completion_tokens: 1 };
+      if (cacheTokens !== undefined) usage.prompt_tokens_details = { cached_tokens: cacheTokens };
+      const response = { choices: [{ delta: { content: 'fixture answer' }, finish_reason: 'stop' }], usage };
+      return `data: ${JSON.stringify(response)}\n\ndata: [DONE]\n\n`;
+    });
+
+    const events = [];
+    for (const [index, cached] of [undefined, 0, 10].entries()) {
+      cacheTokens = cached;
+      await runtime.submitMessage({ text: `Fixture turn ${index + 1}` }, (event) => events.push(event));
+    }
+    const requests = bodies.filter((body) => body.stream);
+    assert.equal(requests.length, 3);
+    assert.ok(requests.every((body) => body.messages[0].content === requests[0].messages[0].content));
+    assert.ok(requests.every((body) => JSON.stringify(body.tools) === JSON.stringify(requests[0].tools)));
+    const audits = events.filter((event) => event.type === 'prompt:request_audit');
+    assert.deepEqual(audits.map(({ details }) => details.promptRevision), [1, 1, 1]);
+    const replies = runtime.getSessionMessages().filter((message) => message.role === 'assistant');
+    assert.deepEqual(replies.map(({ usage }) => [usage?.cacheUsageStatus, usage?.cachedInputTokens]), [
+      ['unreported', 0], ['reported', 0], ['reported', 10],
+    ]);
   });
 });
 

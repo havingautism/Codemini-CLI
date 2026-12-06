@@ -42,9 +42,12 @@ module.exports = {
     'codemini-web/shared/**/*',
     'codemini-web/dist/**/*',
     'codemini-web/codemini_logo.png',
+    'codemini-web/client/i18n/en.js',
+    'codemini-web/client/i18n/zh.js',
     'codemini-web/client/src/lib/plan-ui-state.js',
     'codemini-web/client/src/lib/crew-ui-state.js',
     'codemini-web/client/src/lib/message-context-parsers.js',
+    'codemini-web/client/src/lib/visual-feedback-message.js',
   ],
   mac: {
     category: 'public.app-category.developer-tools',

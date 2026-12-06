@@ -130,7 +130,7 @@ import { createCrewWorkerScheduler } from './crew-scheduler.js';
 import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
-import { composeMemorySnapshot } from './memory-prompt.js';
+import { composeMemorySnapshot, isMemoryBootstrapEnabled } from './memory-prompt.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
 import {
@@ -571,7 +571,7 @@ export function buildExecutionModePromptBlock(executionMode, platform = process.
       '',
       'Delegation:',
       '- Prefer delegation for non-trivial coding work when a bounded, independently verifiable chunk benefits from it. The parent agent owns decomposition, integration, and the final answer.',
-      `- run_subagent: clean context, different role/model, or scoped tools; configured Lite/Fast model. Send a one- or two-sentence summary, task, paths, constraints, known facts, and success criteria, not the transcript. Give read-only workers explicit tools; include ${commandToolName} only for execution they own.`,
+      `- run_subagent: scoped independent work. Give the worker the task, paths, constraints, known facts and success criteria. Include ${commandToolName} only for execution it owns.`,
       '- Read .codemini/handoffs/ details only when needed; carry forward conclusions, not raw dumps.',
       '- fork_task: shared identity/model and full conversation prefix. Send only a task and short name; call several together for concurrency. Same worktree: use read-only work or disjoint files. Branches cannot fork or ask the user questions.',
       '',
@@ -587,7 +587,6 @@ export function buildExecutionModePromptBlock(executionMode, platform = process.
     'Handle everyday questions and lightweight tasks conversationally. Answer without changing state unless the user asks for an action.',
       '',
     'User input workflow:',
-    '- Use request_user_input for 1-3 material preference, scope, format, or outcome choices.',
     '- Make safe reversible assumptions for incidental details. Preserve user data and avoid external side effects without clear authorization.',
       '',
     'Web research workflow:',
@@ -8406,6 +8405,7 @@ export async function createChatRuntime({
     return value;
   };
   const getSessionMemoryBootstrap = async () => {
+    if (!isMemoryBootstrapEnabled(config)) return '';
     if (typeof currentSession?.memoryBootstrapSnapshot === 'string') {
       return currentSession.memoryBootstrapSnapshot;
     }
@@ -8797,7 +8797,7 @@ export async function createChatRuntime({
     includeMemoryGuide = true,
     userQuery = '',
   } = {}) => {
-    const memoryGuide = 'Use save_memory only for explicit lasting preferences or stable project conventions; never store secrets or duplicates. Coding discoveries go through later Dream/session review.';
+    const memoryGuide = 'Use save_memory for explicit requests to retain durable information. Coding discoveries go through session review.';
     const [skillsPrompt, memorySnapshot, recalled] = await Promise.all([
       includeSkillIndex ? getSkillIndexPrompt() : Promise.resolve(''),
       getSessionMemoryBootstrap(),

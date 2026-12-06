@@ -6,9 +6,9 @@ function numberFromPath(obj, pathParts) {
     if (!current || typeof current !== 'object') return null;
     current = current[part];
   }
-  if (current == null || current === '') return null;
+  if (typeof current !== 'number' && (typeof current !== 'string' || !current.trim())) return null;
   const value = Number(current);
-  return Number.isFinite(value) ? Math.max(0, value) : null;
+  return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function firstFiniteNumber(obj, paths) {
@@ -90,6 +90,19 @@ export function normalizeModelUsage(usage) {
     ['cache_read_tokens'],
     ['cacheReadTokens']
   ]);
+  const geminiUsage = usage.usageMetadata ?? usage.usage_metadata ?? usage;
+  const candidateTokens = firstFiniteNumber(geminiUsage, [
+    ['candidatesTokenCount'],
+    ['candidates_token_count']
+  ]);
+  const thoughtTokens = firstFiniteNumber(geminiUsage, [
+    ['thoughtsTokenCount'],
+    ['thoughts_token_count']
+  ]);
+  const toolUsePromptTokens = firstFiniteNumber(geminiUsage, [
+    ['toolUsePromptTokenCount'],
+    ['tool_use_prompt_token_count']
+  ]);
   const outputTokens = firstFiniteNumber(usage, [
     ['completion_tokens'],
     ['output_tokens'],
@@ -99,13 +112,9 @@ export function normalizeModelUsage(usage) {
     ['completionTokenCount'],
     ['output_token_count'],
     ['outputTokenCount'],
-    ['candidates_token_count'],
-    ['candidatesTokenCount'],
     ['usage', 'completion_tokens'],
     ['usage', 'output_tokens'],
-    ['usage_metadata', 'candidates_token_count'],
     ['usage_metadata', 'output_token_count'],
-    ['usageMetadata', 'candidatesTokenCount'],
     ['usageMetadata', 'outputTokenCount'],
     ['token_usage', 'completion_tokens'],
     ['token_usage', 'output_tokens'],
@@ -117,7 +126,7 @@ export function normalizeModelUsage(usage) {
     ['tokens', 'completionTokens'],
     ['billed_units', 'output_tokens'],
     ['billedUnits', 'outputTokens']
-  ]);
+  ]) ?? (candidateTokens != null || thoughtTokens != null ? (candidateTokens ?? 0) + (thoughtTokens ?? 0) : null);
   const explicitTotal = firstFiniteNumber(usage, [
     ['total_tokens'],
     ['totalTokens'],
@@ -165,7 +174,13 @@ export function normalizeModelUsage(usage) {
     ['cache_miss_tokens'],
     ['cacheMissTokens']
   ]);
-  const cacheWriteInputTokens = firstFiniteNumber(usage, [
+  const inclusiveCacheWriteTokens = firstFiniteNumber(usage, [
+    ['prompt_tokens_details', 'cache_write_tokens'],
+    ['input_tokens_details', 'cache_write_tokens'],
+    ['usage', 'prompt_tokens_details', 'cache_write_tokens'],
+    ['usage', 'input_tokens_details', 'cache_write_tokens']
+  ]);
+  const splitCacheWriteTokens = firstFiniteNumber(usage, [
     ['cache_creation_input_tokens'],
     ['cacheCreationInputTokens'],
     ['cache_write_input_tokens'],
@@ -184,6 +199,7 @@ export function normalizeModelUsage(usage) {
     ['usage', 'cache_creation', 'ephemeral_5m_input_tokens'],
     ['usage', 'cache_creation', 'ephemeral_1h_input_tokens']
   ]);
+  const cacheWriteInputTokens = inclusiveCacheWriteTokens ?? splitCacheWriteTokens;
   const hasCacheUsage = cachedInputTokens != null
     || explicitCacheMissInputTokens != null
     || cacheReadInputTokens != null
@@ -191,16 +207,24 @@ export function normalizeModelUsage(usage) {
   // Canonical usage has zero-valued cache fields even when no cache data was reported.
   const isNormalized = ['reported', 'unreported'].includes(usage.cacheUsageStatus);
   const cacheUsageStatus = isNormalized ? usage.cacheUsageStatus : hasCacheUsage ? 'reported' : 'unreported';
+  const reportsInclusiveInput = inclusiveCacheWriteTokens != null || firstFiniteNumber(usage, [
+    ['prompt_tokens'],
+    ['promptTokens'],
+    ['usage', 'prompt_tokens'],
+    ['input_tokens_details', 'cached_tokens'],
+    ['usage', 'input_tokens_details', 'cached_tokens']
+  ]) != null;
   const hasAnthropicSplitCacheInput = explicitInputTokens != null
     && !isNormalized
-    && (cacheReadInputTokens != null || cacheWriteInputTokens != null)
+    && !reportsInclusiveInput
+    && (cacheReadInputTokens != null || splitCacheWriteTokens != null)
     && promptCacheHitTokens == null;
   const cacheMissInputTokens = explicitCacheMissInputTokens ?? (
     hasAnthropicSplitCacheInput
       ? Number(explicitInputTokens || 0) + Number(cacheWriteInputTokens || 0)
       : null
   );
-  const inputTokens = explicitInputTokens != null
+  const measuredInputTokens = explicitInputTokens != null
     ? Number(explicitInputTokens || 0)
       + (hasAnthropicSplitCacheInput ? Number(cacheReadInputTokens || 0) + Number(cacheWriteInputTokens || 0) : 0)
     : (
@@ -208,6 +232,7 @@ export function normalizeModelUsage(usage) {
         ? Number(promptCacheHitTokens || 0) + Number(promptCacheMissTokens || 0)
         : null
     );
+  const inputTokens = toolUsePromptTokens == null ? measuredInputTokens : (measuredInputTokens ?? 0) + toolUsePromptTokens;
   const reasoningOutputTokens = firstFiniteNumber(usage, [
     ['reasoningOutputTokens'],
     ['completion_tokens_details', 'reasoning_tokens'],
@@ -216,12 +241,9 @@ export function normalizeModelUsage(usage) {
     ['outputTokensDetails', 'reasoningTokens'],
     ['reasoning_tokens'],
     ['reasoningTokens'],
-    ['thoughts_token_count'],
-    ['thoughtsTokenCount'],
     ['usage', 'completion_tokens_details', 'reasoning_tokens'],
-    ['usage_metadata', 'thoughts_token_count'],
-    ['usageMetadata', 'thoughtsTokenCount']
-  ]);
+    ['usage', 'output_tokens_details', 'reasoning_tokens']
+  ]) ?? thoughtTokens;
   const totalTokens = explicitTotal ?? (
     inputTokens != null || outputTokens != null
       ? Number(inputTokens || 0) + Number(outputTokens || 0)

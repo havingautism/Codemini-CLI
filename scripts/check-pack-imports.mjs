@@ -1,13 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import desktopConfig from "../desktop/electron-builder.config.cjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-const entry = path.join(root, "codemini-web", "server.js");
 const seen = new Set();
 const missing = [];
-const queue = [entry];
+const queue = [...Object.values(pkg.bin), pkg.main, "desktop/preload.cjs", "codemini-web/server.js"]
+  .map((entry) => path.resolve(root, entry));
 const re =
   /from\s+['"](\.[^'"]+)['"]|import\s*\(\s*['"](\.[^'"]+)['"]\s*\)|require\(\s*['"](\.[^'"]+)['"]\s*\)/g;
 
@@ -37,28 +38,32 @@ while (queue.length) {
   }
 }
 
-const prefixes = (pkg.files || [])
-  .filter((item) => !item.endsWith(".md"))
-  .map((item) => path.join(root, ...item.split("/")));
-
-function isPublished(file) {
-  const rel = path.relative(root, file);
-  if (!rel || rel.startsWith("..") || rel.startsWith("node_modules")) return true;
+function isPublished(file, prefixes) {
   return prefixes.some((prefix) => {
-    if (prefix === file) return true;
     const r = path.relative(prefix, file);
     return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
   });
 }
 
-const unpackaged = [...seen]
-  .filter((f) => f.startsWith(root) && fs.existsSync(f) && f.endsWith(".js") && !isPublished(f))
-  .map((f) => path.relative(root, f))
-  .sort();
+function unpackagedFiles(files) {
+  const prefixes = files.map((item) => path.resolve(root, item.replace(/\/\*\*\/\*$/, "")));
+  return [...seen]
+    .filter((file) => {
+      const rel = path.relative(root, file);
+      return !rel.startsWith("..") && !path.isAbsolute(rel)
+        && fs.existsSync(file) && !isPublished(file, prefixes);
+    })
+    .map((file) => path.relative(root, file))
+    .sort();
+}
 
-if (missing.length || unpackaged.length) {
+const npmUnpackaged = unpackagedFiles([...pkg.files, "package.json"]);
+const desktopUnpackaged = unpackagedFiles(desktopConfig.files);
+
+if (missing.length || npmUnpackaged.length || desktopUnpackaged.length) {
   console.error("missing:", missing.map((f) => path.relative(root, f)));
-  console.error("unpackaged:", unpackaged);
+  console.error("unpackaged for npm:", npmUnpackaged);
+  console.error("unpackaged for desktop:", desktopUnpackaged);
   process.exit(1);
 }
 
