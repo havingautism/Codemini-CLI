@@ -479,3 +479,17 @@ test('a paraphrase of a deleted fact is not re-created from evidence older than 
   await worker.drain();
   assert.equal(live(), 1);
 });
+
+test('reconciliation is not used up by an early run with too few facts; still at most one LLM call per interval', async (t) => {
+  let calls = 0;
+  const { writer, worker } = await setup(t, { reconciler: async () => { calls += 1; return {}; } });
+  writer.save({ scope: USER, content: 'The user prefers concise answers.' });
+  await worker.drain();
+  assert.equal(calls, 0, 'one fact: nothing to reconcile');
+  writer.save({ scope: USER, content: 'The user likes short, concise answers.' });
+  await worker.drain();
+  assert.equal(calls, 1, 'second fact in the same interval: reconciled');
+  writer.save({ scope: USER, content: 'The user wants answers in English.' });
+  await worker.drain();
+  assert.equal(calls, 1, 'another change in the same interval waits for the next one');
+});

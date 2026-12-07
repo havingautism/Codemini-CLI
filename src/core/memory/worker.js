@@ -466,12 +466,15 @@ export function createMemoryWorker(store, {
           const signature = reconcileSignature(store, scope);
           const marker = sql(store, 'SELECT value FROM mem_meta WHERE key = :key').get({ key: `reconciled:${job.payload.scope}` });
           if (marker?.value === signature) return { facts: [], skipped: 'unchanged' };
+          const lastAt = Number(sql(store, 'SELECT value FROM mem_meta WHERE key = :key').get({ key: `reconciled:at:${job.payload.scope}` })?.value || -1);
+          const interval = Math.max(1, maintenanceIntervalMs);
+          if (lastAt >= 0 && Math.floor(lastAt / interval) === Math.floor(store.now() / interval)) return { facts: [], skipped: 'interval' };
           return { facts: reconcileSnapshot(store, scope, { maxFacts: reconcileMaxFacts, maxChars: reconcileMaxChars }) };
         });
         if (snap.skipped || snap.facts.length < 2) return { facts: [], skipped: snap.skipped || 'too_few' };
         const plan = await reconciler({ scope, facts: snap.facts.map(({ ref, category, layer, disputed, content, factId }) =>
           ({ ref, factId, category, layer, disputed, content })) });
-        return { facts: snap.facts, plan: plan && typeof plan === 'object' ? plan : {} };
+        return { facts: snap.facts, plan: plan && typeof plan === 'object' ? plan : {}, ranAt: store.now() };
       },
       commit(job, prepared, { tx, at }) {
         const scope = parseScope(job.payload.scope);
@@ -570,6 +573,8 @@ export function createMemoryWorker(store, {
         }
         // Stale input means the plan was about an older state: look again next time.
         if (!stale.length) markReconciled();
+        sql(store, `INSERT INTO mem_meta(key, value) VALUES (:key, :value)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run({ key: `reconciled:at:${job.payload.scope}`, value: String(prepared.ranAt || at) });
         return { merged, superseded, disputed, stale, rejected };
       }
     },
@@ -671,7 +676,14 @@ export function createMemoryWorker(store, {
         const key = `${row.scope_type}:${row.scope_id}`;
         created += enqueue(store, { kind: 'promote_demote', dedupeKey: `promote_demote:${key}:t${bucket}`, payload: { scope: key }, origin: 'worker', tx });
         if (typeof reconciler === 'function') {
-          created += enqueue(store, { kind: 'reconcile', dedupeKey: `reconcile:${key}:t${bucket}`, payload: { scope: key }, origin: 'worker', tx });
+          // Keyed by the scope's content too: a run that found too few facts
+          // does not use up the interval. The LLM itself runs at most once per
+          // interval (checked in prepare).
+          const signature = reconcileSignature(store, { type: row.scope_type, id: row.scope_id });
+          const marker = sql(store, 'SELECT value FROM mem_meta WHERE key = :key').get({ key: `reconciled:${key}` });
+          if (marker?.value !== signature) {
+            created += enqueue(store, { kind: 'reconcile', dedupeKey: `reconcile:${key}:${signature}:t${bucket}`, payload: { scope: key }, origin: 'worker', tx });
+          }
         }
       }
       return created;
