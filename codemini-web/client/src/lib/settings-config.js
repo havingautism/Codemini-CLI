@@ -295,6 +295,13 @@ export function buildSettingsFields() {
       help: t("projectContextEnabledHelp"),
     },
     {
+      tab: "context",
+      path: "memory.enabled",
+      control: "switch",
+      label: t("memoryEnabled"),
+      help: t("memoryEnabledHelp"),
+    },
+    {
       tab: "shell",
       path: "shell.default",
       control: "choiceList",

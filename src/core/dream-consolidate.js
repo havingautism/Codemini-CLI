@@ -220,6 +220,20 @@ export async function runDreamConsolidation({
   config = {},
   writeAudit = true
 } = {}) {
+  if (config?.memory?.enabled === false) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'disabled',
+      dryRun,
+      timestamp: new Date().toISOString(),
+      candidatesGenerated: 0,
+      promotions: [],
+      rejections: [],
+      archives: [],
+      maintenance: []
+    };
+  }
   const releaseLease = dreamConsolidationRunning ? null : acquireDreamLease();
   if (dreamConsolidationRunning || !releaseLease) {
     return {

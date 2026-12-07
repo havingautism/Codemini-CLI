@@ -70,6 +70,7 @@ import {
   TEXT_EXTENSIONS,
   CODE_WRITE_GUARD_EXTENSIONS,
   LANGUAGE_FILE_TYPES,
+  MEMORY_ALWAYS_ALLOW_TOOLS,
 } from "./constants.js";
 import {
   globFilePathsByPattern,
@@ -144,6 +145,7 @@ import {
 import { atomicWriteUtf8 } from "./atomic-write.js";
 import { evaluate, fromConfig, mergeRules } from "./permission/index.js";
 import { collectNestedInstructions } from "./project-instructions.js";
+import { isMemoryEnabled } from "./memory-prompt.js";
 import { isSqliteMemory } from "./memory/runtime.js";
 import { buildSqliteMemoryTools, LEGACY_ONLY_MEMORY_TOOLS, SQLITE_MEMORY_READ_TOOLS } from "./memory/tools.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
@@ -7608,6 +7610,19 @@ export function getBuiltinTools({
   if (sandboxPolicy.enabled && !osSandbox && !canAskApproval) {
     definitions = definitions.filter((def) => (def?.function?.name || def?.name) !== commandToolName);
   }
+  // memory.enabled = false: no memory tools, for either engine. Existing
+  // stored facts are left untouched; they just are not offered or written.
+  if (!isMemoryEnabled(config)) {
+    const hidden = new Set(MEMORY_ALWAYS_ALLOW_TOOLS);
+    definitions = definitions.filter((def) => !hidden.has(def?.function?.name || def?.name));
+    for (const name of hidden) {
+      delete handlers[name];
+      delete formatters[name];
+      delete deferredToolCatalog[name];
+      delete coordinatedHandlers[name];
+    }
+  }
+
   definitions = definitions.map(compactToolDefinition);
   for (const name of Object.keys(deferredToolCatalog)) {
     deferredToolCatalog[name] = compactToolDefinition(deferredToolCatalog[name]);

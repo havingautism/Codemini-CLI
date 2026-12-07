@@ -4,6 +4,22 @@ Status: opt-in behind `memory.engine: 'sqlite'` (default `legacy`). Code: `src/c
 Tests: `tests/memory-sqlite-engine.test.js`, `tests/memory-sqlite-runtime.test.js`, and the
 sqlite case in `tests/memory-cache-prefix.test.js`.
 
+## Switches
+
+- `memory.enabled` (default `true`) is the master switch for **both** engines.
+  Set it in the Web/Desktop Context settings, or with `codemini config set memory.enabled false`.
+  When it is `false`: no L0 / bootstrap text in the prompt, no per-turn recall, no memory
+  tools (`memory_search`, `memory_read`, `session_search`, `save_memory`, `forget_memory`,
+  and the legacy `list_memory` / `search_memory` / `dream_consolidate`), no worker or
+  Dream jobs, no auto-migrate, and no memory guidance in the system prompt. Existing
+  data is left untouched and becomes available again when the switch is turned back on.
+  An explicit `codemini memory migrate` still runs (it is not auto-migrate).
+- `memory.bootstrap.enabled` (and the older alias `memory.inject_on_session_start`)
+  only controls the **legacy** engine's session bootstrap block. It does not hide the
+  sqlite engine's L0 `<core_memory>`: sqlite manages its own core snapshot.
+- Engine-specific sqlite flags stay under `memory.sqlite.*` (`path`, `llm_reflection`,
+  `llm_reconcile`, `auto_migrate`).
+
 ## Invariants
 
 - One SQLite file (`<config>/memory/memory.sqlite`, override `memory.sqlite.path`) is the
@@ -44,7 +60,8 @@ First use of a scope makes `user:local` owner and grants all four purposes once
 ## Runtime wiring (`memory/runtime.js`)
 
 - L0: `chat-runtime.js` freezes `<core_memory>` per session (`memoryBootstrapSnapshot` +
-  `memoryCoreFrozen`). Every turn `planSnapshotRefresh` re-reads the latest state: edits go to
+  `memoryCoreFrozen`) whenever `memory.enabled` is on; `memory.bootstrap.enabled` is ignored
+  here. Every turn `planSnapshotRefresh` re-reads the latest state: edits go to
   `<memory_corrections>` in the turn's user prompt; a deleted or revoked frozen fact forces a
   rebuild of the system prompt on that turn. `codemini run` and harness prompts get the
   block through `buildMemorySnapshot`.

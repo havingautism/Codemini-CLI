@@ -302,6 +302,7 @@ function enqueueReview(sessionId, config, isCurrent = () => true) {
 export function scheduleSessionMemoryReview({ sessionId, config, delayMs } = {}) {
   if (
     !sessionId ||
+    config?.memory?.enabled === false ||
     config?.memory?.writeback?.enabled === false ||
     config?.memory?.background_review?.enabled === false
   ) return false;
@@ -313,6 +314,7 @@ export function scheduleSessionMemoryReview({ sessionId, config, delayMs } = {})
 
 export function scheduleMemoryReviewBacklog({ config, currentSessionId } = {}) {
   if (
+    config?.memory?.enabled === false ||
     config?.memory?.writeback?.enabled === false ||
     config?.memory?.background_review?.enabled === false ||
     config?.memory?.background_review?.on_start === false

@@ -79,6 +79,7 @@ const runtimeStores = new Map();
  * Never caches results or read transactions: every access call is fresh.
  */
 export function getRuntimeMemoryEngine({ config = {}, workspaceRoot = process.cwd(), filePath } = {}) {
+  if (config?.memory?.enabled === false) return null;
   if (resolveMemoryEngine(config) !== 'sqlite') return null;
   const file = path.resolve(filePath || config?.memory?.sqlite?.path || defaultMemoryDatabasePath());
   let store = runtimeStores.get(file);

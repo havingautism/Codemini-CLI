@@ -470,6 +470,7 @@ function normalizePolicyLists(config) {
     ? next.mcp.servers.filter((server) => isObject(server))
     : [];
   next.memory = next.memory || {};
+  // Master switch (default on): false turns both engines fully off.
   next.memory.enabled = next.memory.enabled !== false;
   next.memory.auto_write = next.memory.auto_write !== false;
   next.memory.auto_capture = next.memory.auto_capture !== false;

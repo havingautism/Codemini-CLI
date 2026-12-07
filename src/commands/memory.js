@@ -22,7 +22,8 @@ export async function handleMemory(args = []) {
   if (sub !== 'migrate') { usage(); return; }
   const config = await loadConfig();
   // Migration targets the sqlite engine even before the flag is switched on.
-  const sqliteConfig = { ...config, memory: { ...config.memory, engine: 'sqlite' } };
+  // Explicit migrate still runs if memory.enabled is false (auto-migrate does not).
+  const sqliteConfig = { ...config, memory: { ...config.memory, engine: 'sqlite', enabled: true } };
   const workspaceRoot = path.resolve(option(rest, '--project') || process.cwd());
   const dryRun = rest.includes('--dry-run');
   const target = path.resolve(config?.memory?.sqlite?.path || defaultMemoryDatabasePath());

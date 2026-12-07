@@ -55,6 +55,41 @@ test('sqlite engine swaps the memory tools and keeps their definitions stable', 
   assert.ok(legacy.deferredDefinitions.search_memory);
 });
 
+const allMemoryToolNames = [
+  'save_memory', 'forget_memory', 'list_memory', 'search_memory', 'dream_consolidate',
+  'memory_search', 'memory_read', 'session_search',
+];
+const offeredMemoryTools = (bundle) => {
+  const names = new Set([
+    ...bundle.definitions.map((def) => def.function?.name || def.name),
+    ...Object.keys(bundle.deferredDefinitions || {}),
+    ...Object.keys(bundle.handlers || {}),
+  ]);
+  return allMemoryToolNames.filter((name) => names.has(name));
+};
+
+test('memory.enabled=false registers no memory tools for either engine', async (t) => {
+  const { project } = await withHome(t);
+  for (const engine of ['legacy', 'sqlite']) {
+    const off = getBuiltinTools({
+      workspaceRoot: project,
+      config: { memory: { enabled: false, engine, sqlite: { auto_migrate: false } } },
+    });
+    assert.deepEqual(offeredMemoryTools(off), [], engine);
+    const on = getBuiltinTools({
+      workspaceRoot: project,
+      config: { memory: { enabled: true, engine, sqlite: { auto_migrate: false } } },
+    });
+    assert.ok(offeredMemoryTools(on).includes('save_memory'), engine);
+    if (engine === 'sqlite') {
+      assert.ok(offeredMemoryTools(on).includes('memory_search'));
+      assert.ok(!offeredMemoryTools(on).includes('search_memory'));
+    } else {
+      assert.ok(offeredMemoryTools(on).includes('search_memory'));
+    }
+  }
+});
+
 test('tools: save, search, read, forget and revoke take effect on the next call', async (t) => {
   const { project } = await withHome(t);
   const { call } = toolsFor(SQLITE, project);
@@ -371,4 +406,17 @@ test('Dream reconciliation runs through the auxiliary model with short refs and 
   const status = (id) => engine.store.db.prepare('SELECT status FROM mem_facts WHERE fact_id = ?').get(id).status;
   assert.deepEqual([status(a.factId), status(b.factId)].sort(), ['active', 'invalidated']);
   assert.equal(engine.access.search('conclusion', { k: 5 }).length, 1);
+});
+
+test('settings and docs expose memory.enabled as the master switch', async () => {
+  const settings = await fs.readFile(new URL('../codemini-web/client/src/lib/settings-config.js', import.meta.url), 'utf8');
+  assert.match(settings, /path:\s*"memory\.enabled"/);
+  assert.match(settings, /tab:\s*"context"/);
+  const en = await fs.readFile(new URL('../codemini-web/client/i18n/en.js', import.meta.url), 'utf8');
+  const zh = await fs.readFile(new URL('../codemini-web/client/i18n/zh.js', import.meta.url), 'utf8');
+  assert.match(en, /memoryEnabled:/);
+  assert.match(zh, /memoryEnabled:/);
+  const docs = await fs.readFile(new URL('../docs/agents/memory-sqlite.md', import.meta.url), 'utf8');
+  assert.match(docs, /memory\.enabled/);
+  assert.match(docs, /master switch/);
 });

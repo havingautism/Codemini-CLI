@@ -130,7 +130,7 @@ import { createCrewWorkerScheduler } from './crew-scheduler.js';
 import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
-import { composeMemorySnapshot, isMemoryBootstrapEnabled } from './memory-prompt.js';
+import { composeMemorySnapshot, isMemoryBootstrapEnabled, isMemoryEnabled } from './memory-prompt.js';
 import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
@@ -8410,8 +8410,12 @@ export async function createChatRuntime({
     return value;
   };
   const getSessionMemoryBootstrap = async () => {
-    if (!isMemoryBootstrapEnabled(config)) return '';
+    // Master switch: no L0 / bootstrap text for either engine.
+    if (!isMemoryEnabled(config)) return '';
     if (typeof currentSession?.memoryBootstrapSnapshot === 'string') {
+      // sqlite L0 is already frozen on the session; bootstrap.enabled must
+      // not hide it. Legacy still honors that flag even mid-session.
+      if (!isSqliteMemory(config) && !isMemoryBootstrapEnabled(config)) return '';
       return currentSession.memoryBootstrapSnapshot;
     }
     if (isSqliteMemory(config)) {
@@ -9401,7 +9405,7 @@ export async function createChatRuntime({
       // A finished turn's controller must not swallow a later stop.
       if (activeAbortController === turnAbortController) activeAbortController = null;
       endMemoryActivity();
-      if (config?.memory?.background_review?.after_turn !== false) {
+      if (isMemoryEnabled(config) && config?.memory?.background_review?.after_turn !== false) {
         scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
       }
       if (!crewWakeExternalSubmit) {
@@ -9529,7 +9533,7 @@ export async function createChatRuntime({
       dismissedAlwaysSkills: normalized.dismissedAlwaysSkills,
       selectedSkillNames: composed.skillNames
     });
-    if (result?.type === 'assistant' && config?.memory?.background_review?.after_turn !== false) {
+    if (result?.type === 'assistant' && isMemoryEnabled(config) && config?.memory?.background_review?.after_turn !== false) {
       scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
     }
     return result;

@@ -1002,6 +1002,9 @@ export const zh = {
   projectContextEnabled: "项目索引上下文",
   projectContextEnabledHelp:
     "每次对话时将项目的 AST 与文件索引（.codemini/index.sqlite）载入模型上下文，供轻量导航参考。",
+  memoryEnabled: "记忆",
+  memoryEnabledHelp:
+    "记忆总开关。关闭后：提示词不再注入核心/启动记忆，不注册记忆工具，不做逐轮召回，也不再跑后台审阅或 Dream。已存储的记忆会保留，重新打开后即可恢复使用。",
   shell: "终端",
   defaultShell: "默认 Shell",
   defaultShellHelp: "代理执行命令时使用的 Shell。",
