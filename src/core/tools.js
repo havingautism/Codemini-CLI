@@ -7593,6 +7593,17 @@ export function getBuiltinTools({
       definitions.push(sqliteMemory.definitions.forget_memory);
       delete deferredToolCatalog.forget_memory;
     }
+    if (config?.memory?.candidate_writes === true) {
+      const stageMemory = handlers.save_memory;
+      sqliteMemory.handlers.save_memory = (args = {}) => stageMemory({
+        ...args,
+        kind: { decision: "convention", domain: "note", experience: "lesson" }[args.kind] || args.kind,
+      });
+      sqliteMemory.formatters.save_memory = formatters.save_memory;
+      sqliteMemory.handlers.forget_memory = async () => {
+        throw new Error("Forked tasks can propose memory candidates. Delete memories from the parent session.");
+      };
+    }
     Object.assign(handlers, sqliteMemory.handlers);
     Object.assign(formatters, sqliteMemory.formatters);
   }

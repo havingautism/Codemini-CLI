@@ -44,6 +44,7 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
       context: { project_context_enabled: false, project_instructions_enabled: false },
       execution: { mode, approval_mode: 'auto' },
       memory: {
+        engine: 'legacy',
         enabled: true,
         bootstrap: { enabled: true },
         retrieval: { enabled: false },

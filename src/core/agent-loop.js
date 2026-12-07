@@ -3,7 +3,7 @@ import { trimInline as _trimInline } from './string-utils.js';
 import { captureToInbox, listInbox } from './memory-store.js';
 import { createExperienceTracker } from './memory-experience-tracker.js';
 import { retrieveMemories, renderRecoveryMemory, buildFailureMemoryQuery, compactMemoryHit, budgetRecoveryMemoryItems } from './memory-retriever.js';
-import { isVerificationCommand, shouldSkipFailureRecall } from './memory-policy.js';
+import { isVerificationCommand, resolveMemoryEngine, shouldSkipFailureRecall } from './memory-policy.js';
 import {
   isRoutineProjectCommand,
   isLowRiskCommandApproval,
@@ -237,7 +237,8 @@ const DREAM_AUTO_CAPTURE_COOLDOWN_MS = 60_000;
 const lastAutoCaptureByTool = new Map();
 
 function isAutoCaptureEnabled(config = {}) {
-  return config?.memory?.enabled !== false && config?.memory?.experience?.legacy_error_capture === true;
+  return resolveMemoryEngine(config) === 'legacy'
+    && config?.memory?.enabled !== false && config?.memory?.experience?.legacy_error_capture === true;
 }
 
 function shouldAutoCaptureError(toolName, message) {
@@ -281,7 +282,8 @@ async function captureToolFailure(toolName, message, args, config = {}) {
 }
 
 async function attachRecoveryMemory(content, { toolName, args, error, config, workspaceRoot, experienceTracker, onEvent }) {
-  if (config?.memory?.enabled === false || config?.memory?.retrieval?.enabled === false) return content;
+  if (resolveMemoryEngine(config) !== 'legacy'
+      || config?.memory?.enabled === false || config?.memory?.retrieval?.enabled === false) return content;
   if (shouldSkipFailureRecall(error)) return content;
   const query = buildFailureMemoryQuery({ tool: toolName, args, error });
   const hits = await retrieveMemories({
@@ -721,9 +723,10 @@ export async function runAgentLoop({
   generateSummary = null,
   onCompaction = null,
 }) {
-  const experienceTracker = config?.memory?.enabled === false || config?.memory?.experience?.enabled === false
-    ? null
-    : createExperienceTracker({ sessionId, workspaceRoot, config });
+  const experienceTracker = resolveMemoryEngine(config) === 'legacy'
+    && config?.memory?.enabled !== false && config?.memory?.experience?.enabled !== false
+    ? createExperienceTracker({ sessionId, workspaceRoot, config })
+    : null;
   const settleLoop = async (payload) => {
     if (experienceTracker) await experienceTracker.flush().catch(() => {});
     return payload;

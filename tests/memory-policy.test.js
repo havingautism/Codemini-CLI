@@ -272,7 +272,7 @@ test('buildMemorySnapshot does not duplicate lifecycle sections', async () => {
     });
     // Tag lifecycle by rewriting through remember+manual is hard; snapshot text check is enough:
     const snapshot = await buildMemorySnapshot({
-      config: { memory: { enabled: true, inject_on_session_start: true, max_items_per_scope: 12 } },
+      config: { memory: { engine: 'legacy', enabled: true, inject_on_session_start: true, max_items_per_scope: 12 } },
       workspaceRoot: tmp
     });
     assert.match(snapshot, /User Memory/);

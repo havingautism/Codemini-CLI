@@ -136,6 +136,7 @@ test('fork save_memory writes an inbox candidate instead of durable memory', asy
       content: 'Branch-only observation about tsx'
     });
     assert.equal(result.candidate, true);
+    await assert.rejects(handlers.forget_memory({ id: 'a-stored-fact' }), /parent session/);
     const durable = await listMemories({ scope: 'project', workspaceRoot: dir });
     assert.equal(durable.length, 0);
     const inbox = await listInbox();

@@ -1,6 +1,9 @@
 # SQLite memory engine
 
-Status: opt-in behind `memory.engine: 'sqlite'` (default `legacy`). Code: `src/core/memory/`.
+The default engine is `sqlite`. The earlier engine also uses SQLite, with its user and global
+memories in `codemini.sqlite` and project memories in `index.sqlite`. The new engine uses a
+separate `memory.sqlite` with versioned facts and automatic migration on first use per project.
+Set `memory.engine: 'legacy'` to keep using the earlier engine. Code: `src/core/memory/`.
 Tests: `tests/memory-sqlite-engine.test.js`, `tests/memory-sqlite-runtime.test.js`, and the
 sqlite case in `tests/memory-cache-prefix.test.js`.
 
@@ -72,7 +75,8 @@ First use of a scope makes `user:local` owner and grants all four purposes once
   in the project scope, one `extract` job is queued with both scopes offered, and the worker
   drains in the background. Prompts: `memory/prompts.js`. Optional LLM reflection:
   `memory.sqlite.llm_reflection`. Feishu sessions are still skipped. Legacy inbox capture
-  (compact summaries, prompt capture, plan lessons) is off under this engine.
+  (compact summaries, prompt capture, plan lessons, and tool-failure tracking) is off under this engine.
+  Tool-failure recovery reads from the legacy store only when that engine is selected.
 - Web, desktop, TUI, `codemini run` and `codemini feishu run` all go through these paths.
 
 ## Migration (`memory/migrate-legacy.js`)

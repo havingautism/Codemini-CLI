@@ -1,10 +1,10 @@
-// SQLite memory engine. Behind `memory.engine: 'sqlite'`; the legacy memory
-// store stays the default. Lexical retrieval only (FTS5 + BM25); no vectors.
+// Default SQLite memory engine. Lexical retrieval only (FTS5 + BM25); no vectors.
 //
 // Active scopes: the local user's personal scope and the current project.
 // Retrieval defaults to [project, user]; project wins on conflict.
 
 import path from 'node:path';
+import { resolveMemoryEngine } from '../memory-policy.js';
 import { getProjectMemoryKey } from '../memory-store.js';
 import { getBaseConfigDir } from '../paths.js';
 import { createMemoryAccess, PURPOSES } from './access.js';
@@ -16,9 +16,7 @@ export const MEMORY_ENGINES = Object.freeze(['legacy', 'sqlite']);
 export const LOCAL_PRINCIPAL = 'user:local';
 export const LOCAL_USER_SCOPE = Object.freeze({ type: 'user', id: 'local' });
 
-export function resolveMemoryEngine(config = {}) {
-  return config?.memory?.engine === 'sqlite' ? 'sqlite' : 'legacy';
-}
+export { resolveMemoryEngine };
 
 export function defaultMemoryDatabasePath() {
   return path.join(getBaseConfigDir(), 'memory', 'memory.sqlite');
@@ -47,7 +45,7 @@ export function bootstrapScope(store, writer, scope, { purposes = PURPOSES } = {
   return true;
 }
 
-/** Returns null unless the flag is on, so callers can't use it by accident. */
+/** Returns null for configurations that explicitly select the legacy engine. */
 export function createSqliteMemoryEngine({
   config = {}, filePath, store: sharedStore, principal = LOCAL_PRINCIPAL, workspaceRoot, projectAlias,
   userScope = LOCAL_USER_SCOPE, extractor, reviewer, reconciler, now, bootstrap = true

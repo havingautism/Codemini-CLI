@@ -34,10 +34,10 @@ test('memory dialog supports family filters, coding detail, and search debounce'
   }
 });
 
-test('Web memory lists, searches and deletes facts in the configured SQLite engine', { timeout: 20000 }, async (t) => {
+test('Web memory lists, searches and deletes facts with the default SQLite engine', { timeout: 20000 }, async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-web-memory-'));
   const filePath = path.join(directory, 'memory.sqlite');
-  const config = { memory: { engine: 'sqlite', sqlite: { path: filePath, auto_migrate: false } } };
+  const config = { memory: { sqlite: { path: filePath, auto_migrate: false } } };
   await fs.writeFile(path.join(directory, 'config.json'), JSON.stringify(config));
   const engine = createSqliteMemoryEngine({ config, filePath, workspaceRoot: directory });
   let web;

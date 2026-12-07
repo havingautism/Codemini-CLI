@@ -50,7 +50,7 @@ test('sqlite engine swaps the memory tools and keeps their definitions stable', 
   assert.equal(a.deferredDefinitions.save_memory.function.description.startsWith('Save a durable fact'), true);
   assert.equal(JSON.stringify(a.definitions), JSON.stringify(b.definitions));
   assert.ok(JSON.stringify(SQLITE_MEMORY_TOOL_DEFINITIONS).length < 2400, 'compact tool schemas');
-  const legacy = getBuiltinTools({ workspaceRoot: project, config: { memory: { enabled: true } } });
+  const legacy = getBuiltinTools({ workspaceRoot: project, config: { memory: { engine: 'legacy' } } });
   assert.ok(!legacy.definitions.some((def) => def.function?.name === 'memory_search'));
   assert.ok(legacy.deferredDefinitions.search_memory);
 });
@@ -272,6 +272,25 @@ test('migration reads the real legacy store (user/global + project databases)', 
   assert.equal((await migrateLegacyMemoryStore(engine, { workspaceRoot: project })).migrated, 0);
 });
 
+test('the default engine migrates existing SQLite memory during prompt composition', async (t) => {
+  const { home, project } = await withHome(t);
+  const { loadConfig } = await import('../src/core/config-store.js');
+  const { buildMemorySnapshot } = await import('../src/core/memory-prompt.js');
+  const configFile = path.join(home, 'global', 'config.json');
+  await fs.mkdir(path.dirname(configFile), { recursive: true });
+  await fs.writeFile(configFile, JSON.stringify({ memory: { enabled: true } }));
+  const legacy = getGlobalDatabase();
+  upsertMemory(legacy, normalizePersistentMemory({
+    id: 'preferences-from-earlier-sqlite', kind: 'preference', pinned: true,
+    content: 'Always state assumptions.',
+  }, 'user'));
+  const config = await loadConfig();
+  const text = await buildMemorySnapshot({ config, workspaceRoot: project });
+  assert.match(text, /<core_memory>[\s\S]*Always state assumptions\./);
+  assert.equal(fsSync.existsSync(path.join(home, 'global', 'memory', 'memory.sqlite')), true);
+  assert.equal(legacy.prepare('SELECT COUNT(*) AS n FROM memories').get().n, 1);
+});
+
 test('codemini run / harness prompts get the L0 block through buildMemorySnapshot', async (t) => {
   const { project } = await withHome(t);
   const { buildMemorySnapshot } = await import('../src/core/memory-prompt.js');
@@ -279,7 +298,7 @@ test('codemini run / harness prompts get the L0 block through buildMemorySnapsho
   engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'Always state assumptions.' });
   const text = await buildMemorySnapshot({ config: SQLITE, workspaceRoot: project });
   assert.match(text, /<core_memory>[\s\S]*Always state assumptions\./);
-  assert.doesNotMatch(await buildMemorySnapshot({ config: { memory: { enabled: true } }, workspaceRoot: project }), /core_memory/);
+  assert.doesNotMatch(await buildMemorySnapshot({ config: { memory: { engine: 'legacy' } }, workspaceRoot: project }), /core_memory/);
 });
 
 test('session review only sends new messages (plus a little context) to the extractor', async (t) => {

@@ -21,7 +21,7 @@ test('Case A: high-value project convention is injected for a new session instal
       config: STORE_CONFIG
     });
     const snapshot = await buildMemorySnapshot({
-      config: { memory: { enabled: true, inject_on_session_start: true, retrieval: { enabled: true, turn_limit: 5, min_score: 0 } } },
+      config: { memory: { engine: 'legacy', enabled: true, inject_on_session_start: true, retrieval: { enabled: true, turn_limit: 5, min_score: 0 } } },
       workspaceRoot: dir,
       query: '安装一个 dependency'
     });
@@ -130,7 +130,7 @@ test('session profile keeps pinned/personal/conventions and drops a random recen
       config: STORE_CONFIG
     });
     const snapshot = await buildMemorySnapshot({
-      config: { memory: { enabled: true, inject_on_session_start: true, retrieval: { enabled: false } } },
+      config: { memory: { engine: 'legacy', enabled: true, inject_on_session_start: true, retrieval: { enabled: false } } },
       workspaceRoot: dir
     });
     assert.match(snapshot, /pnpm/);
@@ -171,7 +171,7 @@ test('pinned critical convention is guaranteed even without a retrieval query', 
       config: STORE_CONFIG
     });
     const snapshot = await buildMemorySnapshot({
-      config: { memory: { enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
+      config: { memory: { engine: 'legacy', enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
       workspaceRoot: dir
     });
     assert.match(snapshot, /<guaranteed_memory>/);
@@ -198,7 +198,7 @@ test('bootstrap profile does not count as access, retrieval hits do', async () =
       config: STORE_CONFIG
     });
     await buildMemorySnapshot({
-      config: { memory: { enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
+      config: { memory: { engine: 'legacy', enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
       workspaceRoot: dir
     });
     const [pref] = await listMemories({ scope: 'user', workspaceRoot: dir });

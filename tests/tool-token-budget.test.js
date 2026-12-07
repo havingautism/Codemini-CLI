@@ -6,14 +6,15 @@ import { measureAll } from '../scripts/measure-tool-tokens.mjs';
 // o200k_base tokens for what a request actually sends (active tool JSON +
 // tool-related prompt). Ceilings sit a little above the trimmed baseline so a
 // wording fix can land, and a schema or playbook that grows back fails.
+// Normal mode includes the four active SQLite memory tools by default.
 const MODE_SENT_CEILINGS = {
-  'linux:normal': 2450,
+  'linux:normal': 2630,
   'linux:code': 3050,
   'linux:crew': 4350,
-  'win32:normal': 2660,
+  'win32:normal': 2830,
   'win32:code': 3280,
   'win32:crew': 4420,
-  'win32-os:normal': 3000,
+  'win32-os:normal': 3070,
   'win32-os:code': 3620,
   'win32-os:crew': 4550,
 };
