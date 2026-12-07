@@ -165,6 +165,22 @@ test('extraction sees related stored memories: a restatement confirms, a change 
   assert.match(access.read(tests.factId).content, /bun test/);
   assert.ok(access.history(tests.factId).some((version) => /pnpm/.test(version.content)), 'old version kept');
   assert.ok(!access.search('pnpm', { k: 5 }).some((item) => /pnpm test:unit`\.$/.test(item.content) && item.factId !== tests.factId));
+
+  // After a worker-side revision the closed-out copy of the old version still
+  // has tx_to NULL (it is the record of what was valid until now). Worker
+  // reads must use the version valid now, or the extractor is shown stale
+  // text and a second change supersedes the wrong row.
+  next = (known) => [{ category: 'domain', content: 'repo-alpha unit tests now run with `bun test --coverage`.', epistemic: 'fact',
+    confidence: 0.9, scopeHint: 'project', updates: known[0]?.id, evidence: ref(3) }];
+  worker.enqueueExtraction({ sessionId: 's3', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'repo-alpha unit tests: bun test with coverage now' }] });
+  await worker.drain();
+  const shown = seen.filter((item) => item.id === tests.factId);
+  assert.equal(shown.length, 1, 'one entry per fact');
+  assert.match(shown[0].content, /bun test/, 'the current version, not the closed-out pnpm one');
+  assert.equal(facts()[0].current_version, 3);
+  assert.match(access.read(tests.factId).content, /--coverage/);
+  const open = store.db.prepare('SELECT version, content FROM mem_versions WHERE fact_id = ? AND tx_to IS NULL AND valid_to_ms IS NULL').all(tests.factId);
+  assert.equal(open.length, 1, 'exactly one version is current and valid now');
 });
 
 test('a confirmation alone wakes promotion: a twice-stated preference reaches L0 without any other write', async (t) => {
@@ -303,4 +319,14 @@ test('user-scope writes drop repo-relative clauses; repo-bound statements go to 
   const bound = admit('The user wants this repo to use tabs.');
   assert.equal(bound.scope.type, 'project');
   assert.equal(bound.scopePending, true);
+});
+
+test('a project fact shadows user facts by its current text, not by a closed-out old version', async (t) => {
+  const { writer, access, worker } = await setup(t);
+  const project = writer.save({ scope: PROJECT, content: 'Indent with tabs in this codebase.' });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  writer.update({ factId: project.factId, expectedRevision: project.revision, content: 'Indent with 2 spaces in this codebase.' });
+  const user = writer.save({ scope: USER, content: 'Indent with tabs in this codebase.' });
+  await worker.drain();
+  assert.ok(access.search('indent tabs', { k: 5 }).some((item) => item.factId === user.factId));
 });

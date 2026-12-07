@@ -84,7 +84,7 @@ function relatedFacts(store, payload, limit = 12) {
     return `(f.scope_type = :t${index} AND f.scope_id = :i${index})`;
   });
   return sql(store, `SELECT f.fact_id AS id, f.scope_type AS scope, v.content FROM mem_fts
-    JOIN mem_versions v ON v.vid = mem_fts.rowid AND v.tx_to IS NULL JOIN mem_facts f ON f.fact_id = v.fact_id
+    JOIN mem_versions v ON v.vid = mem_fts.rowid AND v.tx_to IS NULL AND v.valid_to_ms IS NULL JOIN mem_facts f ON f.fact_id = v.fact_id
     WHERE mem_fts MATCH :match AND f.status IN ('active','candidate') AND f.layer IN ('L0','L1') AND (${clauses.join(' OR ')})
     ORDER BY bm25(mem_fts) LIMIT :limit`).all(params).map((row) => ({ ...row }));
 }
@@ -92,7 +92,7 @@ function relatedFacts(store, payload, limit = 12) {
 /** Re-check at commit: the linked fact must still be live and inside an offered scope. */
 function liveLinkTarget(store, factId, scopes) {
   const row = sql(store, `SELECT f.*, v.vid, v.content_hash, v.valid_from_ms FROM mem_facts f
-    JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
+    JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
     WHERE f.fact_id = :id AND f.status IN ('active','candidate') AND f.layer IN ('L0','L1')`).get({ id: factId });
   if (!row) return null;
   return scopes.some((scope) => scope.type === row.scope_type && String(scope.id) === String(row.scope_id)) ? row : null;
@@ -287,7 +287,7 @@ export function createMemoryWorker(store, {
             continue;
           }
           const duplicate = target ? { fact_id: target.fact_id } : sql(store, `SELECT f.fact_id FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id
-            AND v.tx_to IS NULL WHERE f.scope_type = :type AND f.scope_id = :id AND f.status IN ('active','candidate')
+            AND v.tx_to IS NULL AND v.valid_to_ms IS NULL WHERE f.scope_type = :type AND f.scope_id = :id AND f.status IN ('active','candidate')
             AND v.content_hash = :hash LIMIT 1`).get({ type: scope.type, id: scope.id, hash });
           if (duplicate) {
             // Only independent evidence confirms; re-citing a counted message does not.
@@ -350,7 +350,7 @@ export function createMemoryWorker(store, {
         const scope = parseScope(job.payload.scope);
         if (!scopeHasPurpose(store, scope, 'consolidation')) return { skipped: 'not_authorized' };
         const rows = sql(store, `SELECT f.fact_id, f.semantic_key, f.confirm_count, v.content_hash, v.vid FROM mem_facts f
-          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
+          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
           WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer <> 'L2'
             AND NOT EXISTS (SELECT 1 FROM mem_purpose_grants d WHERE d.fact_id = f.fact_id AND d.purpose = 'consolidation'
               AND d.effect = 'deny' AND d.revoked_tx IS NULL)
@@ -393,7 +393,7 @@ export function createMemoryWorker(store, {
         const weightOf = (row) => Number(row.confidence)
           * 0.5 ** (Math.max(0, (at - Number(row.fresh_ms)) / 86_400_000) / halfLifeDays);
         const decayed = sql(store, `SELECT f.fact_id, v.vid, v.confidence, ${FRESH_SQL} AS fresh_ms FROM mem_facts f
-          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
+          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
           WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer = 'L0' AND f.pinned = 0`)
           .all({ type: scope.type, id: scope.id });
         for (const row of decayed) {
@@ -405,7 +405,7 @@ export function createMemoryWorker(store, {
         let core = Number(sql(store, `SELECT COUNT(*) AS n FROM mem_facts WHERE scope_type = :type AND scope_id = :id
           AND status = 'active' AND layer = 'L0'`).get({ type: scope.type, id: scope.id }).n);
         const eligible = sql(store, `SELECT f.fact_id, v.vid, v.confidence, ${FRESH_SQL} AS fresh_ms FROM mem_facts f
-          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL
+          JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
           WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer = 'L1'
             AND f.category IN ('preference','decision') AND v.epistemic = 'fact' AND v.confidence >= 0.8
             AND f.disputed = 0 AND (f.confirm_count >= :min OR f.hit_count >= :uses)

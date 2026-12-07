@@ -72,7 +72,7 @@ function projectShadowClause(scopes) {
   return {
     params,
     clause: `AND NOT (f.scope_type = 'user' AND EXISTS (
-      SELECT 1 FROM mem_facts p JOIN mem_versions pv ON pv.fact_id = p.fact_id AND pv.tx_to IS NULL
+      SELECT 1 FROM mem_facts p JOIN mem_versions pv ON pv.fact_id = p.fact_id AND pv.tx_to IS NULL AND pv.valid_to_ms IS NULL
       WHERE p.scope_type = 'project' AND p.scope_id IN (${ids.join(',')}) AND p.status = 'active'
         AND ((f.semantic_key <> '' AND p.semantic_key = f.semantic_key) OR pv.content_hash = v.content_hash)
         AND ${authorizedP}
