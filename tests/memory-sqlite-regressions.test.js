@@ -428,3 +428,29 @@ test('reconciliation re-checks versions, grants, tombstones and its lease at com
   assert.ok(seen.length <= 40);
   assert.ok(seen.reduce((sum, fact) => sum + fact.content.length, 0) <= 6000);
 });
+
+test('re-extracting an old session cannot overwrite a newer belief (deleted preference stays gone)', async (t) => {
+  let next = () => [];
+  const { store, writer, access, worker } = await setup(t, { extractor: async (payload) => next(payload.known || []) });
+  // Session A (old): the raw message is stored first.
+  const old = writer.save({ scope: PROJECT, category: 'raw', layer: 'L2', content: 'please call me Captain in every reply',
+    source: { kind: 'session', ref: 'sA#0' } });
+  // Later the user deleted that preference; a newer fact records the change.
+  const now = writer.save({ scope: USER, content: 'The user does not want to be addressed as Captain.' });
+  const fresh = writer.save({ scope: PROJECT, category: 'raw', layer: 'L2', content: 'actually call me Admiral from now on',
+    source: { kind: 'session', ref: 'sB#0' } });
+  await worker.drain();
+  const linked = (factId, content, evidenceId, ref) => [{ category: 'preference', content, epistemic: 'fact', confidence: 0.9,
+    scopeHint: 'user', updates: factId, evidence: [{ kind: 'user_message', ref, factId: evidenceId }] }];
+  // Full re-extraction of session A links its old statement to the newer fact.
+  next = () => linked(now.factId, 'The user wants to be addressed as Captain in every reply.', old.factId, 'sA#0');
+  worker.enqueueExtraction({ sessionId: 'sA', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'please call me Captain in every reply', factId: old.factId }] });
+  await worker.drain();
+  assert.match(access.read(now.factId).content, /does not want/);
+  // Evidence newer than the belief still updates it.
+  next = () => linked(now.factId, 'The user wants to be addressed as Admiral.', fresh.factId, 'sB#0');
+  worker.enqueueExtraction({ sessionId: 'sB', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'actually call me Admiral from now on', factId: fresh.factId }] });
+  await worker.drain();
+  assert.match(access.read(now.factId).content, /Admiral/);
+  assert.ok(store);
+});

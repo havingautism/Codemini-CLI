@@ -92,7 +92,7 @@ function relatedFacts(store, payload, limit = 12) {
 
 /** Re-check at commit: the linked fact must still be live and inside an offered scope. */
 function liveLinkTarget(store, factId, scopes) {
-  const row = sql(store, `SELECT f.*, v.vid, v.content_hash, v.valid_from_ms FROM mem_facts f
+  const row = sql(store, `SELECT f.*, v.vid, v.content_hash, v.valid_from_ms, v.tx_from AS version_tx FROM mem_facts f
     JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
     WHERE f.fact_id = :id AND f.status IN ('active','candidate') AND f.layer IN ('L0','L1')`).get({ id: factId });
   if (!row) return null;
@@ -318,6 +318,12 @@ export function createMemoryWorker(store, {
           const linkId = candidate.updates || candidate.sameAs;
           const target = linkId ? liveLinkTarget(store, linkId, Object.values(scopes)) : null;
           if (target && candidate.updates && candidate.epistemic === 'fact' && target.content_hash !== hash) {
+            // Evidence older than the current belief cannot replace it: a
+            // re-extraction of an old session ("call me Captain") must not
+            // overwrite what the user said later ("stop calling me Captain").
+            const evidenceTx = liveSources.length ? Math.max(...liveSources.map((id) => Number(sql(store,
+              'SELECT created_tx FROM mem_facts WHERE fact_id = :id').get({ id })?.created_tx || 0))) : null;
+            if (evidenceTx != null && evidenceTx < Number(target.version_tx)) { dropped.push('evidence_older_than_current'); continue; }
             reviseFact(store, { fact: target, candidate, tx, at });
             recordConfirmations(store, target.fact_id, candidate.evidence, tx);
             written.push(target.fact_id);
