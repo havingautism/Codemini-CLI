@@ -454,3 +454,28 @@ test('re-extracting an old session cannot overwrite a newer belief (deleted pref
   assert.match(access.read(now.factId).content, /Admiral/);
   assert.ok(store);
 });
+
+test('a paraphrase of a deleted fact is not re-created from evidence older than the delete', async (t) => {
+  let next = () => [];
+  const { store, writer, worker } = await setup(t, { extractor: async () => next() });
+  const old = writer.save({ scope: PROJECT, category: 'raw', layer: 'L2', content: 'Hi! From now on please call me Captain in every reply.',
+    source: { kind: 'session', ref: 'sA#0' } });
+  const pref = writer.save({ scope: USER, content: 'The user prefers to be addressed as "Captain" in every reply.' });
+  writer.remove({ factId: pref.factId });
+  const candidate = (evidenceId, ref) => [{ category: 'preference', content: 'The user wants to be addressed as "Captain" in every reply.',
+    epistemic: 'fact', confidence: 0.9, scopeHint: 'user', evidence: [{ kind: 'user_message', ref, factId: evidenceId }] }];
+  const live = () => store.db.prepare(`SELECT COUNT(*) AS n FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id
+    AND v.tx_to IS NULL AND v.valid_to_ms IS NULL WHERE f.status IN ('active','candidate') AND v.content LIKE '%Captain%'
+    AND f.layer <> 'L2'`).get().n;
+  next = () => candidate(old.factId, 'sA#0');
+  worker.enqueueExtraction({ sessionId: 'sA', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'call me Captain', factId: old.factId }] });
+  await worker.drain();
+  assert.equal(live(), 0, 'old session evidence does not bring the deleted preference back');
+  // Said again after the delete: that is a new decision by the user.
+  const again = writer.save({ scope: PROJECT, category: 'raw', layer: 'L2', content: 'Actually, do call me Captain again please.',
+    source: { kind: 'session', ref: 'sC#0' } });
+  next = () => candidate(again.factId, 'sC#0');
+  worker.enqueueExtraction({ sessionId: 'sC', scopes: { project: PROJECT, user: USER }, records: [{ index: 0, role: 'user', text: 'call me Captain again', factId: again.factId }] });
+  await worker.drain();
+  assert.equal(live(), 1);
+});

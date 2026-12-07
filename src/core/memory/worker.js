@@ -177,6 +177,43 @@ function reconcileSignature(store, scope) {
   return contentHash(rows.map((row) => `${row.fact_id}:${row.vid}:${row.disputed}`).join('|'));
 }
 
+const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'user', 'from', 'are', 'was', 'has', 'have',
+  'wants', 'want', 'prefers', 'prefer', 'likes', 'like', 'should', 'into', 'their', 'they', 'you', 'your']);
+
+function topicTokens(text) {
+  const lower = String(text || '').toLowerCase();
+  const words = (lower.match(/[a-z0-9][a-z0-9_-]{2,}/g) || []).filter((word) => !STOP_WORDS.has(word));
+  const cjk = (lower.match(/[\u4e00-\u9fff]+/g) || []).flatMap((run) => [...run].slice(0, -1).map((ch, i) => ch + run[i + 1]));
+  return new Set([...words, ...cjk]);
+}
+
+function similarity(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const token of a) if (b.has(token)) shared += 1;
+  return shared / (a.size + b.size - shared);
+}
+
+/**
+ * Tombstones match exact text and semantic keys; an old session re-read
+ * by the extractor tends to come back as a paraphrase ("prefers" ->
+ * "wants"). Evidence older than a delete cannot re-create a fact that reads
+ * like the deleted one; anything the user says after the delete can.
+ */
+function paraphrasesDeletedBefore(store, scopes, content, evidenceTx) {
+  if (evidenceTx == null || !scopes.length) return false;
+  const params = { tx: evidenceTx };
+  const clauses = scopes.map((scope, index) => {
+    params[`t${index}`] = scope.type; params[`i${index}`] = String(scope.id);
+    return `(f.scope_type = :t${index} AND f.scope_id = :i${index})`;
+  });
+  const deleted = sql(store, `SELECT v.content FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id
+    WHERE f.status = 'deleted' AND f.layer <> 'L2' AND f.updated_tx > :tx AND (${clauses.join(' OR ')})
+    ORDER BY f.updated_tx DESC LIMIT 200`).all(params);
+  const mine = topicTokens(content);
+  return deleted.some((row) => similarity(mine, topicTokens(row.content)) >= 0.6);
+}
+
 export function createMemoryWorker(store, {
   extractor = null,
   reviewer = null,
@@ -315,14 +352,15 @@ export function createMemoryWorker(store, {
           const liveSources = sources.filter((id) => sql(store, `SELECT 1 FROM mem_facts WHERE fact_id = :id
             AND status IN ('active','candidate')`).get({ id }));
           if (liveSources.length !== sources.length) { dropped.push('source_deleted'); continue; }
+          const evidenceTx = liveSources.length ? Math.max(...liveSources.map((id) => Number(sql(store,
+            'SELECT created_tx FROM mem_facts WHERE fact_id = :id').get({ id })?.created_tx || 0))) : null;
+          if (paraphrasesDeletedBefore(store, Object.values(scopes), candidate.content, evidenceTx)) { dropped.push('paraphrase_of_deleted'); continue; }
           const linkId = candidate.updates || candidate.sameAs;
           const target = linkId ? liveLinkTarget(store, linkId, Object.values(scopes)) : null;
           if (target && candidate.updates && candidate.epistemic === 'fact' && target.content_hash !== hash) {
             // Evidence older than the current belief cannot replace it: a
             // re-extraction of an old session ("call me Captain") must not
             // overwrite what the user said later ("stop calling me Captain").
-            const evidenceTx = liveSources.length ? Math.max(...liveSources.map((id) => Number(sql(store,
-              'SELECT created_tx FROM mem_facts WHERE fact_id = :id').get({ id })?.created_tx || 0))) : null;
             if (evidenceTx != null && evidenceTx < Number(target.version_tx)) { dropped.push('evidence_older_than_current'); continue; }
             reviseFact(store, { fact: target, candidate, tx, at });
             recordConfirmations(store, target.fact_id, candidate.evidence, tx);
