@@ -9,6 +9,8 @@ const SECRET_PATTERNS = [
   /\bsk-[a-z0-9]{8,}\b/i,
   /-----BEGIN [A-Z ]+PRIVATE KEY-----/i
 ];
+const SECRET_VALUE_PATTERNS = SECRET_PATTERNS.slice(1, -1)
+  .map((pattern) => new RegExp(pattern.source, `${pattern.flags}g`));
 
 /** Persistent memory scopes (single taxonomy for tools, store, dream, UI). */
 export const MEMORY_SCOPES = Object.freeze(['user', 'global', 'project']);
@@ -73,6 +75,18 @@ export function isSensitiveMemoryContent(value) {
   const text = normalizeMemoryText(value);
   if (!text) return false;
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** Replace secret values (not bare keywords) so text can be kept or sent on without them. */
+export function redactSecretValues(value) {
+  let text = String(value ?? '');
+  text = text.replace(/-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/gi, '[REDACTED]');
+  text = text.replace(/(\b(?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|token|client[_-]?secret|secret|password|passwd)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60|[^\s"'\x60,;}&]+)/gi, '$1[REDACTED]');
+  text = text.replace(/(\bBearer\s+)[a-z0-9._~+\/=-]+/gi, '$1[REDACTED]');
+  for (const pattern of SECRET_VALUE_PATTERNS) {
+    text = text.replace(pattern, '[REDACTED]');
+  }
+  return text;
 }
 
 export function assertSafeMemoryContent(value) {

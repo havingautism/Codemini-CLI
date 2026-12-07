@@ -1010,6 +1010,9 @@ export const en = {
   projectContextEnabled: "Project Index Context",
   projectContextEnabledHelp:
     "Loads the project AST and file index (.codemini/index.sqlite) into the model context each turn for lightweight navigation.",
+  memoryEnabled: "Memory",
+  memoryEnabledHelp:
+    "Master switch for memory. Off: no core or bootstrap text in the prompt, no memory tools, no recall, and no background review or Dream jobs. Stored memories are kept and come back when this is turned on again.",
   shell: "Shell",
   defaultShell: "Default Shell",
   defaultShellHelp:

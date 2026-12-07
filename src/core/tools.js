@@ -70,6 +70,7 @@ import {
   TEXT_EXTENSIONS,
   CODE_WRITE_GUARD_EXTENSIONS,
   LANGUAGE_FILE_TYPES,
+  MEMORY_ALWAYS_ALLOW_TOOLS,
 } from "./constants.js";
 import {
   globFilePathsByPattern,
@@ -144,6 +145,9 @@ import {
 import { atomicWriteUtf8 } from "./atomic-write.js";
 import { evaluate, fromConfig, mergeRules } from "./permission/index.js";
 import { collectNestedInstructions } from "./project-instructions.js";
+import { isMemoryEnabled } from "./memory-prompt.js";
+import { isSqliteMemory } from "./memory/runtime.js";
+import { buildSqliteMemoryTools, LEGACY_ONLY_MEMORY_TOOLS, SQLITE_MEMORY_READ_TOOLS } from "./memory/tools.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
 const BACKGROUND_TASK_POLL_MS = 150;
 const SKILL_ALIASES = new Map();
@@ -7566,6 +7570,33 @@ export function getBuiltinTools({
     return Object.assign(wrapped, handler);
   };
 
+  // memory.engine = sqlite: the access-layer tools replace the legacy memory
+  // tools. Reads are direct tools; save/forget stay deferred like before.
+  if (isSqliteMemory(config)) {
+    const sqliteMemory = buildSqliteMemoryTools({ config, workspaceRoot });
+    for (const name of LEGACY_ONLY_MEMORY_TOOLS) {
+      delete handlers[name];
+      delete formatters[name];
+      delete deferredToolCatalog[name];
+    }
+    definitions = definitions.filter((def) => !LEGACY_ONLY_MEMORY_TOOLS.includes(def?.function?.name));
+    for (const name of SQLITE_MEMORY_READ_TOOLS) {
+      if (!definitions.some((def) => def?.function?.name === name)) definitions.push(sqliteMemory.definitions[name]);
+    }
+    for (const name of ["save_memory", "forget_memory"]) {
+      if (deferredToolCatalog[name]) deferredToolCatalog[name] = sqliteMemory.definitions[name];
+      definitions = definitions.map((def) => (def?.function?.name === name ? sqliteMemory.definitions[name] : def));
+    }
+    // Deleting must not depend on the model discovering a deferred tool: in
+    // the DeepSeek e2e run it answered "I have no tool to delete memories".
+    if (!definitions.some((def) => def?.function?.name === "forget_memory")) {
+      definitions.push(sqliteMemory.definitions.forget_memory);
+      delete deferredToolCatalog.forget_memory;
+    }
+    Object.assign(handlers, sqliteMemory.handlers);
+    Object.assign(formatters, sqliteMemory.formatters);
+  }
+
   const coordinatedHandlers = {};
   for (const [name, handler] of Object.entries(handlers)) {
     coordinatedHandlers[name] =
@@ -7579,6 +7610,19 @@ export function getBuiltinTools({
   if (sandboxPolicy.enabled && !osSandbox && !canAskApproval) {
     definitions = definitions.filter((def) => (def?.function?.name || def?.name) !== commandToolName);
   }
+  // memory.enabled = false: no memory tools, for either engine. Existing
+  // stored facts are left untouched; they just are not offered or written.
+  if (!isMemoryEnabled(config)) {
+    const hidden = new Set(MEMORY_ALWAYS_ALLOW_TOOLS);
+    definitions = definitions.filter((def) => !hidden.has(def?.function?.name || def?.name));
+    for (const name of hidden) {
+      delete handlers[name];
+      delete formatters[name];
+      delete deferredToolCatalog[name];
+      delete coordinatedHandlers[name];
+    }
+  }
+
   definitions = definitions.map(compactToolDefinition);
   for (const name of Object.keys(deferredToolCatalog)) {
     deferredToolCatalog[name] = compactToolDefinition(deferredToolCatalog[name]);

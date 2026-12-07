@@ -526,7 +526,7 @@ export function recordMemoryConfirmation(db, ids = []) {
   for (const id of ids) stmt.run(now, id);
 }
 
-async function readJsonBucket(filePath) {
+export async function readJsonBucket(filePath) {
   try {
     const parsed = JSON.parse(await fs.readFile(filePath, 'utf8'));
     return {

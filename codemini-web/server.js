@@ -173,6 +173,8 @@ import {
   searchMemories,
 } from "../src/core/memory-store.js";
 import { getMemoryMetrics } from "../src/core/memory-metrics.js";
+import { inferMemoryFamily } from "../src/core/memory-policy.js";
+import { getRuntimeMemoryEngine, prepareSqliteMemory, resolveMemoryEngine } from "../src/core/memory/runtime.js";
 import { runDreamConsolidation } from "../src/core/dream-consolidate.js";
 import { normalizeSkillContexts } from "../src/core/skill-contexts.js";
 import {
@@ -2306,24 +2308,53 @@ async function listSkillsForProjectDirs(projectDirs, fallbackDir) {
   });
 }
 
+function sqliteMemoryForManagement(config, workspaceRoot) {
+  return getRuntimeMemoryEngine({ config: { ...config, memory: { ...config.memory, enabled: true } }, workspaceRoot });
+}
+
+async function listManagedMemories({ config, scope, query, workspaceRoot }) {
+  if (resolveMemoryEngine(config) !== "sqlite") {
+    return query ? searchMemories({ scope, query, workspaceRoot }) : listMemories({ scope, workspaceRoot });
+  }
+  // Legacy global memories migrate into the personal scope.
+  if (scope === "global") return [];
+  await prepareSqliteMemory({ config, workspaceRoot });
+  const engine = sqliteMemoryForManagement(config, workspaceRoot);
+  const scopes = [engine.scopes[scope]];
+  const entries = query
+    ? engine.access.search(query, { scopes, k: 50, includeCandidates: true })
+    : engine.access.list({ scopes, includeCandidates: true });
+  const kinds = { preference: "preference", decision: "convention", experience: "lesson", domain: "note" };
+  return entries.map((entry) => {
+    const kind = kinds[entry.category] || "note";
+    return {
+      id: entry.factId,
+      scope,
+      kind,
+      family: inferMemoryFamily({ scope, kind, content: entry.content, summary: entry.summary }),
+      content: entry.content,
+      summary: entry.summary,
+      confidence: entry.confidence,
+      pinned: entry.pinned,
+      updatedAt: new Date(entry.validFromMs).toISOString(),
+    };
+  });
+}
+
 async function listMemoriesForProjectDirs({
+  config,
   scope,
   query,
   projectDirs,
   fallbackDir,
 }) {
   if (scope !== "project") {
-    const items = query
-      ? await searchMemories({ scope, query, workspaceRoot: fallbackDir })
-      : await listMemories({ scope, workspaceRoot: fallbackDir });
-    return items;
+    return listManagedMemories({ config, scope, query, workspaceRoot: fallbackDir });
   }
   const dirs = projectDirs.length > 0 ? projectDirs : [fallbackDir];
   const chunks = await Promise.all(
     dirs.map(async (projectDir) => {
-      const items = query
-        ? await searchMemories({ scope, query, workspaceRoot: projectDir })
-        : await listMemories({ scope, workspaceRoot: projectDir });
+      const items = await listManagedMemories({ config, scope, query, workspaceRoot: projectDir });
       return (items || []).map((item) => ({
         ...item,
         projectDir,
@@ -3627,6 +3658,7 @@ async function main() {
       try {
         const projectDirs = await parseProjectDirsParam(url, currentProjectDir);
         const items = await listMemoriesForProjectDirs({
+          config: await loadConfig(),
           scope,
           query,
           projectDirs,
@@ -4611,6 +4643,19 @@ async function main() {
                 currentProjectDir,
               )
             : currentProjectDir;
+        const config = await loadConfig();
+        if (resolveMemoryEngine(config) === "sqlite") {
+          const engine = sqliteMemoryForManagement(config, workspaceRoot);
+          const targetScope = engine.scopes[scope];
+          const fact = targetScope && engine.access.read(id, { scopes: [targetScope] });
+          if (!fact) {
+            jsonResponse(res, { error: true, message: "Memory not found" }, 404);
+            return;
+          }
+          const result = engine.writer.remove({ factId: id, reason: "memory panel" });
+          jsonResponse(res, { ok: true, scope, removed: result.deleted });
+          return;
+        }
         const result = await forgetMemory({ scope, id, workspaceRoot });
         jsonResponse(res, { ok: true, scope, ...result });
       } catch (err) {

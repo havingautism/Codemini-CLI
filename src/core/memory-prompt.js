@@ -1,6 +1,7 @@
 import { listMemories } from './memory-store.js';
 import { budgetRetrievedMemoryItems, compactMemoryHit, retrieveMemories, renderRetrievedMemory } from './memory-retriever.js';
 import { fitMemoryItemsToTokenBudget } from './memory-token-budget.js';
+import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory } from './memory/runtime.js';
 
 function renderScope(title, items = []) {
   if (!Array.isArray(items) || items.length === 0) return '';
@@ -55,8 +56,17 @@ function pickGuaranteed(items = [], { max = 6 } = {}) {
   });
 }
 
+/** Master switch. Default on: only an explicit false turns memory off for both engines. */
+export function isMemoryEnabled(config = {}) {
+  return config?.memory?.enabled !== false;
+}
+
+/**
+ * Legacy session bootstrap only. The sqlite engine manages its own L0 core
+ * block; do not use this to hide it. The master switch is isMemoryEnabled.
+ */
 export function isMemoryBootstrapEnabled(config = {}) {
-  if (config?.memory?.enabled === false) return false;
+  if (!isMemoryEnabled(config)) return false;
   if (config?.memory?.bootstrap?.enabled === false) return false;
   if (config?.memory?.bootstrap?.enabled === true) return true;
   return config?.memory?.inject_on_session_start !== false;
@@ -100,7 +110,7 @@ export async function composeMemorySnapshot({
     guaranteed: [],
     retrieved: []
   };
-  if (config?.memory?.enabled === false) return { text: '', retrievedText: '', inject: null };
+  if (!isMemoryEnabled(config)) return { text: '', retrievedText: '', inject: null };
 
   const bootstrap = includeBootstrap && isMemoryBootstrapEnabled(config);
   const retrieval = config?.memory?.retrieval?.enabled !== false && String(query || '').trim();
@@ -165,6 +175,16 @@ export async function composeMemorySnapshot({
 }
 
 export async function buildMemorySnapshot(opts = {}) {
+  // memory.engine = sqlite: the L0 core block from the access layer
+  // (codemini run, harness, planner prompts that do not pass a snapshot).
+  if (isSqliteMemory(opts.config)) {
+    const workspaceRoot = opts.workspaceRoot || process.cwd();
+    try {
+      await prepareSqliteMemory({ config: opts.config, workspaceRoot });
+      return composeSqliteCoreSnapshot({ config: opts.config, workspaceRoot }).text;
+    }
+    catch { return ''; }
+  }
   const composed = await composeMemorySnapshot(opts);
   return composed.text;
 }

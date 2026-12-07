@@ -7,6 +7,7 @@ import { normalizeTodos } from './todo-state.js';
 import { normalizeCrewState } from './crew-store.js';
 import { ensureSessionTitleEmoji, stripInternalTitleContext } from './session-title.js';
 import { sanitizeTiming } from './usage-timing.js';
+import { stripStoredMemoryBlocks } from './turn-context.js';
 import {
   deleteSessionFromSqlite,
   listSessionsFromSqlite,
@@ -227,10 +228,12 @@ function sanitizeMessage(msg) {
 
   const out = {
     role,
-    content
+    content: role === 'user' ? stripStoredMemoryBlocks(content) : content
   };
 
-  if (typeof msg?.model_content === 'string' && msg.model_content) out.model_content = msg.model_content;
+  if (typeof msg?.model_content === 'string' && msg.model_content) {
+    out.model_content = role === 'user' ? stripStoredMemoryBlocks(msg.model_content) : msg.model_content;
+  }
   if (msg?.model_content_scope === 'current_turn') out.model_content_scope = 'current_turn';
   if (Array.isArray(msg?.model_images) && msg.model_images.length > 0) {
     out.model_images = msg.model_images
@@ -406,6 +409,12 @@ function sanitizeSession(session, fallbackId = '') {
   }
   if (typeof session?.memoryBootstrapSnapshot === 'string') {
     out.memoryBootstrapSnapshot = session.memoryBootstrapSnapshot;
+  }
+  if (session?.memoryCoreFrozen && Array.isArray(session.memoryCoreFrozen.facts)) {
+    out.memoryCoreFrozen = {
+      facts: session.memoryCoreFrozen.facts.map((fact) => ({ factId: String(fact.factId), vid: Number(fact.vid) })),
+      digest: String(session.memoryCoreFrozen.digest || '')
+    };
   }
   if (Array.isArray(session?.activatedToolNames)) {
     out.activatedToolNames = [...new Set(
@@ -784,6 +793,9 @@ export async function createContinuationSession(source, { messages = [], compact
   }
   if (typeof source?.memoryBootstrapSnapshot === 'string') {
     created.memoryBootstrapSnapshot = source.memoryBootstrapSnapshot;
+  }
+  if (source?.memoryCoreFrozen && Array.isArray(source.memoryCoreFrozen.facts)) {
+    created.memoryCoreFrozen = { facts: source.memoryCoreFrozen.facts.map((fact) => ({ ...fact })), digest: source.memoryCoreFrozen.digest || '' };
   }
   if (Array.isArray(source?.activatedToolNames)) {
     created.activatedToolNames = [...source.activatedToolNames];

@@ -1,26 +1,54 @@
 import {
+  applyMemoryMaintenance,
   getMemoryBucketMaintenance,
   listMemories,
   listInbox,
   archiveEntry,
-  promoteMemory,
-  replaceMemoryBucket
+  isForgottenMemory,
+  promoteMemory
 } from './memory-store.js';
 import { writeDreamAuditReport } from './dream-audit.js';
 import { evaluateInboxBatch, evaluateMemoryMaintenance } from './dream-evaluator.js';
 import { chooseMemoryLifecycle, normalizeMemoryScope } from './memory-policy.js';
 import { incrementMemoryMetric } from './memory-metrics.js';
 
+import { randomUUID } from 'node:crypto';
+import { getGlobalDatabase } from './sqlite-database.js';
+
 let dreamConsolidationRunning = false;
+const DREAM_LEASE_MS = 30 * 60_000;
+
+// The in-process flag does not stop the Web server and a TUI (or two TUIs)
+// from consolidating the same buckets at once. A lease row in the shared
+// global DB does; an expired lease (crashed holder) can be taken over.
+function acquireDreamLease() {
+  const owner = `${process.pid}:${randomUUID()}`;
+  try {
+    const db = getGlobalDatabase();
+    db.exec('CREATE TABLE IF NOT EXISTS dream_lease (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL)');
+    const now = Date.now();
+    const result = db.prepare(`INSERT INTO dream_lease (name, owner, expires_at) VALUES ('dream', ?, ?)
+      ON CONFLICT(name) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at
+      WHERE dream_lease.expires_at < ?`).run(owner, now + DREAM_LEASE_MS, now);
+    if (Number(result.changes) === 0) return null;
+    return () => {
+      try { db.prepare("DELETE FROM dream_lease WHERE name = 'dream' AND owner = ?").run(owner); } catch { /* expires */ }
+    };
+  } catch {
+    return () => {}; // no shared DB: fall back to the in-process flag
+  }
+}
 
 function normalizeText(value) {
   return String(value || '').trim().toLowerCase();
 }
 
-function memoryContainsSummary(memory, summaryKey) {
+// Exact (normalized) match only. A substring test treated "use pnpm" as known
+// when a memory said "never use pnpm in CI" and archived the new entry.
+function memoryMatchesEntry(memory, summaryKey, detailsKey) {
   const content = normalizeText(memory?.content);
   const summary = normalizeText(memory?.summary);
-  return content.includes(summaryKey) || summary.includes(summaryKey);
+  return summary === summaryKey || content === summaryKey || (Boolean(detailsKey) && content === detailsKey);
 }
 
 function maintenanceScopes(scopeFilter) {
@@ -143,10 +171,13 @@ async function runMemoryMaintenance({
       JSON.stringify(nextItems.map((item) => [item.id, item.kind, item.content, item.summary, item.lifecycle || '', item.expectedValidDays || 0])) !==
       JSON.stringify(items.map((item) => [item.id, item.kind, item.content, item.summary, item.lifecycle || '', item.expectedValidDays || 0]));
 
+    let committed = applied;
     if (!dryRun) {
-      await replaceMemoryBucket({
+      // Diff against the live bucket; never write back the stale snapshot.
+      committed = await applyMemoryMaintenance({
         scope: memoryScope,
-        items: nextItems,
+        baseItems: items,
+        applied,
         workspaceRoot,
         markMaintained: true
       });
@@ -156,8 +187,8 @@ async function runMemoryMaintenance({
           ? `LLM-maintained ${items.length} item(s) into ${nextItems.length} item(s)`
           : `Marked ${items.length} item(s) as maintained`
       });
-      const invalidatedCount = applied.archives.length
-        + applied.consolidations.reduce((sum, action) => sum + action.sourceIds.length, 0);
+      const invalidatedCount = committed.archives.length
+        + committed.consolidations.reduce((sum, action) => sum + action.sourceIds.length, 0);
       if (invalidatedCount) {
         incrementMemoryMetric({ name: 'archive_count', scope: memoryScope, workspaceRoot, delta: invalidatedCount });
         incrementMemoryMetric({ name: 'invalidated_memory_count', scope: memoryScope, workspaceRoot, delta: invalidatedCount });
@@ -171,9 +202,10 @@ async function runMemoryMaintenance({
       after: nextItems.length,
       changed,
       promotions: applied.promotions,
-      staleness: applied.staleness,
-      consolidations: applied.consolidations,
-      archives: applied.archives,
+      staleness: committed.staleness,
+      consolidations: committed.consolidations,
+      archives: committed.archives,
+      ...(committed.skipped?.length ? { skippedConflicts: committed.skipped } : {}),
       dryRun
     });
   }
@@ -188,7 +220,22 @@ export async function runDreamConsolidation({
   config = {},
   writeAudit = true
 } = {}) {
-  if (dreamConsolidationRunning) {
+  if (config?.memory?.enabled === false) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'disabled',
+      dryRun,
+      timestamp: new Date().toISOString(),
+      candidatesGenerated: 0,
+      promotions: [],
+      rejections: [],
+      archives: [],
+      maintenance: []
+    };
+  }
+  const releaseLease = dreamConsolidationRunning ? null : acquireDreamLease();
+  if (dreamConsolidationRunning || !releaseLease) {
     return {
       ok: true,
       skipped: true,
@@ -213,6 +260,20 @@ export async function runDreamConsolidation({
     listMemories({ scope: 'project', workspaceRoot })
   ]);
   const projectMemoryCache = new Map([[String(workspaceRoot), projectMemories]]);
+  const isForgottenEntry = (entry, scope) => {
+    const normalized = normalizeMemoryScope(scope || 'project', { fallback: 'project' });
+    try {
+      return isForgottenMemory({
+        scope: normalized,
+        workspaceRoot: normalized === 'project' ? String(entry.projectDir || workspaceRoot) : workspaceRoot,
+        content: entry.details,
+        summary: entry.summary,
+        semanticKey: entry.semanticKey
+      });
+    } catch {
+      return false;
+    }
+  };
   const knownForEntry = async (entry) => {
     const entryScope = normalizeMemoryScope(entry?.scope, { fallback: 'project' });
     if (entryScope === 'user') return userMemories;
@@ -256,11 +317,17 @@ export async function runDreamConsolidation({
 
     const knownMemories = await knownForEntry(entry);
     const alreadyKnown = knownMemories.some((memory) =>
-      (semanticKey && normalizeText(memory?.semanticKey) === semanticKey) || memoryContainsSummary(memory, summaryKey)
+      (semanticKey && normalizeText(memory?.semanticKey) === semanticKey) || memoryMatchesEntry(memory, summaryKey, normalizeText(entry.details))
     );
     if (alreadyKnown) {
       if (!dryRun) await archiveEntry(entry, 'already-known', 'Already present in memory');
       rejections.push({ summary: entry.summary, reason: 'already-known' });
+      continue;
+    }
+
+    if (isForgottenEntry(entry, entry.scope)) {
+      if (!dryRun) await archiveEntry(entry, 'previously-forgotten', 'The user forgot this memory');
+      rejections.push({ summary: entry.summary, reason: 'previously-forgotten' });
       continue;
     }
 
@@ -291,7 +358,9 @@ export async function runDreamConsolidation({
         continue;
       }
 
-      const promoteScope = normalizeMemoryScope(evaluation.scope || 'global', { fallback: 'global' });
+      // No scope from the evaluator: keep the entry's own scope. Defaulting to
+      // global leaked project-only facts into every project.
+      const promoteScope = normalizeMemoryScope(evaluation.scope || entry.scope || 'project', { fallback: 'project' });
       const lifecycle = chooseMemoryLifecycle(evaluation.kind);
       const enrichedEntry = {
         ...entry,
@@ -301,6 +370,12 @@ export async function runDreamConsolidation({
         type: evaluation.kind || entry.type || 'observation',
         family: evaluation.family || entry.family
       };
+
+      if (isForgottenEntry(enrichedEntry, promoteScope)) {
+        if (!dryRun) await archiveEntry(entry, 'previously-forgotten', 'The user forgot this memory');
+        rejections.push({ summary: entry.summary, reason: 'previously-forgotten' });
+        continue;
+      }
 
       if (!dryRun) {
         try {
@@ -353,5 +428,6 @@ export async function runDreamConsolidation({
   return { ok: true, dryRun, ...report };
   } finally {
     dreamConsolidationRunning = false;
+    releaseLease();
   }
 }

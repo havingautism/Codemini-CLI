@@ -26,7 +26,8 @@ import {
   replaceScopeMemories,
   setMaintenance,
   syncMemoryFts,
-  updateMemoryWithRevision
+  updateMemoryWithRevision,
+  upsertMemory
 } from './memory-sqlite-store.js';
 import { retrieveMemories } from './memory-retriever.js';
 import { rankMemoryRetentionCandidates } from './memory-lifecycle.js';
@@ -235,6 +236,69 @@ async function replaceMemoryBucketUnlocked({
   };
 }
 
+// Hit/confirmation bookkeeping bumps revision without changing meaning, so
+// compare the fields a maintenance action would overwrite.
+function sameMemoryVersion(a, b) {
+  if (!a || !b) return false;
+  const fields = (item) => JSON.stringify([item.content, item.summary, item.kind, item.semanticKey || '', item.lifecycle || '',
+    Boolean(item.pinned), Number(item.expectedValidDays) || 0]);
+  return fields(a) === fields(b);
+}
+
+/**
+ * Apply a Dream maintenance plan against the CURRENT bucket, not the snapshot
+ * the model saw. Each action is checked under the mutation lock: if any memory
+ * it touches was changed or deleted while the model ran, that action is
+ * skipped. Memories added meanwhile are never touched. (replaceMemoryBucket
+ * would overwrite the bucket with the stale snapshot: lost saves, resurrected
+ * deletes.)
+ */
+async function applyMemoryMaintenanceUnlocked({ scope, baseItems = [], applied = {}, workspaceRoot = process.cwd(), projectAlias = '', markMaintained = true }) {
+  const normalizedScope = ensureScope(scope);
+  await ensurePersistentMemoryImported({ workspaceRoot, scope: normalizedScope });
+  const db = dbForScope(normalizedScope, workspaceRoot);
+  const projectKey = normalizedScope === 'project' ? getProjectMemoryKey(workspaceRoot, projectAlias) : '';
+  const base = new Map(baseItems.map((item) => [String(item.id), item]));
+  const result = { staleness: [], consolidations: [], archives: [], skipped: [] };
+  transaction(db, () => {
+    const current = new Map(listMemoriesFromDb(db, { scope: normalizedScope }).map((item) => [String(item.id), item]));
+    const untouched = (id) => sameMemoryVersion(base.get(String(id)), current.get(String(id)));
+    const now = nowIso();
+    for (const action of applied.consolidations || []) {
+      if (!action.sourceIds.every(untouched)) { result.skipped.push({ type: 'consolidation', sourceIds: action.sourceIds }); continue; }
+      for (const id of action.sourceIds) { deleteMemory(db, id); current.delete(id); }
+      const item = normalizeMemoryItem({ ...action.result, id: `dream:${action.sourceIds.join('+')}`, updatedAt: now }, normalizedScope, projectKey);
+      upsertMemory(db, item);
+      result.consolidations.push(action);
+    }
+    for (const action of applied.archives || []) {
+      if (!untouched(action.memoryId)) { result.skipped.push({ type: 'archive', memoryId: action.memoryId }); continue; }
+      deleteMemory(db, action.memoryId);
+      current.delete(action.memoryId);
+      result.archives.push(action);
+    }
+    for (const action of applied.staleness || []) {
+      const memory = current.get(String(action.memoryId));
+      if (!untouched(action.memoryId)) { result.skipped.push({ type: 'staleness', memoryId: action.memoryId }); continue; }
+      const previousDays = Math.max(0, Math.floor(Number(memory.expectedValidDays) || 0));
+      upsertMemory(db, normalizeMemoryItem({ ...memory, expectedValidDays: previousDays + action.extendDays }, normalizedScope, projectKey));
+      result.staleness.push(action);
+    }
+    if (markMaintained) {
+      const items = listMemoriesFromDb(db, { scope: normalizedScope });
+      setMaintenance(db, normalizedScope, { maintainedAt: nowIso(), contentHash: memoryBucketHash(items), itemCount: items.length });
+    }
+  });
+  return result;
+}
+
+export function applyMemoryMaintenance(args = {}) {
+  const normalizedScope = ensureScope(args.scope);
+  return withMutationLock(lockKeyForScope(normalizedScope, args.workspaceRoot), () => (
+    applyMemoryMaintenanceUnlocked({ ...args, scope: normalizedScope })
+  ));
+}
+
 export function replaceMemoryBucket(args = {}) {
   const normalizedScope = ensureScope(args.scope);
   return withMutationLock(lockKeyForScope(normalizedScope, args.workspaceRoot), () => (
@@ -377,11 +441,43 @@ export function rememberMemory(args = {}) {
   ));
 }
 
+// Forgetting leaves a tombstone so Dream does not re-promote the same fact
+// from a pending inbox entry or a later capture of the same conversation.
+function forgottenKeys({ content, details, summary, semanticKey } = {}) {
+  const norm = (value) => normalizeMemoryText(value).toLowerCase();
+  const keys = [];
+  if (norm(semanticKey)) keys.push(`key:${norm(semanticKey)}`);
+  if (norm(summary)) keys.push(`summary:${norm(summary)}`);
+  const body = norm(content ?? details);
+  if (body) keys.push(`body:${sha256(body)}`);
+  return keys;
+}
+
+function ensureForgottenTable(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS memory_tombstones (key TEXT PRIMARY KEY, created_at TEXT NOT NULL)');
+}
+
+function recordForgotten(db, item) {
+  ensureForgottenTable(db);
+  const insert = db.prepare('INSERT OR IGNORE INTO memory_tombstones (key, created_at) VALUES (?, ?)');
+  const now = new Date().toISOString();
+  for (const key of forgottenKeys(item)) insert.run(key, now);
+}
+
+export function isForgottenMemory({ scope, workspaceRoot = process.cwd(), ...item }) {
+  const db = dbForScope(ensureScope(scope), workspaceRoot);
+  ensureForgottenTable(db);
+  const lookup = db.prepare('SELECT 1 FROM memory_tombstones WHERE key = ?');
+  return forgottenKeys(item).some((key) => Boolean(lookup.get(key)));
+}
+
 async function forgetMemoryUnlocked({ scope, id, workspaceRoot = process.cwd() }) {
   const normalizedScope = ensureScope(scope);
   await ensurePersistentMemoryImported({ workspaceRoot, scope: normalizedScope });
   const db = dbForScope(normalizedScope, workspaceRoot);
+  const forgotten = listMemoriesFromDb(db).find((item) => item.id === id);
   const removed = deleteMemory(db, id);
+  if (removed && forgotten) recordForgotten(db, forgotten);
   if (removed) {
     incrementMemoryMetric({ name: 'invalidated_memory_count', scope: normalizedScope, workspaceRoot });
   }
