@@ -42,6 +42,24 @@ Answer "verify" only if the evidence directly supports the claim and it is durab
 temporary or unsupported, otherwise "keep" (stay a candidate).
 Respond with JSON only: {"verdict":"verify|keep|reject","reason":"short"}`;
 
+export const RECONCILE_SYSTEM_PROMPT = `You reconcile the stored memories of one scope (a person's preferences or one project's facts).
+Each line is [ref] (category, layer[, disputed]) content. Find only clear cases:
+- merges: two or more memories that say the same thing. "keep" is the ref to keep, "drop" the refs it absorbs,
+  "content" an optional single sentence combining them (only facts stated in the merged memories, nothing new).
+- supersedes: a memory made obsolete by a newer one about the same thing ("old" -> "new"; higher ref numbers are not newer, judge by content).
+- conflicts: memories that contradict each other and neither clearly replaces the other; "note" says what conflicts.
+Never merge memories that merely share a topic. When unsure, leave it out. Empty arrays are a fine answer.
+Respond with JSON only: {"merges":[{"keep":"m1","drop":["m2"],"content":"..."}],"supersedes":[{"old":"m3","new":"m4"}],"conflicts":[{"ids":["m5","m6"],"note":"..."}]}`;
+
+/** Facts arrive bounded from the worker; refs are short aliases, never fact ids. */
+export function buildReconcileMessages({ scope, facts = [] }) {
+  const lines = facts.map((fact) => `[${fact.ref}] (${fact.category}, ${fact.layer}${fact.disputed ? ', disputed' : ''}) ${String(fact.content).replace(/\s+/g, ' ').trim()}`);
+  return [
+    { role: 'system', content: RECONCILE_SYSTEM_PROMPT },
+    { role: 'user', content: `Scope: ${scope?.type === 'user' ? 'personal (all projects)' : 'this project'}\n\n${lines.join('\n')}` }
+  ];
+}
+
 function renderRecords(records = [], maxChars = 12000) {
   const lines = [];
   let used = 0;

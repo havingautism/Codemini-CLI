@@ -11,7 +11,7 @@ const USER = { type: 'user', id: 'bruce' };
 const PROJECT = { type: 'project', id: 'repo' };
 const PURPOSES = ['retrieval', 'context_injection', 'consolidation', 'cross_session'];
 
-async function setup(t, { extractor } = {}) {
+async function setup(t, { extractor, reconciler } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memreg-'));
   const store = openMemoryDatabase(path.join(dir, 'memory.sqlite'));
   t.after(async () => { store.db.close(); await fs.rm(dir, { recursive: true, force: true }); });
@@ -21,7 +21,7 @@ async function setup(t, { extractor } = {}) {
     for (const purpose of PURPOSES) writer.grantPurpose({ scope, purpose });
   }
   const access = createMemoryAccess(store, { principal: OWNER, defaultScopes: [PROJECT, USER] });
-  const worker = createMemoryWorker(store, { extractor, backoffMs: () => 0 });
+  const worker = createMemoryWorker(store, { extractor, reconciler, backoffMs: () => 0 });
   return { store, writer, access, worker };
 }
 
@@ -329,4 +329,102 @@ test('a project fact shadows user facts by its current text, not by a closed-out
   const user = writer.save({ scope: USER, content: 'Indent with tabs in this codebase.' });
   await worker.drain();
   assert.ok(access.search('indent tabs', { k: 5 }).some((item) => item.factId === user.factId));
+});
+
+// Item 1: Dream reconciliation (LLM) of the active facts in one scope.
+const factRow = (store, id) => store.db.prepare(`SELECT f.status, f.disputed, f.dispute_note, f.confirm_count, v.content
+  FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL WHERE f.fact_id = ?`).get(id);
+
+test('reconciliation merges near-duplicates, supersedes stale facts and flags contradictions, keeping history', async (t) => {
+  let calls = 0;
+  let seen = null;
+  const ids = {};
+  const reconciler = async ({ facts }) => {
+    calls += 1;
+    seen = facts;
+    const ref = (id) => facts.find((fact) => fact.factId === id)?.ref;
+    return {
+      merges: [{ keep: ref(ids.a), drop: [ref(ids.b)], content: 'The user prefers pnpm over npm.' }],
+      supersedes: [{ old: ref(ids.e), new: ref(ids.f) }],
+      conflicts: [{ ids: [ref(ids.c), ref(ids.d)], note: 'contradictory deploy days' }]
+    };
+  };
+  const { store, writer, access, worker } = await setup(t, { reconciler });
+  ids.a = writer.save({ scope: USER, content: 'The user prefers pnpm.' }).factId;
+  ids.b = writer.save({ scope: USER, content: 'The user likes pnpm better than npm.' }).factId;
+  ids.c = writer.save({ scope: USER, category: 'decision', content: 'Deploys go out on Fridays.' }).factId;
+  ids.d = writer.save({ scope: USER, category: 'decision', content: 'Deploys never go out on Fridays.' }).factId;
+  ids.e = writer.save({ scope: USER, category: 'domain', content: 'The user runs Node 20 locally.' }).factId;
+  ids.f = writer.save({ scope: USER, category: 'domain', content: 'The user runs Node 22 locally.' }).factId;
+  await worker.drain();
+  assert.equal(calls, 1);
+  assert.ok(seen.every((fact) => /^m\d+$/.test(fact.ref)), 'the model sees short refs, not fact ids');
+  assert.equal(factRow(store, ids.b).status, 'invalidated');
+  assert.equal(factRow(store, ids.a).content, 'The user prefers pnpm over npm.');
+  assert.equal(factRow(store, ids.a).status, 'active');
+  assert.equal(access.history(ids.a).length >= 2, true, 'rewrite keeps the old version');
+  const lineage = (relation) => store.db.prepare('SELECT derived_fact_id AS d, source_fact_id AS s FROM mem_lineage WHERE relation = ?').all(relation)
+    .map((row) => ({ ...row }));
+  assert.deepEqual(lineage('merged'), [{ d: ids.a, s: ids.b }]);
+  assert.equal(factRow(store, ids.e).status, 'invalidated');
+  assert.deepEqual(lineage('superseded'), [{ d: ids.f, s: ids.e }]);
+  for (const id of [ids.c, ids.d]) {
+    assert.equal(factRow(store, id).disputed, 1);
+    assert.match(factRow(store, id).dispute_note, /contradictory deploy days/);
+  }
+  // Nothing changed since: the next maintenance bucket does not call the model again.
+  store.db.prepare("DELETE FROM mem_jobs WHERE kind = 'reconcile'").run();
+  await worker.drain();
+  assert.equal(calls, 1);
+});
+
+test('reconciliation re-checks versions, grants, tombstones and its lease at commit; input is bounded', async (t) => {
+  let during = async () => {};
+  let plan = () => ({});
+  let seen = null;
+  const reconciler = async ({ facts }) => { seen = facts; await during(); return plan(facts); };
+  const { store, writer, worker } = await setup(t, { reconciler });
+  const a = writer.save({ scope: USER, content: 'The user prefers dark mode.' }).factId;
+  const b = writer.save({ scope: USER, content: 'The user likes a dark theme.' }).factId;
+  const ref = (facts, id) => facts.find((fact) => fact.factId === id).ref;
+  const rerun = async () => { store.db.prepare("DELETE FROM mem_jobs WHERE kind = 'reconcile'").run();
+    store.db.prepare("DELETE FROM mem_meta WHERE key LIKE 'reconciled:%'").run(); return worker.drain(); };
+  const reconcileResult = (results) => results.find((item) => item.job === 'reconcile');
+
+  // 1. The dropped fact changed while the model was thinking: no merge.
+  plan = (facts) => ({ merges: [{ keep: ref(facts, a), drop: [ref(facts, b)] }] });
+  during = async () => { const rev = store.db.prepare('SELECT revision FROM mem_facts WHERE fact_id = ?').get(b).revision;
+    writer.update({ factId: b, expectedRevision: rev, content: 'The user likes a dark theme in every editor.' }); during = async () => {}; };
+  await rerun();
+  assert.equal(factRow(store, b).status, 'active');
+
+  // 2. Consolidation revoked during prepare: nothing is written.
+  during = async () => { writer.revokePurpose({ scope: USER, purpose: 'consolidation' }); during = async () => {}; };
+  const revoked = reconcileResult(await rerun());
+  assert.equal(revoked.result.skipped, 'not_authorized');
+  assert.equal(factRow(store, b).status, 'active');
+  writer.grantPurpose({ scope: USER, purpose: 'consolidation' });
+
+  // 3. A merged rewrite equal to deleted content is not resurrected.
+  const gone = writer.save({ scope: USER, content: 'The user wants dark mode everywhere, always.' });
+  writer.remove({ factId: gone.factId });
+  plan = (facts) => ({ merges: [{ keep: ref(facts, a), drop: [ref(facts, b)], content: 'The user wants dark mode everywhere, always.' }] });
+  await rerun();
+  assert.equal(factRow(store, b).status, 'active');
+  assert.equal(factRow(store, a).content, 'The user prefers dark mode.');
+
+  // 4. Lease lost (another worker re-claimed the job): the stale commit is dropped.
+  plan = (facts) => ({ merges: [{ keep: ref(facts, a), drop: [ref(facts, b)] }] });
+  during = async () => { store.db.prepare("UPDATE mem_jobs SET lease_until_ms = lease_until_ms + 1 WHERE kind = 'reconcile' AND status = 'running'").run();
+    during = async () => {}; };
+  const lost = reconcileResult(await rerun());
+  assert.equal(lost.result.skipped, 'lease_lost');
+  assert.equal(factRow(store, b).status, 'active');
+
+  // 5. Bounded input: at most 40 facts and ~6000 characters reach the model.
+  for (let i = 0; i < 60; i += 1) writer.save({ scope: USER, content: `The user habit number ${i} is ${'x'.repeat(150)}` });
+  plan = () => ({});
+  await rerun();
+  assert.ok(seen.length <= 40);
+  assert.ok(seen.reduce((sum, fact) => sum + fact.content.length, 0) <= 6000);
 });

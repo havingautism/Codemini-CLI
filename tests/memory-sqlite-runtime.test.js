@@ -348,3 +348,27 @@ test('save_memory to the user scope stores a project-independent statement', asy
   assert.equal(bound.scope, 'project');
   assert.equal(bound.pending_scope, true);
 });
+
+test('Dream reconciliation runs through the auxiliary model with short refs and a token cap', async (t) => {
+  const { project } = await withHome(t);
+  const calls = [];
+  const complete = async (request) => {
+    calls.push(request);
+    const system = request.messages[0].content;
+    if (/reconcile/i.test(system)) {
+      return { text: JSON.stringify({ merges: [{ keep: 'm1', drop: ['m2'], content: 'The user prefers answers that lead with the conclusion.' }], supersedes: [], conflicts: [] }) };
+    }
+    return { text: '{"candidates":[]}' };
+  };
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project, complete });
+  const a = engine.writer.save({ scope: engine.scopes.user, content: 'The user wants the conclusion first.' });
+  const b = engine.writer.save({ scope: engine.scopes.user, content: 'Lead every answer with the conclusion.' });
+  await kickMemoryWorker(engine);
+  const reconcile = calls.filter((request) => /reconcile/i.test(request.messages[0].content));
+  assert.equal(reconcile.length, 1);
+  assert.ok(Number(reconcile[0].maxTokens) > 0 && Number(reconcile[0].maxTokens) <= 1024, 'bounded output');
+  assert.doesNotMatch(reconcile[0].messages.at(-1).content, /m_[0-9a-f]{8}-/, 'no raw fact ids in the prompt');
+  const status = (id) => engine.store.db.prepare('SELECT status FROM mem_facts WHERE fact_id = ?').get(id).status;
+  assert.deepEqual([status(a.factId), status(b.factId)].sort(), ['active', 'invalidated']);
+  assert.equal(engine.access.search('conclusion', { k: 5 }).length, 1);
+});

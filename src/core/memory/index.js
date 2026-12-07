@@ -50,7 +50,7 @@ export function bootstrapScope(store, writer, scope, { purposes = PURPOSES } = {
 /** Returns null unless the flag is on, so callers can't use it by accident. */
 export function createSqliteMemoryEngine({
   config = {}, filePath, store: sharedStore, principal = LOCAL_PRINCIPAL, workspaceRoot, projectAlias,
-  userScope = LOCAL_USER_SCOPE, extractor, reviewer, now, bootstrap = true
+  userScope = LOCAL_USER_SCOPE, extractor, reviewer, reconciler, now, bootstrap = true
 } = {}) {
   if (resolveMemoryEngine(config) !== 'sqlite') return null;
   const store = sharedStore || openMemoryDatabase(filePath || defaultMemoryDatabasePath(), { now });
@@ -66,7 +66,7 @@ export function createSqliteMemoryEngine({
     scopes,
     access: createMemoryAccess(store, { principal, defaultScopes: [project, userScope].filter(Boolean) }),
     writer,
-    worker: createMemoryWorker(store, { extractor, reviewer }),
+    worker: createMemoryWorker(store, { extractor, reviewer, reconciler }),
     close: () => { if (!sharedStore) store.db.close(); }
   };
 }

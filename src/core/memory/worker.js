@@ -7,7 +7,8 @@
 // transaction) and a sync commit that re-verifies version, deletion and
 // authorization against the latest state before writing.
 
-import { admitCandidates } from './admission.js';
+import { isSensitiveMemoryContent, normalizeMemoryText } from '../memory-policy.js';
+import { admitCandidates, normalizeUserScopeContent } from './admission.js';
 import { freshRead, sql, writeTx } from './db.js';
 import { contentHash, toFtsQuery } from './text.js';
 import { appendEvent, insertFact, insertVersion, isTombstonedAnywhere, recordConfirmations, scopeHasPurpose } from './writer.js';
@@ -141,6 +142,41 @@ function markDisputes(store, disputes, scopes, tx) {
   return marked;
 }
 
+/**
+ * Active facts of one scope for reconciliation, bounded (count and chars) so
+ * the LLM call stays small. Refs are short aliases (m1, m2, ...): the model
+ * never sees or invents fact ids. Facts denied for consolidation are skipped.
+ */
+function reconcileSnapshot(store, scope, { maxFacts, maxChars, maxFactChars = 400 }) {
+  const rows = sql(store, `SELECT f.fact_id, f.category, f.layer, f.pinned, f.disputed, f.created_tx, v.vid, v.content
+    FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
+    WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer IN ('L0','L1')
+      AND NOT EXISTS (SELECT 1 FROM mem_purpose_grants d WHERE d.fact_id = f.fact_id AND d.purpose = 'consolidation'
+        AND d.effect = 'deny' AND d.revoked_tx IS NULL)
+    ORDER BY CASE f.layer WHEN 'L0' THEN 0 ELSE 1 END, f.updated_tx DESC, f.fact_id`).all({ type: scope.type, id: scope.id });
+  const facts = [];
+  let chars = 0;
+  for (const row of rows) {
+    if (facts.length >= maxFacts) break;
+    const content = String(row.content).slice(0, maxFactChars);
+    if (chars + content.length > maxChars) break;
+    chars += content.length;
+    facts.push({ ref: `m${facts.length + 1}`, factId: row.fact_id, vid: Number(row.vid), category: row.category,
+      layer: row.layer, pinned: Number(row.pinned) === 1, disputed: Number(row.disputed) === 1,
+      createdTx: Number(row.created_tx), content });
+  }
+  return facts;
+}
+
+/** Fingerprint of a scope's live facts: nothing changed => no LLM call. */
+function reconcileSignature(store, scope) {
+  const rows = sql(store, `SELECT f.fact_id, v.vid, f.disputed FROM mem_facts f
+    JOIN mem_versions v ON v.fact_id = f.fact_id AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
+    WHERE f.scope_type = :type AND f.scope_id = :id AND f.status = 'active' AND f.layer IN ('L0','L1')
+    ORDER BY f.fact_id`).all({ type: scope.type, id: scope.id });
+  return contentHash(rows.map((row) => `${row.fact_id}:${row.vid}:${row.disputed}`).join('|'));
+}
+
 export function createMemoryWorker(store, {
   extractor = null,
   reviewer = null,
@@ -153,6 +189,8 @@ export function createMemoryWorker(store, {
   maintenanceIntervalMs = 6 * 3_600_000,
   demoteBelow = 0.2,
   halfLifeDays = 90,
+  reconcileMaxFacts = 40,
+  reconcileMaxChars = 6000,
   cursorName = 'dream'
 } = {}) {
   /** Turn new change events into jobs; cursor advance commits with the jobs. */
@@ -224,7 +262,7 @@ export function createMemoryWorker(store, {
       if (!job) return null;
       sql(store, `UPDATE mem_jobs SET status = 'running', attempts = attempts + 1, lease_until_ms = :lease WHERE job_id = :id`)
         .run({ lease: now + leaseMs, id: job.job_id });
-      return { ...job, attempts: Number(job.attempts) + 1, payload: JSON.parse(job.payload_json || '{}') };
+      return { ...job, attempts: Number(job.attempts) + 1, leaseUntil: now + leaseMs, payload: JSON.parse(job.payload_json || '{}') };
     });
   }
 
@@ -375,6 +413,122 @@ export function createMemoryWorker(store, {
         return { merged };
       }
     },
+    reconcile: {
+      async prepare(job) {
+        if (typeof reconciler !== 'function') return { facts: [] };
+        const scope = parseScope(job.payload.scope);
+        const snap = freshRead(store, () => {
+          if (!scopeHasPurpose(store, scope, 'consolidation')) return { facts: [], skipped: 'not_authorized' };
+          const signature = reconcileSignature(store, scope);
+          const marker = sql(store, 'SELECT value FROM mem_meta WHERE key = :key').get({ key: `reconciled:${job.payload.scope}` });
+          if (marker?.value === signature) return { facts: [], skipped: 'unchanged' };
+          return { facts: reconcileSnapshot(store, scope, { maxFacts: reconcileMaxFacts, maxChars: reconcileMaxChars }) };
+        });
+        if (snap.skipped || snap.facts.length < 2) return { facts: [], skipped: snap.skipped || 'too_few' };
+        const plan = await reconciler({ scope, facts: snap.facts.map(({ ref, category, layer, disputed, content, factId }) =>
+          ({ ref, factId, category, layer, disputed, content })) });
+        return { facts: snap.facts, plan: plan && typeof plan === 'object' ? plan : {} };
+      },
+      commit(job, prepared, { tx, at }) {
+        const scope = parseScope(job.payload.scope);
+        if (!scopeHasPurpose(store, scope, 'consolidation')) return { skipped: 'not_authorized' };
+        const markReconciled = () => sql(store, `INSERT INTO mem_meta(key, value) VALUES (:key, :value)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run({ key: `reconciled:${job.payload.scope}`, value: reconcileSignature(store, scope) });
+        if (prepared.skipped) {
+          if (prepared.skipped === 'too_few') markReconciled();
+          return { skipped: prepared.skipped };
+        }
+        const byRef = new Map(prepared.facts.map((fact) => [fact.ref, fact]));
+        const used = new Set();
+        const stale = [];
+        // Every referenced fact must be exactly the version the model saw,
+        // still active, still in this scope, not denied for consolidation.
+        const live = (ref) => {
+          const fact = byRef.get(String(ref || ''));
+          if (!fact || used.has(fact.factId)) return null;
+          const row = liveLinkTarget(store, fact.factId, [scope]);
+          const denied = row && sql(store, `SELECT 1 FROM mem_purpose_grants WHERE fact_id = :id AND purpose = 'consolidation'
+            AND effect = 'deny' AND revoked_tx IS NULL`).get({ id: fact.factId });
+          if (!row || row.status !== 'active' || Number(row.vid) !== fact.vid || denied) { stale.push(fact.ref); return null; }
+          return { ...fact, row };
+        };
+        const merged = [];
+        const superseded = [];
+        const disputed = [];
+        const rejected = [];
+        const plan = prepared.plan || {};
+        for (const merge of (Array.isArray(plan.merges) ? plan.merges : []).slice(0, 20)) {
+          const keep = live(merge?.keep);
+          if (!keep) continue;
+          const drops = [];
+          for (const ref of (Array.isArray(merge?.drop) ? merge.drop : []).slice(0, 10)) {
+            const drop = live(ref);
+            if (drop && !drop.pinned) drops.push(drop);
+          }
+          if (!drops.length) continue;
+          let content = normalizeMemoryText(merge?.content || '');
+          if (content && content !== normalizeMemoryText(keep.row.content)) {
+            if (scope.type === 'user') {
+              const normalized = normalizeUserScopeContent(content);
+              if (normalized.repoBound) { rejected.push('repo_bound'); continue; }
+              content = normalized.content;
+            }
+            // A merged rewrite must pass the same gates as any write: no
+            // secrets, no resurrected deleted content.
+            if (content.length < 6 || content.length > 2000 || isSensitiveMemoryContent(content)) { rejected.push('invalid_content'); continue; }
+            if (isTombstonedAnywhere(store, [scope], contentHash(content), keep.row.semantic_key || '')) { rejected.push('tombstoned'); continue; }
+            reviseFact(store, { fact: keep.row, tx, at, candidate: { content, summary: '', epistemic: 'fact',
+              confidence: Math.max(Number(keep.row.confidence || 0.8), ...drops.map(() => 0.8)),
+              source: { kind: 'worker', ref: `reconcile:${tx}` },
+              evidence: [keep, ...drops].map((item) => ({ kind: 'memory', ref: item.factId, factId: item.factId })),
+              semanticKey: keep.row.semantic_key || '' } });
+          }
+          used.add(keep.factId);
+          for (const drop of drops) {
+            used.add(drop.factId);
+            sql(store, "UPDATE mem_facts SET status = 'invalidated', updated_tx = :tx, revision = revision + 1 WHERE fact_id = :id")
+              .run({ tx, id: drop.factId });
+            sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 + :n WHERE fact_id = :id')
+              .run({ n: Number(drop.row.confirm_count || 0), id: keep.factId });
+            sql(store, `INSERT OR IGNORE INTO mem_lineage(derived_fact_id, source_fact_id, source_vid, relation)
+              VALUES (:keep, :drop, :vid, 'merged')`).run({ keep: keep.factId, drop: drop.factId, vid: drop.vid });
+            appendEvent(store, { kind: 'invalidate', factId: drop.factId, vid: drop.vid, origin: 'worker', tx });
+            appendEvent(store, { kind: 'confirm', factId: keep.factId, origin: 'worker', tx });
+            merged.push(drop.factId);
+          }
+        }
+        for (const item of (Array.isArray(plan.supersedes) ? plan.supersedes : []).slice(0, 20)) {
+          const fresh = live(item?.new);
+          const old = fresh && live(item?.old);
+          // Only a newer fact may replace an older one; pinned facts stay.
+          if (!fresh || !old || old.pinned || old.createdTx >= fresh.createdTx) continue;
+          used.add(fresh.factId); used.add(old.factId);
+          sql(store, "UPDATE mem_facts SET status = 'invalidated', updated_tx = :tx, revision = revision + 1 WHERE fact_id = :id")
+            .run({ tx, id: old.factId });
+          sql(store, `INSERT OR IGNORE INTO mem_lineage(derived_fact_id, source_fact_id, source_vid, relation)
+            VALUES (:fresh, :old, :vid, 'superseded')`).run({ fresh: fresh.factId, old: old.factId, vid: old.vid });
+          appendEvent(store, { kind: 'invalidate', factId: old.factId, vid: old.vid, origin: 'worker', tx });
+          superseded.push(old.factId);
+        }
+        for (const conflict of (Array.isArray(plan.conflicts) ? plan.conflicts : []).slice(0, 20)) {
+          const refs = Array.isArray(conflict?.ids) ? conflict.ids : [];
+          const facts = refs.map((ref) => live(ref)).filter(Boolean);
+          if (facts.length < 2) continue;
+          const note = `conflicts with ${facts.length - 1} other fact(s): ${String(conflict?.note || 'contradiction').replace(/\s+/g, ' ').slice(0, 140)}`;
+          for (const fact of facts) {
+            used.add(fact.factId);
+            if (Number(fact.row.disputed) === 1) continue;
+            sql(store, 'UPDATE mem_facts SET disputed = 1, dispute_note = :note, updated_tx = :tx WHERE fact_id = :id')
+              .run({ note, tx, id: fact.factId });
+            appendEvent(store, { kind: 'dispute', factId: fact.factId, vid: fact.vid, origin: 'worker', tx });
+            disputed.push(fact.factId);
+          }
+        }
+        // Stale input means the plan was about an older state: look again next time.
+        if (!stale.length) markReconciled();
+        return { merged, superseded, disputed, stale, rejected };
+      }
+    },
     promote_demote: {
       async prepare() { return {}; },
       commit(job, _prepared, { tx, at }) {
@@ -433,9 +587,12 @@ export function createMemoryWorker(store, {
       if (!handler) throw new Error(`unknown job kind ${job.kind}`);
       const prepared = await handler.prepare(job);
       const result = writeTx(store, 'worker', (ctx) => {
-        const state = sql(store, 'SELECT status FROM mem_jobs WHERE job_id = :id').get({ id: job.job_id });
+        const state = sql(store, 'SELECT status, lease_until_ms FROM mem_jobs WHERE job_id = :id').get({ id: job.job_id });
         // A delete may have cancelled this job while prepare was running.
         if (state?.status !== 'running') return { skipped: state?.status || 'missing' };
+        // A slow prepare outlived its lease and another run re-claimed the
+        // job: that run owns the commit now.
+        if (Number(state.lease_until_ms) !== Number(job.leaseUntil)) return { skipped: 'lease_lost' };
         const out = handler.commit(job, prepared, ctx);
         sql(store, "UPDATE mem_jobs SET status = 'done', finished_tx = :tx, lease_until_ms = NULL, last_error = '' WHERE job_id = :id")
           .run({ tx: ctx.tx, id: job.job_id });

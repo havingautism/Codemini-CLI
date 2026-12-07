@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, recordMemoryUse, resolveMemoryEngine } from './index.js';
 import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snapshot.js';
-import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
+import { buildExtractionMessages, buildReconcileMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
 import { contentHash } from './text.js';
 import { redactSecretValues } from '../memory-policy.js';
 
@@ -162,7 +162,7 @@ export function kickMemoryWorker(engine, { delayMs = 0 } = {}) {
 }
 
 function llmCaller(config, complete) {
-  return async (messages) => {
+  return async (messages, { maxTokens } = {}) => {
     const { resolveAuxiliaryModel } = await import('../model-settings.js');
     const call = complete || (await import('../provider/index.js')).createChatCompletion;
     const result = await call({
@@ -172,7 +172,8 @@ function llmCaller(config, complete) {
       ...resolveAuxiliaryModel(config),
       messages,
       temperature: 0,
-      timeoutMs: 30000
+      timeoutMs: 30000,
+      ...(maxTokens ? { maxTokens } : {})
     });
     const { parseModelJsonObject } = await import('../model-json.js');
     return parseModelJsonObject(result?.text || '');
@@ -190,7 +191,16 @@ export function createLlmWorkerHooks({ config, complete, projectDir = '' } = {})
   const reviewer = config?.memory?.sqlite?.llm_reflection === true
     ? async (row) => (await ask(buildReflectionMessages(row)))?.verdict || null
     : null;
-  return { extractor, reviewer };
+  // Dream reconciliation: one bounded call per scope per maintenance interval,
+  // and none when nothing changed. Opt out with memory.sqlite.llm_reconcile: false.
+  const reconciler = config?.memory?.sqlite?.llm_reconcile === false
+    ? null
+    : async ({ scope, facts }) => {
+      const parsed = await ask(buildReconcileMessages({ scope, facts }), { maxTokens: 800 });
+      if (!parsed) throw new Error('reconciler returned invalid JSON');
+      return parsed;
+    };
+  return { extractor, reviewer, reconciler };
 }
 
 /**
