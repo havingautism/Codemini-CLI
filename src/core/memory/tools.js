@@ -3,7 +3,8 @@
 // tombstones and the current version are checked on the latest state.
 // Definitions are static strings so the tool block stays prompt-cache stable.
 
-import { classifyScope } from './admission.js';
+import path from 'node:path';
+import { classifyScope, placeUserScoped } from './admission.js';
 import { getRuntimeMemoryEngine, kickMemoryWorker } from './runtime.js';
 import { recordMemoryUse } from './writer.js';
 
@@ -112,7 +113,7 @@ export function buildSqliteMemoryTools({ config, workspaceRoot }) {
     },
     save_memory: async (args = {}) => {
       const current = engine();
-      const content = String(args.content || '');
+      let content = String(args.content || '');
       if (args.replaces) {
         // A change is a new version of the same fact (bitemporal history), not delete + add.
         const existing = current.access.read(String(args.replaces), { includeCandidates: true });
@@ -122,9 +123,14 @@ export function buildSqliteMemoryTools({ config, workspaceRoot }) {
         kickMemoryWorker(current);
         return { ok: true, fact_id: updated.factId, version: updated.version, replaced: true, scope: existing.scope?.type };
       }
-      const classified = ['user', 'project'].includes(args.scope)
-        ? { scope: args.scope, pending: false }
-        : classifyScope({ content, summary: args.summary });
+      // User scope must hold project-independent text (repo clauses dropped);
+      // a statement that is really about this repo goes to project, pending.
+      const placed = placeUserScoped({ content, projectNames: [path.basename(path.resolve(workspaceRoot || process.cwd()))],
+        classified: ['user', 'project'].includes(args.scope)
+          ? { scope: args.scope, pending: false, reason: 'explicit' }
+          : classifyScope({ content, summary: args.summary }) });
+      content = placed.content;
+      const classified = placed;
       const scope = current.scopes[classified.scope] || current.scopes.user;
       const category = ['preference', 'decision', 'domain', 'experience'].includes(args.kind) ? args.kind : 'preference';
       const saved = current.writer.save({

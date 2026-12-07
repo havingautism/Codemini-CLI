@@ -24,10 +24,71 @@ const PROJECT_SIGNALS = [
 ];
 
 const USER_SIGNALS = [
+  /\bthe user\b.*\b(?:prefers?|likes?|wants?|usually|always|never|hates?|uses?)\b|\bpersonally\b|\bin (?:their|my) own (?:code|projects?)\b/i,
   /\b(?:i|i'm|i am|my|me)\b.*\b(?:prefer|like|want|usually|always|never|hate|use)\b/i,
   /\b(?:call me|my name|reply in|respond in|answer in|timezone|in general|across projects|everywhere)\b/i,
   /(?:我喜欢|我习惯|我偏好|我希望|我一般|我通常|我不喜欢|叫我|用中文|用英文|回复风格|所有项目|任何项目|通用)/
 ];
+
+const REPO_REF = /\b(?:this|the current|current|our|that|the) (?:repo|repository|project|codebase|workspace|monorepo)(?:'s)?\b|\b(?:in|inside|within|outside|for) (?:the )?repo(?:sitory)?\b|\brepo conventions?\b|\bhere\b|(?:这个|本|当前|此|该)(?:仓库|项目|代码库)|这里/i;
+const CLAUSE_JOINER = /,\s*(?=(?:while|but|whereas|except|unless|though|although|and|so|which|where)\b)|，/i;
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function repoRefTest(projectNames = []) {
+  const names = projectNames.map((name) => String(name || '').trim()).filter((name) => name.length >= 3);
+  const named = names.length ? new RegExp(`(?:^|[^\\w-])(?:${names.map(escapeRegExp).join('|')})(?:$|[^\\w-])`, 'i') : null;
+  return (text) => REPO_REF.test(text) || Boolean(named?.test(text));
+}
+
+/**
+ * User scope means "true in every project". A personal statement that carries
+ * a clause about the current repo ("... (outside this repo's 2-space
+ * convention)") read as local advice in another repo and flipped the answer
+ * there (DeepSeek e2e scenario 3). Drop such clauses; if nothing personal is
+ * left, the statement is about the repo and does not belong in user scope.
+ * @returns {{ content: string, changed: boolean, repoBound: boolean }}
+ */
+export function normalizeUserScopeContent(content, { projectNames = [] } = {}) {
+  const text = normalizeMemoryText(content);
+  const hasRef = repoRefTest(projectNames);
+  if (!hasRef(text)) return { content: text, changed: false, repoBound: false };
+  const withoutParens = text.replace(/\s*[(（][^()（）]*[)）]/g, (group) => (hasRef(group) ? '' : group));
+  const sentences = withoutParens.split(/(?<=[.!?。！？;；])\s*/).map((sentence) => {
+    const end = /[.!?。！？;；]$/.test(sentence) ? sentence.slice(-1) : '';
+    const body = end ? sentence.slice(0, -1) : sentence;
+    const kept = body.split(CLAUSE_JOINER).map((part) => part.trim()).filter((part) => part && !hasRef(part));
+    return kept.length ? `${kept.join(', ')}${end}` : '';
+  }).filter(Boolean);
+  let kept = sentences.join(' ').replace(/[;；,，]\s*$/, '').replace(/\s+([.,;。])/g, '$1').trim();
+  if (kept && /[;；]$/.test(kept)) kept = `${kept.slice(0, -1)}.`;
+  if (kept && /[.!?]$/.test(text) && !/[.!?。！？]$/.test(kept)) kept = `${kept}.`;
+  if (kept.replace(/[\s.,;!?。，；！？]/g, '').length < 6 || hasRef(kept)) return { content: text, changed: false, repoBound: true };
+  return { content: kept, changed: kept !== text, repoBound: false };
+}
+
+/**
+ * Final placement of a candidate the classifier (or the caller) put in user
+ * scope or left ambiguous: normalized personal text, or project + pending.
+ */
+export function placeUserScoped({ content, classified, projectNames = [], summary = '', category = '', scopeHint = '' }) {
+  if (classified.scope === 'user' && !classified.pending) {
+    const normalized = normalizeUserScopeContent(content, { projectNames });
+    if (normalized.repoBound) return { scope: 'project', pending: true, reason: 'repo_bound_user', content };
+    return { ...classified, content: normalized.content, normalized: normalized.changed };
+  }
+  if (classified.pending) {
+    // Mixed signals often come from one repo clause in a personal statement.
+    const normalized = normalizeUserScopeContent(content, { projectNames });
+    if (normalized.changed) {
+      const again = classifyScope({ content: normalized.content, summary: '', category, scopeHint });
+      if (again.scope === 'user' && !again.pending) return { ...again, content: normalized.content, normalized: true, reason: 'normalized_user' };
+    }
+  }
+  return { ...classified, content };
+}
 
 function countSignals(text, patterns) {
   return patterns.reduce((sum, pattern) => sum + (pattern.test(text) ? 1 : 0), 0);
@@ -57,7 +118,7 @@ export function classifyScope(candidate = {}) {
  * @param {{ scopes: { user?: {type,id}, project?: {type,id} }, minChars?: number, maxChars?: number }} context
  * @returns {{ admitted: object[], rejected: { candidate: object, reason: string }[] }}
  */
-export function admitCandidates(candidates = [], { scopes = {}, minChars = 6, maxChars = 2000 } = {}) {
+export function admitCandidates(candidates = [], { scopes = {}, projectNames = [], minChars = 6, maxChars = 2000 } = {}) {
   const admitted = [];
   const rejected = [];
   for (const candidate of Array.isArray(candidates) ? candidates : []) {
@@ -69,7 +130,10 @@ export function admitCandidates(candidates = [], { scopes = {}, minChars = 6, ma
     if (content.length < minChars || content.length > maxChars || CHATTER.test(content)) { reject('low_value'); continue; }
     if (isSensitiveMemoryContent(`${summary} ${content}`)) { reject('sensitive'); continue; }
     if (META.test(content)) { reject('meta'); continue; }
-    const classified = classifyScope({ content, summary, category, scopeHint: candidate?.scopeHint });
+    const placed = placeUserScoped({ content, classified: classifyScope({ content, summary, category, scopeHint: candidate?.scopeHint }),
+      projectNames, category, scopeHint: candidate?.scopeHint });
+    const classified = placed;
+    const finalContent = placed.content;
     const scope = scopes[classified.scope];
     if (!scope) { reject(`no_${classified.scope}_scope`); continue; }
     const evidence = (Array.isArray(candidate?.evidence) ? candidate.evidence : [])
@@ -90,8 +154,10 @@ export function admitCandidates(candidates = [], { scopes = {}, minChars = 6, ma
       scope: { type: scope.type, id: String(scope.id) },
       scopePending: classified.pending,
       scopeReason: classified.reason,
-      content,
-      summary,
+      content: finalContent,
+      summary: scope.type === 'user' && summary
+        ? (normalizeUserScopeContent(summary, { projectNames }).repoBound ? '' : normalizeUserScopeContent(summary, { projectNames }).content)
+        : summary,
       epistemic,
       confidence,
       evidence,

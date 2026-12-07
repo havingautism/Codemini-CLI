@@ -335,3 +335,16 @@ test('use signal: memory_read and fact ids cited in a reply bump hit_count; unkn
   assert.equal(hits[a.fact_id], 1);
   assert.equal(hits[b.fact_id], 1);
 });
+
+test('save_memory to the user scope stores a project-independent statement', async (t) => {
+  const { project } = await withHome(t);
+  const tools = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
+  const saved = await tools.handlers.save_memory({ scope: 'user', kind: 'preference',
+    content: "The user personally prefers 4-space indentation in their own code (outside this repo's 2-space convention)." });
+  assert.equal(saved.scope, 'user');
+  const read = await tools.handlers.memory_read({ fact_id: saved.fact_id });
+  assert.equal(read.item.content, 'The user personally prefers 4-space indentation in their own code.');
+  const bound = await tools.handlers.save_memory({ scope: 'user', kind: 'preference', content: 'The user wants this repo to use tabs.' });
+  assert.equal(bound.scope, 'project');
+  assert.equal(bound.pending_scope, true);
+});

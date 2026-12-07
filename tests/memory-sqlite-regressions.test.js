@@ -278,3 +278,29 @@ test('decay follows actual use: a cited L0 fact stays, an unused one is demoted;
   assert.equal(layer(unused.factId), 'L1', 'never used for 400 days: demoted');
   assert.equal(layer(popular.factId), 'L0', 'used 3 times recently: promoted without confirmations');
 });
+
+test('user-scope writes drop repo-relative clauses; repo-bound statements go to project (pending)', async () => {
+  const { admitCandidates } = await import('../src/core/memory/admission.js');
+  const ev = [{ kind: 'user_message', ref: 's#0' }];
+  const admit = (content, scopeHint = 'user') => {
+    const { admitted } = admitCandidates([{ category: 'preference', content, epistemic: 'fact', confidence: 0.9, scopeHint, evidence: ev }],
+      { scopes: { user: USER, project: PROJECT }, projectNames: ['repo-alpha'] });
+    return admitted[0];
+  };
+  const cases = [
+    ["The user personally prefers 4-space indentation in their own code (outside this repo's 2-space convention).", 'The user personally prefers 4-space indentation in their own code.'],
+    ['The user prefers 4-space indentation in personal code; in repo-alpha, follow the 2-space convention instead.', 'The user prefers 4-space indentation in personal code.'],
+    ['The user prefers 4-space indentation in their own code, while repo-alpha uses 2-space indentation.', 'The user prefers 4-space indentation in their own code.'],
+    ['我个人喜欢4空格缩进（本仓库用2空格）', '我个人喜欢4空格缩进'],
+    ['The user prefers concise answers.', 'The user prefers concise answers.']
+  ];
+  for (const [input, expected] of cases) {
+    const item = admit(input);
+    assert.equal(item.scope.type, 'user', input);
+    assert.equal(item.scopePending, false, input);
+    assert.equal(item.content, expected);
+  }
+  const bound = admit('The user wants this repo to use tabs.');
+  assert.equal(bound.scope.type, 'project');
+  assert.equal(bound.scopePending, true);
+});

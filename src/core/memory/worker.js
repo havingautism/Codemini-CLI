@@ -202,7 +202,7 @@ export function createMemoryWorker(store, {
    * scope per candidate; a scope that does not grant cross_session use is
    * simply not offered.
    */
-  function enqueueExtraction({ sessionId, scopes = {}, records }) {
+  function enqueueExtraction({ sessionId, scopes = {}, records, projectNames = [] }) {
     return writeTx(store, 'worker', ({ tx }) => {
       const offered = {};
       for (const name of ['user', 'project']) {
@@ -210,7 +210,7 @@ export function createMemoryWorker(store, {
       }
       if (!Object.keys(offered).length) return { queued: false, reason: 'not_authorized' };
       const key = `extract:${sessionId}:${contentHash(JSON.stringify(records || []))}`;
-      const queued = enqueue(store, { kind: 'extract', dedupeKey: key, payload: { sessionId, scopes: offered, records }, origin: 'worker', tx });
+      const queued = enqueue(store, { kind: 'extract', dedupeKey: key, payload: { sessionId, scopes: offered, records, projectNames }, origin: 'worker', tx });
       return { queued: queued > 0, dedupeKey: key };
     });
   }

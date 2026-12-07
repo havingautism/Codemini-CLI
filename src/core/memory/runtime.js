@@ -4,6 +4,7 @@
 // memory content except the per-session frozen L0 snapshot, which is
 // re-validated against the latest state every turn (planSnapshotRefresh).
 
+import path from 'node:path';
 import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, recordMemoryUse, resolveMemoryEngine } from './index.js';
 import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snapshot.js';
 import { buildExtractionMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
@@ -231,7 +232,8 @@ export async function reviewSessionIntoSqlite({ session, messages, config, compl
   const fresh = records.filter((record) => record.index >= reviewed);
   if (!fresh.length) return { ok: true, sessionId: session.id, stored, queued: false, jobs: 0 };
   const window = records.filter((record) => record.index >= Math.max(0, reviewed - 2));
-  const queued = engine.worker.enqueueExtraction({ sessionId: session.id, scopes: engine.scopes, records: window });
+  const queued = engine.worker.enqueueExtraction({ sessionId: session.id, scopes: engine.scopes, records: window,
+    projectNames: [path.basename(path.resolve(root))] });
   if (queued.queued || queued.dedupeKey) {
     engine.store.db.prepare('INSERT OR REPLACE INTO mem_meta(key, value) VALUES (?, ?)').run(cursorKey, String(records.length));
   }
