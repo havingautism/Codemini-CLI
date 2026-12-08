@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { APPEARANCE_KEY, DEFAULT_APPEARANCE, normalizeAppearance, readAppearance, applyAppearance, initializeAppearance } from '../codemini-web/client/src/lib/ui-appearance.js';
+import { APPEARANCE_KEY, DEFAULT_APPEARANCE, normalizeAppearance, readAppearance, applyAppearance, initializeAppearance, getReduceStreamingMotion, subscribeToStreamingMotion } from '../codemini-web/client/src/lib/ui-appearance.js';
 import { APPEARANCE_PALETTES, getAppearancePalette } from '../codemini-web/client/src/lib/appearance-palettes.js';
 
 function storageOf(initial = {}) {
@@ -33,22 +33,23 @@ test('palette body, secondary text and links remain readable on both reading sur
 test('new installations default to neutral sans; invalid choices normalize independently', () => {
   assert.deepEqual(readAppearance(storageOf()), DEFAULT_APPEARANCE);
   assert.deepEqual(normalizeAppearance({mode:'dark', style:'invalid', palette:'warm', font:'serif'}), {
-    mode:'dark', palette:'warm', font:'serif',
+    mode:'dark', palette:'warm', font:'serif', reduceStreamingMotion:false,
   });
   assert.deepEqual(normalizeAppearance(null), DEFAULT_APPEARANCE);
+  assert.equal(normalizeAppearance({ reduceStreamingMotion: 'true' }).reduceStreamingMotion, false);
 });
 
 test('every palette can be combined with every reading font, without a style setting', () => {
   for (const palette of APPEARANCE_PALETTES) {
     for (const font of ['sans', 'serif', 'system']) {
-      assert.deepEqual(normalizeAppearance({mode:'light', style:'conversation', palette:palette.id, font}), {mode:'light', palette:palette.id, font});
+      assert.deepEqual(normalizeAppearance({mode:'light', style:'conversation', palette:palette.id, font}), {mode:'light', palette:palette.id, font, reduceStreamingMotion:false});
     }
   }
 });
 
 test('legacy mode and palette survive reload and corrupted appearance JSON', () => {
   const storage = storageOf({[APPEARANCE_KEY]:'broken', 'codemini-theme':'dark', 'codemini-theme-palette':'catppuccin'});
-  assert.deepEqual(readAppearance(storage), {mode:'dark', palette:'catppuccin', font:'sans'});
+  assert.deepEqual(readAppearance(storage), {mode:'dark', palette:'catppuccin', font:'sans', reduceStreamingMotion:false});
 });
 
 test('saved choices restore; sidebar mode and system changes preserve fonts and colors', t => {
@@ -60,7 +61,10 @@ test('saved choices restore; sidebar mode and system changes preserve fonts and 
   const colors = new Map();
   globalThis.document = {documentElement:{dataset:{},style:{setProperty:(key,value)=>colors.set(key,value)}}};
   globalThis.window = {matchMedia:()=>media, addEventListener:(key,fn)=>listeners.set(key,fn), removeEventListener:key=>listeners.delete(key)};
-  const selected = {mode:'auto', font:'serif', palette:'tokyonight'};
+  const streamingMotionChanges = [];
+  const unsubscribe = subscribeToStreamingMotion(() => streamingMotionChanges.push(getReduceStreamingMotion()));
+  t.after(unsubscribe);
+  const selected = {mode:'auto', font:'serif', palette:'tokyonight', reduceStreamingMotion:true};
   applyAppearance(selected);
   assert.deepEqual(readAppearance(), selected);
   const cleanup = initializeAppearance();
@@ -78,6 +82,10 @@ test('saved choices restore; sidebar mode and system changes preserve fonts and 
   localStorage.setItem(APPEARANCE_KEY, JSON.stringify({...selected,font:'system'}));
   listeners.get('storage')({key:APPEARANCE_KEY});
   assert.equal(document.documentElement.dataset.chatFont,'system');
+  assert.deepEqual(streamingMotionChanges, [true]);
+  localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ ...selected, reduceStreamingMotion: false }));
+  listeners.get('storage')({ key: APPEARANCE_KEY });
+  assert.deepEqual(streamingMotionChanges, [true, false]);
   cleanup();
   assert.equal(listeners.size,0);
 });

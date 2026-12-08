@@ -1,9 +1,10 @@
-import { Component, useMemo, useRef } from 'react';
+import { Component, useMemo, useRef, useSyncExternalStore } from 'react';
 import { CodeBlockCopyButton, defaultComponents, Streamdown } from 'streamdown';
 import { mermaid } from '@streamdown/mermaid';
 import { cn } from '@/lib/utils';
 import { ArrowSquareOut, Check, Copy, Download, X } from '@/lib/icons';
 import { createCodePlugin } from '@/lib/shiki-plugin';
+import { getReduceStreamingMotion, subscribeToStreamingMotion } from '@/lib/ui-appearance.js';
 import {
   collectMessageImages,
   extractInlineImagesFromMarkdown,
@@ -25,17 +26,8 @@ import { t } from '../../i18n/index.js';
 
 const codePlugin = createCodePlugin();
 const streamdownPlugins = { code: codePlugin, mermaid };
+const skipStreamingMotionSubscription = () => () => {};
 
-const streamingTextAnimation = {
-  animation: 'fadeIn',
-  duration: 150,
-  easing: 'ease-out',
-  sep: 'word',
-  stagger: 55,
-  maxBacklogMs: 80,
-};
-
-const streamingCjkAnimation = { ...streamingTextAnimation, sep: 'char', stagger: 12 };
 const streamdownIcons = {
   CheckIcon: Check,
   CopyIcon: Copy,
@@ -191,15 +183,11 @@ function MarkdownStreamdown({
     }),
     [inlineImageStartIndex, useGallery, sourceChips],
   );
-  const animation = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(content)
-    ? streamingCjkAnimation
-    : streamingTextAnimation;
-
   return (
     <Streamdown
       mode={mode}
       isAnimating={streaming}
-      animated={streaming ? animation : false}
+      caret={streaming ? 'block' : undefined}
       parseIncompleteMarkdown
       plugins={streamdownPlugins}
       controls={streamdownControls}
@@ -249,11 +237,17 @@ function MarkdownImageGallery({ images = [], startIndex = 0 }) {
 function StreamdownRendererBody({
   content,
   streaming,
+  animate,
   className,
   inlineEmbeds,
   useGallery,
   sourceChips,
 }) {
+  const wantsMotion = streaming && animate;
+  const reduceMotion = useSyncExternalStore(
+    wantsMotion ? subscribeToStreamingMotion : skipStreamingMotionSubscription,
+    getReduceStreamingMotion,
+  );
   const mode = streaming ? 'streaming' : 'static';
   const parts = streaming
     ? [{ type: 'markdown', text: content }]
@@ -265,7 +259,7 @@ function StreamdownRendererBody({
   if (!hasRichParts) {
     return (
       <StreamdownErrorBoundary fallbackText={content} resetKey={mode}>
-        <div className={cn('msg-body', streaming && 'streaming-cursor', className)}>
+        <div className={cn('msg-body', streaming && 'streaming-cursor', wantsMotion && !reduceMotion && 'streaming-motion', className)}>
           <MarkdownStreamdown
             content={content}
             mode={mode}
@@ -319,7 +313,7 @@ function StreamdownRendererBody({
   );
 }
 
-export function StreamdownRenderer({ text, streaming, className, inlineEmbeds = true, sourceChips = false }) {
+export function StreamdownRenderer({ text, streaming, animate = true, className, inlineEmbeds = true, sourceChips = false }) {
   const rawContent = typeof text === 'string' ? text : String(text || '');
   const content = normalizeMarkdownForDisplay(rawContent, {
     linkFallback: t('markdownLinkFallback'),
@@ -348,6 +342,7 @@ export function StreamdownRenderer({ text, streaming, className, inlineEmbeds = 
     <StreamdownRendererBody
       content={content}
       streaming={streaming}
+      animate={animate}
       className={className}
       inlineEmbeds={inlineEmbeds}
       useGallery={useGallery}

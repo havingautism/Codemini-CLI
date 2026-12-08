@@ -1,4 +1,4 @@
-import { Suspense, lazy, useRef, useEffect, useState, useMemo, useCallback } from "react";
+import { Suspense, createContext, lazy, memo, use, useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { GitBranch } from "@/lib/icons";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -13,6 +13,7 @@ import {
 import { cn } from "@/lib/utils";
 import { hasConversationContent, isSupersededWaitingResponse } from "@/lib/chat-empty-state.js";
 import { getActiveMessageIndex } from "@/lib/chat-navigation.js";
+import { reuseChatMessageRows } from "@/lib/chat-message-rows.js";
 import { t } from "../../i18n/index.js";
 import { useGitWorkspace } from "@/hooks/use-git-workspace.js";
 import { HomeEmptyVisual } from "./HomeEmptyVisual.jsx";
@@ -24,6 +25,12 @@ const MessageBubble = lazy(() =>
     default: module.MessageBubble,
   })),
 );
+const LatestMessageContext = createContext(null);
+
+function TranscriptMessage({ latest, message, ...props }) {
+  const latestMessage = latest ? use(LatestMessageContext) : null;
+  return <MessageBubble message={latestMessage?.id === message.id ? latestMessage : message} {...props} />;
+}
 
 function truncate(text, max = 36) {
   const s = String(text || "")
@@ -226,7 +233,7 @@ function GitWorkspaceHint() {
   );
 }
 
-function ChatPanelContent({
+const ChatPanelContent = memo(function ChatPanelContent({
   messages,
   projectCwd,
   skills = [],
@@ -248,7 +255,7 @@ function ChatPanelContent({
     () => hasConversationContent(messages),
     [messages],
   );
-  const retryableMessageId = useMemo(() => latestRetryableMessageId(messages), [messages]);
+  const retryableMessageId = useMemo(() => busy ? null : latestRetryableMessageId(messages), [busy, messages]);
 
   const userMessages = useMemo(
     () =>
@@ -433,6 +440,28 @@ function ChatPanelContent({
     };
   }, [anchorId, messagesLoading, onTargetMessageHandled, pendingScrollTargetId, scrollToMessage]);
 
+  const messageRows = useMemo(() => messages.map((msg, index) => {
+    if (isSupersededWaitingResponse(messages, index)) return null;
+    return (
+      <MessageScrollerItem
+        key={msg.id}
+        disableVirtualization={msg.id === anchorId}
+        data-msg-scroll-id={msg.id}
+        data-scroll-anchor-id={msg.id}
+      >
+        <TranscriptMessage
+          latest={index === messages.length - 1}
+          message={msg}
+          retrievedMemories={retrievedMemoriesByReplyId.get(msg.id)}
+          onRetry={onRetryMessage}
+          dockTodo={Boolean(dockedTodoMessageId) && msg.id === dockedTodoMessageId}
+          turnActive={busy}
+          retryAllowed={!busy && msg.id === retryableMessageId}
+        />
+      </MessageScrollerItem>
+    );
+  }), [messages, anchorId, retrievedMemoriesByReplyId, onRetryMessage, dockedTodoMessageId, busy, retryableMessageId]);
+
   return (
     <div className="flex-1 relative overflow-hidden">
       {messagesLoading && !hasConversation && (
@@ -466,26 +495,7 @@ function ChatPanelContent({
           <MessageScrollerContent className="gap-0 py-[32px_0_24px]">
             <div className="w-[calc(100%_-_32px)] max-w-[var(--conversation-width)] sm:w-[calc(100%_-_64px)] mx-auto">
               <Suspense fallback={null}>
-                {messages.map((msg, index) => {
-                  if (isSupersededWaitingResponse(messages, index)) return null;
-                  return (
-                    <MessageScrollerItem
-                      key={msg.id}
-                      disableVirtualization={msg.id === anchorId}
-                      data-msg-scroll-id={msg.id}
-                      data-scroll-anchor-id={msg.id}
-                    >
-                      <MessageBubble
-                        message={msg}
-                        retrievedMemories={retrievedMemoriesByReplyId.get(msg.id)}
-                        onRetry={onRetryMessage}
-                        dockTodo={Boolean(dockedTodoMessageId) && msg.id === dockedTodoMessageId}
-                        turnActive={busy}
-                        retryAllowed={!busy && msg.id === retryableMessageId}
-                      />
-                    </MessageScrollerItem>
-                  );
-                })}
+                {messageRows}
               </Suspense>
             </div>
           </MessageScrollerContent>
@@ -499,13 +509,19 @@ function ChatPanelContent({
       />
     </div>
   );
-}
+});
 
-export function ChatPanel(props) {
+export function ChatPanel({ messages, busy, ...props }) {
+  const [previousRows, setPreviousRows] = useState(messages);
+  const rows = reuseChatMessageRows(previousRows, messages, busy);
+  if (rows !== previousRows) setPreviousRows(rows);
+
   const hasScrollTarget = Boolean(String(props.targetMessageId || "").trim());
   return (
-    <MessageScrollerProvider initialFollowEnd={!hasScrollTarget}>
-      <ChatPanelContent {...props} />
-    </MessageScrollerProvider>
+    <LatestMessageContext.Provider value={messages.at(-1)}>
+      <MessageScrollerProvider initialFollowEnd={!hasScrollTarget}>
+        <ChatPanelContent {...props} messages={rows} busy={busy} />
+      </MessageScrollerProvider>
+    </LatestMessageContext.Provider>
   );
 }

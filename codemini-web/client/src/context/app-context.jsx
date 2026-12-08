@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1090,6 +1091,17 @@ export function AppProvider({ children }) {
   const activityTimersRef = useRef(new Map());
   const sseRef = useRef(null);
   const sseBatcherRef = useRef(null);
+  const reasoningPaintRef = useRef(null);
+  useLayoutEffect(() => {
+    const paint = reasoningPaintRef.current;
+    if (!paint || paint.scheduled) return;
+    paint.scheduled = true;
+    // The reasoning DOM has committed. Give the browser one paint before
+    // releasing subsequent reply text or tool cards to React.
+    paint.frame = requestAnimationFrame(() => {
+      paint.frame = requestAnimationFrame(paint.release);
+    });
+  }, [state]);
   const reconnectRef = useRef(null);
   const operationWaitersRef = useRef(new Map());
   const earlyOperationResultsRef = useRef(new Map());
@@ -2998,7 +3010,33 @@ export function AppProvider({ children }) {
   const connectSSE = useCallback(() => {
     if (sseRef.current) sseRef.current.close();
     sseBatcherRef.current?.dispose();
-    const batcher = createStreamEventBatcher({ handleEvent });
+    const batcher = createStreamEventBatcher({
+      handleEvent,
+      waitForReasoningPaint(sessionId, release) {
+        if (sessionId !== stateRef.current.currentSessionId || document.hidden) {
+          release();
+          return undefined;
+        }
+        const paint = { scheduled: false, frame: 0, release: null };
+        const releaseWhenHidden = () => {
+          if (document.hidden) paint.release();
+        };
+        const cancel = () => {
+          if (reasoningPaintRef.current === paint) reasoningPaintRef.current = null;
+          cancelAnimationFrame(paint.frame);
+          document.removeEventListener("visibilitychange", releaseWhenHidden);
+        };
+        paint.release = () => {
+          cancel();
+          release();
+        };
+        reasoningPaintRef.current = paint;
+        document.addEventListener("visibilitychange", releaseWhenHidden);
+        // Request a commit even if the last reasoning delta was already applied.
+        rawSetState((previous) => ({ ...previous }));
+        return cancel;
+      },
+    });
     sseBatcherRef.current = batcher;
     const es = new EventSource("/api/events");
     es.onmessage = (e) => {
@@ -3688,6 +3726,7 @@ export function AppProvider({ children }) {
             continueInPlace,
           });
         } catch {}
+        sseBatcherRef.current?.flush();
         planRunPendingRef.current = false;
         activeMsgRef.current = null;
         const sessionId = stateRef.current.currentSessionId;
@@ -3765,6 +3804,7 @@ export function AppProvider({ children }) {
       abortSession: async (sessionId) => {
         if (!sessionId) return;
         await abortSessionIds([sessionId], api.abortRequest);
+        sseBatcherRef.current?.flush();
         setState((prev) => ({
           ...prev,
           sessionRuntimeById: {
@@ -3789,6 +3829,7 @@ export function AppProvider({ children }) {
           api.abortRequest,
           { allowPartial: true },
         );
+        sseBatcherRef.current?.flush();
         setState((prev) => {
           const sessionRuntimeById = { ...prev.sessionRuntimeById };
           for (const sessionId of result.succeeded) {

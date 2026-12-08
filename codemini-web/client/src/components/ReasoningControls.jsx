@@ -24,7 +24,7 @@ import {
   normalizeReasoningEnabled,
 } from "@/lib/reasoning-controls.js";
 import * as api from "@/hooks/use-api";
-import { useApp } from "@/context/app-context.jsx";
+import { useAppActions } from "@/context/app-context.jsx";
 
 const INPUT_PILL_CLASS =
   "codemini-input-pill border-0 bg-transparent text-(--text-secondary) h-7 rounded-md inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer text-[11px] sm:text-[12px] whitespace-nowrap transition-colors hover:bg-transparent hover:text-(--text-primary) data-[state=open]:bg-transparent data-[state=open]:text-(--text-primary)";
@@ -380,7 +380,7 @@ async function persistReasoningConfig({ enabled, auto, effort }) {
 }
 
 export function ReasoningQuickControl({ enabled, auto = false, effort, disabled = false }) {
-  const { actions } = useApp();
+  const actions = useAppActions();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   // Optimistic values so the controls don't flash while config persists.

@@ -385,6 +385,7 @@ function Shell() {
   const openMemory = useCallback(() => actions.setMemoryOpen(true), [actions]);
   const openScrapbook = useCallback(() => actions.switchView("scrapbook"), [actions]);
   const openResearch = useCallback(() => actions.openResearchHome(), [actions]);
+  const openScheduledTasks = useCallback(() => actions.switchView("scheduled-tasks"), [actions]);
   const openSouls = useCallback(() => actions.setSoulsOpen(true), [actions]);
   const retryMessage = useCallback((messageId) => actions.retryMessage(messageId), [actions]);
   const openAbout = useCallback(() => actions.setAboutOpen(true), [actions]);
@@ -489,7 +490,7 @@ function Shell() {
         onOpenMemory={openMemory}
         onOpenScrapbook={openScrapbook}
         onOpenResearch={openResearch}
-        onOpenScheduledTasks={() => actions.switchView("scheduled-tasks")}
+        onOpenScheduledTasks={openScheduledTasks}
         onOpenSouls={openSouls}
         onOpenAbout={openAbout}
         gitBatch={state.gitBatch}
@@ -902,6 +903,9 @@ function Shell() {
                 projectCwd={state.projectCwd}
                 projectDirs={sidebarProjectDirs}
                 hasConversation={hasConversation}
+                pendingQueueItems={state.pendingQueues?.[state.currentSessionId]}
+                pendingScrapbookContext={state.pendingScrapbookContext}
+                soulsRevision={state.soulsRevision}
               />
 
               {/* Meta row */}

@@ -297,7 +297,8 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
         <div className="codemini-disclosure-body codemini-thinking-body">
           <StreamdownRenderer
             text={segment.text}
-            streaming={segment.isStreaming}
+            streaming={streaming}
+            animate={false}
             className="msg-process-thought-body text-[13px] leading-5"
             inlineEmbeds={false}
           />
@@ -2256,12 +2257,10 @@ export const MessageBubble = memo(function MessageBubble({
   const ts = timestamp ? formatTimestamp(timestamp) : "";
 
   const renderGroups = useMemo(() => {
-    // When no turn is running, a leftover streaming text segment belongs to a
-    // dead stream: drop its streaming flag so the empty-body loader (rendered
-    // by StreamdownRenderer for streaming-but-empty text) and the blinking
-    // cursor stop instead of spinning forever.
+    // A stopped or restored turn can still contain streaming flags. Settle them
+    // so the reply stops animating and any buffered thinking remains readable.
     const groups = buildRenderGroups(segments || []).map((group) =>
-      group.type === "text" && group.isStreaming && !turnActive
+      (group.type === "text" || group.type === "thinking") && group.isStreaming && !turnActive
         ? { ...group, isStreaming: false }
         : group,
     );

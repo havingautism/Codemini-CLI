@@ -1701,6 +1701,8 @@ export const en = {
   appearancePaletteHelp: "Each card shows its light and dark colors. Combine any palette with any font.",
   appearanceFont: "Reading font",
   appearanceFontHelp: "Applies to welcome headings and assistant replies. Menus, the composer, and code keep their own fonts.",
+  appearanceReduceStreamingMotion: "Reduce streaming animations",
+  appearanceReduceStreamingMotionHelp: "Skip paragraph and caret transitions on slower devices.",
   appearanceSans: "Clean sans-serif",
   appearanceSerif: "Bookish serif",
   appearanceSystemFont: "System font",

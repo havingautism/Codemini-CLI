@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { getLocale, t } from "../../i18n/index.js";
 import { DOCUMENT_ACCEPT } from "../../../shared/document-formats.js";
 import * as api from "@/hooks/use-api";
-import { useApp } from "@/context/app-context.jsx";
+import { useAppActions } from "@/context/app-context.jsx";
 import { WindowsSandboxSetup } from "@/components/settings/WindowsSandboxSetup.jsx";
 import { useComposerDraft } from "@/hooks/use-composer-draft.js";
 import { splitWorkspaceFilePath } from "@/lib/composer-drafts.js";
@@ -261,7 +261,7 @@ function ModeSelector({
   crewDirtyCount = 0,
   disabled = false,
 }) {
-  const { actions } = useApp();
+  const actions = useAppActions();
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [crewError, setCrewError] = useState("");
@@ -556,8 +556,8 @@ function AccessShuttle({
   );
 }
 
-function SoulQuickSwitch({ disabled = false, mode = "normal" }) {
-  const { state, actions } = useApp();
+function SoulQuickSwitch({ disabled = false, mode = "normal", soulsRevision }) {
+  const actions = useAppActions();
   const [souls, setSouls] = useState([]);
   const [active, setActive] = useState("");
   const [open, setOpen] = useState(false);
@@ -581,10 +581,10 @@ function SoulQuickSwitch({ disabled = false, mode = "normal" }) {
   }, [loadSouls]);
 
   useEffect(() => {
-    if (state.soulsRevision > 0) {
+    if (soulsRevision > 0) {
       loadSouls();
     }
-  }, [state.soulsRevision, loadSouls]);
+  }, [soulsRevision, loadSouls]);
 
   const handleActivate = async (soul) => {
     if (disabled || !soul?.name) return;
@@ -1091,8 +1091,11 @@ export function InputBar({
   projectCwd,
   projectDirs = EMPTY_PROJECT_DIRS,
   hasConversation = false,
+  pendingQueueItems = [],
+  pendingScrapbookContext,
+  soulsRevision,
 }) {
-  const { state, actions } = useApp();
+  const actions = useAppActions();
   const {
     draft,
     setValue, setAttachments, setReferencedFiles, setSelectedSkills, setScrapbookContext,
@@ -1126,8 +1129,6 @@ export function InputBar({
   const mentionCursorRef = useRef(0);
 
   const rs = runtimeState || {};
-  const pendingQueueItems =
-    state?.pendingQueues?.[state?.currentSessionId] || [];
   const mode = rs.mode || "normal";
   const approvalMode = rs.approvalMode || "auto";
   const approvalUiEnabled = rs.approvalUiEnabled !== false;
@@ -1209,7 +1210,6 @@ export function InputBar({
   }, [externalHistory]);
 
   useEffect(() => {
-    const pendingScrapbookContext = state?.pendingScrapbookContext || null;
     if (!pendingScrapbookContext?.attachment) return;
     setScrapbookContext({
       entryId: pendingScrapbookContext.entryId,
@@ -1217,7 +1217,7 @@ export function InputBar({
       modelText: pendingScrapbookContext.modelText || "",
     });
     actions.clearPendingScrapbookContext?.();
-  }, [actions, state?.pendingScrapbookContext]);
+  }, [actions, pendingScrapbookContext, setScrapbookContext]);
 
   useEffect(() => {
     if (!inputLocked || actionSubmitting) return;
@@ -1632,7 +1632,7 @@ export function InputBar({
         defaultSkillNames={defaultSkillNames}
         mode={mode}
         hasConversation={hasConversation}
-        sessionId={state?.currentSessionId || ""}
+        sessionId={sessionId}
         slashMode={paletteSlashMode}
         mentionMode={paletteMentionMode}
         onClose={() => {
@@ -2126,7 +2126,7 @@ export function InputBar({
               />
             ) : null}
 
-            <SoulQuickSwitch disabled={inputLocked} mode={mode} />
+            <SoulQuickSwitch disabled={inputLocked} mode={mode} soulsRevision={soulsRevision} />
           </div>
           <div className="flex items-end gap-1.5 ml-auto shrink-0">
             {/* <button type="button" className="border-0 bg-transparent text-(--text-muted) w-auto px-2 h-[30px] rounded-lg inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer text-[12px] whitespace-nowrap hover:bg-(--bg-hover) hover:text-(--text-primary)" title="模型">

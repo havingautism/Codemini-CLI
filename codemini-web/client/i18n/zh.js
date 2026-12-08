@@ -1666,6 +1666,8 @@ export const zh = {
   appearancePaletteHelp: "每张卡片展示浅色与深色搭配，可与任意字体组合。",
   appearanceFont: "正文字体",
   appearanceFontHelp: "用于首页标题和助手回答；菜单、输入框与代码保持各自的字体。",
+  appearanceReduceStreamingMotion: "减少流式动画",
+  appearanceReduceStreamingMotionHelp: "关闭新段落和光标的过渡效果，适合低配置设备。",
   appearanceSans: "清爽无衬线",
   appearanceSerif: "书卷衬线",
   appearanceSystemFont: "系统字体",
