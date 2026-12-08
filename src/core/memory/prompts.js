@@ -45,7 +45,8 @@ Respond with JSON only: {"verdict":"verify|keep|reject","reason":"short"}`;
 export const RECONCILE_SYSTEM_PROMPT = `You reconcile the stored memories of one scope (a person's preferences or one project's facts).
 Each line is [ref] (category, layer[, disputed]) content. Find only clear cases:
 - merges: two or more memories that say the same thing. "keep" is the ref to keep, "drop" the refs it absorbs,
-  "content" an optional single sentence combining them (only facts stated in the merged memories, nothing new).
+  "content" an optional single sentence combining them (only facts stated in the merged memories, nothing new;
+  keep each memory's own language and key phrases verbatim, e.g. keep a Chinese phrase in Chinese, so search in either language still finds it).
 - supersedes: a memory made obsolete by a newer one about the same thing ("old" -> "new"; higher ref numbers are not newer, judge by content).
 - conflicts: memories that contradict each other and neither clearly replaces the other; "note" says what conflicts.
 Never merge memories that merely share a topic. When unsure, leave it out. Empty arrays are a fine answer.

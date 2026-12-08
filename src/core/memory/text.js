@@ -42,6 +42,16 @@ export function toSearchText(value) {
   return [...words(text), ...cjkBigrams(text)].join(' ');
 }
 
+/**
+ * Query-side only, so no reindex: the index has no stemmer, so "validated" never
+ * matched "validation". A long plain-Latin word also prefix-matches its stem.
+ */
+function latinStem(word) {
+  if (word.length < 6 || !/^[a-z]+$/.test(word)) return '';
+  const stem = word.replace(/(ations?|ings?|ments?|ions?|ness|ers?|ed|es|ly|s|e)$/, '');
+  return stem.length >= 4 && stem !== word ? stem : '';
+}
+
 /** Query-side: OR of quoted tokens; CJK words become bigrams, single CJK chars prefix-match. */
 export function toFtsQuery(value) {
   const text = normalizeMemoryText(value).toLowerCase();
@@ -53,6 +63,8 @@ export function toFtsQuery(value) {
       for (const gram of grams) tokens.add(Array.from(gram).length === 1 ? `"${gram}"*` : `"${gram}"`);
     } else {
       tokens.add(`"${word.replace(/"/g, '""')}"`);
+      const stem = latinStem(word);
+      if (stem) tokens.add(`"${stem}"*`);
     }
   }
   return [...tokens].join(' OR ');
