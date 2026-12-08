@@ -53,7 +53,6 @@ const TUI_COMMANDS = [
   { name: 'compact', description: 'compact', action: 'compact' },
   { name: 'dream', description: 'dream', action: 'dream' },
   { name: 'reflect', description: 'reflect', action: 'reflect' },
-  { name: 'inbox', description: 'inbox', action: 'inbox' },
   { name: 'coding', description: 'codingMode', mode: 'coding' },
   { name: 'daily', description: 'dailyMode', mode: 'daily' },
   { name: 'tools', description: 'tools', local: 'tools' },

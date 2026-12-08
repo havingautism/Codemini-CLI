@@ -2,7 +2,6 @@ export const CHAT_ACTIONS = Object.freeze({
   COMPACT: 'compact',
   DREAM: 'dream',
   CAPTURE: 'capture',
-  INBOX: 'inbox',
   REFLECT: 'reflect',
   SPEC_PLAN_AND_EXECUTE: 'spec.plan-and-execute',
   SPEC_EXECUTE: 'spec.execute',

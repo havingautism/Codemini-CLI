@@ -1079,7 +1079,7 @@ test('slash commands share one catalog with skills', () => {
     getAvailableSkills: () => [{ name: 'review', description: 'Review changes' }]
   }, createTuiCopy('zh'));
   assert.deepEqual(commands.map(({ value }) => value), [
-    'compact', 'dream', 'reflect', 'inbox', 'coding', 'daily', 'tools', 'history', 'help', 'review'
+    'compact', 'dream', 'reflect', 'coding', 'daily', 'tools', 'history', 'help', 'review'
   ]);
   assert.equal(commands.find(({ value }) => value === 'tools').description, '展开或折叠过程详情');
   assert.match(commands.find(({ value }) => value === 'tools').label, /^工具/);

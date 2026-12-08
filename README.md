@@ -212,14 +212,13 @@ Useful Web UI flags include `--port`, `--project`, `--session`, `--model`, `--no
 
 | Command | Purpose |
 | --- | --- |
-| `/inbox` | Review pending memory evidence. |
-| `/dream` | Consolidate useful evidence into durable memory. |
+| `/dream` | Run the memory worker's Dream stages now: reconcile duplicates and conflicts, promote and demote facts. |
 | `/reflect` | Convert a successful workflow into a reviewable skill. |
 | `/compact` | Compress the current conversation context. |
 
-TUI slash commands include `/coding`, `/daily`, `/tools`, `/history`, and `/help`. The Web UI also exposes memory actions (Dream, Compact, Capture, Reflect) in the input bar, and a Memory panel with Inbox and Library tabs.
+TUI slash commands include `/coding`, `/daily`, `/tools`, `/history`, and `/help`. The Web UI also exposes memory actions (Dream, Compact, Capture, Reflect) in the input bar, and a Memory panel that lists, searches and deletes facts.
 
-The inbox is temporary by design. Dream promotes useful evidence; Reflect turns a repeatable workflow into an explicit tool that can be inspected and reused.
+The SQLite memory engine has no inbox: session review writes facts straight to the database. Reflect turns a repeatable workflow into an explicit tool that can be inspected and reused.
 
 ### Project Index & Graph
 
@@ -435,12 +434,11 @@ Web UI 包含并发会话、文件浏览与预览、Git 变更、真实 PTY 终�
 
 | 命令 | 用途 |
 | --- | --- |
-| `/inbox` | 查看待整理的记忆证据。 |
-| `/dream` | 将有用证据整理成长期记忆。 |
+| `/dream` | 立即运行记忆后台的 Dream 阶段：合并重复与冲突、晋升与降级事实。 |
 | `/reflect` | 将成功工作流转化为可审阅的 Skill。 |
 | `/compact` | 压缩当前会话上下文。 |
 
-TUI 斜杠命令还包括 `/coding`、`/daily`、`/tools`、`/history` 与 `/help`。Web UI 在输入栏也提供记忆动作（Dream、Compact、Capture、Reflect），并设有带 Inbox 与 Library 标签的 Memory 面板。
+TUI 斜杠命令还包括 `/coding`、`/daily`、`/tools`、`/history` 与 `/help`。Web UI 在输入栏也提供记忆动作（Dream、Compact、Capture、Reflect），并设有可列出、搜索和删除事实的 Memory 面板。
 
 Inbox 被设计为临时区域。Dream 负责晋升有价值的证据；Reflect 将可重复的工作流变成可检查、可复用的明确工具。
 

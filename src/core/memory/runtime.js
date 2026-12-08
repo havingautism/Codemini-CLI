@@ -157,6 +157,38 @@ export function kickMemoryWorker(engine, { delayMs = 0 } = {}) {
   return state.promise;
 }
 
+/**
+ * Manual Dream (chat action `dream`, TUI /dream, Web "Dream"): run the worker's
+ * Dream stages now and report what they did, in the shape the Dream dialog
+ * already shows (promotions / rejections / archives / maintenance). There is no
+ * inbox to screen: new facts arrive through extract jobs. A manual run asks for
+ * a fresh reconciliation, so the once-per-interval guard is cleared first.
+ */
+export async function runSqliteDream({ config, workspaceRoot, complete } = {}) {
+  const base = { ok: true, dryRun: false, timestamp: new Date().toISOString(), candidatesGenerated: 0,
+    promotions: [], rejections: [], archives: [], maintenance: [], jobs: {} };
+  const engine = config?.memory?.enabled === false ? null : getRuntimeMemoryEngine({ config, workspaceRoot, complete });
+  if (!engine) return { ...base, skipped: true, reason: 'disabled', message: 'Memory is off.' };
+  engine.store.db.prepare("DELETE FROM mem_meta WHERE key LIKE 'reconciled:%'").run();
+  const results = (await kickMemoryWorker(engine)) || [];
+  for (const entry of results) {
+    base.jobs[entry.job] = (base.jobs[entry.job] || 0) + 1;
+    const out = entry.result || {};
+    const list = (value) => (Array.isArray(value) ? value : []);
+    if (!entry.ok) base.maintenance.push({ kind: entry.job, error: entry.error });
+    if (entry.job === 'extract') base.candidatesGenerated += list(out.written).length;
+    for (const id of list(out.promoted)) base.promotions.push({ factId: id, action: 'promoted to L0' });
+    if (entry.job === 'reflect' && out.verdict === 'verify') base.promotions.push({ jobId: entry.jobId, action: 'verified' });
+    if (entry.job === 'reflect' && out.verdict === 'reject') base.rejections.push({ jobId: entry.jobId, reason: 'rejected by reflection' });
+    for (const id of list(out.merged)) base.archives.push({ factId: id, reason: 'merged duplicate' });
+    for (const id of list(out.superseded)) base.archives.push({ factId: id, reason: 'superseded by a newer fact' });
+    for (const id of list(out.demoted)) base.maintenance.push({ kind: 'demoted', factId: id });
+    for (const id of list(out.disputed)) base.maintenance.push({ kind: 'disputed', factId: id });
+  }
+  base.message = `Dream ran ${results.length} job(s): ${base.promotions.length} promoted, ${base.rejections.length} filtered, ${base.archives.length} archived, ${base.maintenance.length} maintained.`;
+  return base;
+}
+
 function llmCaller(config, complete) {
   return async (messages, { maxTokens } = {}) => {
     const { resolveAuxiliaryModel } = await import('../model-settings.js');

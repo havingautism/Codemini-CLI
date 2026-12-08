@@ -131,9 +131,9 @@ import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
 import { isMemoryEnabled } from './memory-prompt.js';
-import { composeSqliteCoreSnapshot, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
+import { composeSqliteCoreSnapshot, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, runSqliteDream, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
-import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
+import { captureToInbox, commitForkMemoryCandidates } from './memory-store.js';
 import {
   classifyMemoryRoute,
   isSensitiveMemoryContent,
@@ -158,7 +158,6 @@ import {
   listSubAgentHandoffs,
   saveSubAgentHandoff,
 } from './subagent-handoff-store.js';
-import { runDreamConsolidation } from './dream-consolidate.js';
 import {
   beginSessionMemoryActivity,
   scheduleMemoryReviewBacklog,
@@ -9435,14 +9434,7 @@ export async function createChatRuntime({
         source: 'chat-action',
         projectDir: root
       }),
-      [CHAT_ACTIONS.INBOX]: async () => listInbox(),
-      [CHAT_ACTIONS.DREAM]: async () => runDreamConsolidation({
-        dryRun: payload.dryRun === true,
-        scope: payload.scope || null,
-        workspaceRoot: root,
-        config,
-        writeAudit: true
-      }),
+      [CHAT_ACTIONS.DREAM]: async () => runSqliteDream({ config, workspaceRoot: root }),
       [CHAT_ACTIONS.SPEC_REJECT]: async () => {
         currentSession.specState = null;
         if (currentSession.planState?.status === 'pending_spec_approval') currentSession.planState = null;
