@@ -41,3 +41,9 @@ test('retrieval: an inflected question ("validated") finds the stored "validatio
   const prompt = buildReconcileMessages({ scope: { type: 'user' }, facts: [] })[0].content;
   assert.match(prompt, /own language and key phrases verbatim/);
 });
+
+test('system-prompt memory guide tells the model a this-project memory beats a personal one', async () => {
+  const { SQLITE_MEMORY_GUIDE } = await import('../src/core/memory/runtime.js');
+  assert.match(SQLITE_MEMORY_GUIDE, /\(this project\) memory and a \(personal\) memory disagree, follow the project one/);
+  assert.equal(SQLITE_MEMORY_GUIDE, SQLITE_MEMORY_GUIDE.trim(), 'stable bytes: no trailing whitespace');
+});

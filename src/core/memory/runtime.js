@@ -21,7 +21,7 @@ export function getRuntimeMemoryEngine({ config, workspaceRoot, complete } = {})
     ...createLlmWorkerHooks({ config, complete, projectDir: workspaceRoot }) });
 }
 
-export const SQLITE_MEMORY_GUIDE = 'Memory: <core_memory> lists pinned facts by id. Use memory_search / memory_read for anything else and cite fact ids; session_search finds raw past-session evidence. Use save_memory only for explicit lasting preferences or stable project conventions; never secrets. When the user asks you to forget something, call forget_memory with its fact id.';
+export const SQLITE_MEMORY_GUIDE = 'Memory: <core_memory> lists pinned facts by id. Use memory_search / memory_read for anything else and cite fact ids; session_search finds raw past-session evidence. When a (this project) memory and a (personal) memory disagree, follow the project one for work in this project. Use save_memory only for explicit lasting preferences or stable project conventions; never secrets. When the user asks you to forget something, call forget_memory with its fact id.';
 
 const migrationRuns = new Map();
 
