@@ -88,3 +88,17 @@ test('manual Dream is a no-op when memory is disabled', async (t) => {
   assert.equal(report.skipped, true);
   assert.deepEqual(report.archives, []);
 });
+
+test('manual Dream keeps a headless process alive until the worker finishes', async (t) => {
+  const { project } = await withHome(t);
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    const { runSqliteDream } = await import(${JSON.stringify(new URL('../src/core/memory/runtime.js', import.meta.url).href)});
+    const report = await runSqliteDream({ config: { memory: { enabled: true, sqlite: { auto_migrate: false } } }, workspaceRoot: ${JSON.stringify(project)},
+      complete: async () => ({ text: '{"candidates":[],"merges":[],"supersedes":[],"conflicts":[]}' }) });
+    console.log(JSON.stringify({ ok: report.ok }));`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script],
+    { env: { ...process.env, CODEMINI_GLOBAL_DIR: process.env.CODEMINI_GLOBAL_DIR }, encoding: 'utf8', timeout: 20000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /"ok":true/);
+});

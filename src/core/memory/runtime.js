@@ -133,7 +133,7 @@ export function recordSqliteMemoryCitations({ config, workspaceRoot, text }) {
 const draining = new WeakMap();
 
 /** Run the worker in the background, single-flight per database. Never awaited by a turn. */
-export function kickMemoryWorker(engine, { delayMs = 0 } = {}) {
+export function kickMemoryWorker(engine, { delayMs = 0, keepAlive = false } = {}) {
   if (!engine) return null;
   const store = engine.store;
   const current = draining.get(store);
@@ -151,7 +151,7 @@ export function kickMemoryWorker(engine, { delayMs = 0 } = {}) {
       draining.delete(store);
       resolve(results);
     }, delayMs);
-    timer.unref?.();
+    if (!keepAlive) timer.unref?.();
   });
   draining.set(store, state);
   return state.promise;
@@ -170,7 +170,7 @@ export async function runSqliteDream({ config, workspaceRoot, complete } = {}) {
   const engine = config?.memory?.enabled === false ? null : getRuntimeMemoryEngine({ config, workspaceRoot, complete });
   if (!engine) return { ...base, skipped: true, reason: 'disabled', message: 'Memory is off.' };
   engine.store.db.prepare("DELETE FROM mem_meta WHERE key LIKE 'reconciled:%'").run();
-  const results = (await kickMemoryWorker(engine)) || [];
+  const results = (await kickMemoryWorker(engine, { keepAlive: true })) || [];
   for (const entry of results) {
     base.jobs[entry.job] = (base.jobs[entry.job] || 0) + 1;
     const out = entry.result || {};
