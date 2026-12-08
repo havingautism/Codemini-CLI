@@ -332,10 +332,6 @@ export function buildSettingsFields() {
       help: t("harnessEnabledHelp"),
     },
     {
-      tab: "decision", path: "harness.distillation.memory_enabled", control: "switch",
-      label: t("distillationMemory"), help: t("distillationMemoryHelp"),
-    },
-    {
       tab: "decision", path: "harness.distillation.skill_enabled", control: "switch",
       label: t("distillationSkill"), help: t("distillationSkillHelp"),
     },

@@ -4,7 +4,7 @@ import { createChatCompletion } from './provider/index.js';
 import { resolveAuxiliaryModel } from './model-settings.js';
 import { listSessions, loadSession } from './session-store.js';
 import { isFeishuSessionInSqlite } from './session-sqlite-store.js';
-import { captureToInbox, listMemories, listInbox } from './memory-store.js';
+import { listMemories, listInbox } from './memory-store.js';
 import { createDistillationJudge } from './harness/distillation.js';
 import {
   assertSafeMemoryContent,
@@ -14,16 +14,9 @@ import {
   normalizeMemoryText,
   buildDreamPromotionGraphBlock
 } from './memory-policy.js';
-import {
-  claimSessionMemoryReview,
-  completeSessionMemoryReview,
-  failSessionMemoryReview
-} from './memory-review-store.js';
 import { appendStructuredOutputLanguageRule } from './reply-language.js';
 import { parseModelJsonObject } from './model-json.js';
-import { isSqliteMemory, reviewSessionIntoSqlite } from './memory/runtime.js';
-
-export const SESSION_MEMORY_REVIEWER_VERSION = 1;
+import { reviewSessionIntoSqlite } from './memory/runtime.js';
 
 const REVIEW_SYSTEM_PROMPT = `You review a completed coding-assistant conversation for durable memory candidates.
 
@@ -76,10 +69,6 @@ function visibleConversationMessages(session) {
       ).slice(0, message.role === 'tool' ? 800 : 2400)
     }))
     .filter((message) => message.content);
-}
-
-function conversationHash(messages) {
-  return sha256(JSON.stringify(messages.map((message) => [message.role, message.content])));
 }
 
 function compactConversation(messages, maxChars) {
@@ -224,66 +213,7 @@ export async function reviewSessionMemory({ sessionId, config }) {
   const session = await loadSession(sessionId);
   const messages = visibleConversationMessages(session);
   if (messages.length < 2) return { skipped: true, reason: 'insufficient-conversation' };
-  // memory.engine = sqlite: L2 session records + one extraction job; the
-  // worker's admission gate decides scope and status. Idempotent per message.
-  if (isSqliteMemory(config)) return reviewSessionIntoSqlite({ session, messages, config });
-  // A changed decision policy must not reuse an earlier review's completion marker.
-  const contentHash = config?.harness?.distillation?.memory_enabled === true ? sha256(JSON.stringify({ conversation: conversationHash(messages),
-    distillation: config?.harness?.distillation || {}, enabled: config?.harness?.enabled,
-    provider: config?.harness?.provider, rollout: config?.harness?.rollout,
-    model: config?.harness?.providers?.[config?.harness?.provider]?.model,
-    endpoint: config?.harness?.providers?.[config?.harness?.provider]?.base_url,
-    hasKey: Boolean(config?.harness?.providers?.[config?.harness?.provider]?.api_key),
-  })) : conversationHash(messages);
-  const reviewerVersion = SESSION_MEMORY_REVIEWER_VERSION;
-  const leaseMs = Math.max(30000, Number(config?.memory?.background_review?.lease_ms || 120000));
-  const claim = await claimSessionMemoryReview({ sessionId, contentHash, reviewerVersion, leaseMs });
-  if (!claim.claimed) return { skipped: true, reason: claim.reason };
-
-  try {
-    const maxInputChars = Math.max(2000, Number(config?.memory?.background_review?.max_input_chars || 12000));
-    const candidates = await evaluateSessionMemory({ session, messages, config, maxInputChars });
-    let captured = 0;
-    for (const candidate of candidates) {
-      const idempotencyKey = `${sessionId}:${reviewerVersion}:${contentHash}:${candidate.semanticKey}`;
-      const entry = await captureToInbox({
-        scope: candidate.scope,
-        type: candidate.kind,
-        family: candidate.family,
-        summary: candidate.summary,
-        details: candidate.content,
-        source: 'session-review',
-        tags: ['session-review', candidate.decisionState].filter(Boolean),
-        semanticKey: candidate.semanticKey,
-        idempotencyKey,
-        evidence: {
-          sessionId,
-          reviewerVersion,
-          contentHash,
-          evidenceRoles: candidate.evidenceRoles,
-          evidenceMessageIndices: candidate.evidenceIndices,
-          decisionState: candidate.decisionState,
-          durableScore: candidate.durableScore,
-          confidence: candidate.confidence,
-          reason: candidate.reason,
-          ...(candidate.distillation ? { distillation: candidate.distillation } : {})
-        },
-        projectDir: session.projectDir || ''
-      });
-      if (!entry?.duplicate) captured += 1;
-    }
-    await completeSessionMemoryReview({
-      sessionId,
-      contentHash,
-      reviewerVersion,
-      reviewedMessageCount: messages.length,
-      candidateCount: captured
-    });
-    return { ok: true, sessionId, candidateCount: captured };
-  } catch (error) {
-    await failSessionMemoryReview({ sessionId, contentHash, reviewerVersion, error });
-    throw error;
-  }
+  return reviewSessionIntoSqlite({ session, messages, config });
 }
 
 function enqueueReview(sessionId, config, isCurrent = () => true) {

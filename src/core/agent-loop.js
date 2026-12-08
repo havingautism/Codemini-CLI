@@ -1,9 +1,6 @@
 import path from 'node:path';
 import { trimInline as _trimInline } from './string-utils.js';
-import { captureToInbox, listInbox } from './memory-store.js';
-import { createExperienceTracker } from './memory-experience-tracker.js';
-import { retrieveMemories, renderRecoveryMemory, buildFailureMemoryQuery, compactMemoryHit, budgetRecoveryMemoryItems } from './memory-retriever.js';
-import { isVerificationCommand, resolveMemoryEngine, shouldSkipFailureRecall } from './memory-policy.js';
+import { listInbox } from './memory-store.js';
 import {
   isRoutineProjectCommand,
   isLowRiskCommandApproval,
@@ -225,100 +222,6 @@ function compactToolResult(result, toolName, args, maxChars = 12000) {
 
   // Fallback: clip with reduced limit
   return clipToolResult(obj, Math.min(maxChars, 4000));
-}
-
-// ─── Auto-capture tool errors to dream loop inbox ────────────────────
-
-const DREAM_AUTO_CAPTURE_TOOLS = new Set([
-  'edit', 'create', 'write', 'apply_patch', 'run', 'delete'
-]);
-
-const DREAM_AUTO_CAPTURE_COOLDOWN_MS = 60_000;
-const lastAutoCaptureByTool = new Map();
-
-function isAutoCaptureEnabled(config = {}) {
-  return resolveMemoryEngine(config) === 'legacy'
-    && config?.memory?.enabled !== false && config?.memory?.experience?.legacy_error_capture === true;
-}
-
-function shouldAutoCaptureError(toolName, message) {
-  if (!DREAM_AUTO_CAPTURE_TOOLS.has(toolName)) return false;
-  const now = Date.now();
-  const lastTime = lastAutoCaptureByTool.get(toolName) || 0;
-  if (now - lastTime < DREAM_AUTO_CAPTURE_COOLDOWN_MS) return false;
-  const noisePatterns = [
-    /file already exists/i,
-    /no such file/i,
-    /not found$/i,
-    /already exists$/i,
-    /cancelled/i,
-    /aborted/i,
-    /blocked by (?:safe mode|policy|dangerous command)/i,
-    /exit 127/i,
-    /command not found/i,
-    /permission denied/i,
-    /args\?\s/i,
-    /path.*outside workspace/i,
-    /escapes workspace/i
-  ];
-  if (noisePatterns.some((p) => p.test(message))) return false;
-  lastAutoCaptureByTool.set(toolName, now);
-  return true;
-}
-
-async function captureToolFailure(toolName, message, args, config = {}) {
-  if (!isAutoCaptureEnabled(config)) return;
-  const summary = `[${toolName}] ${String(message).slice(0, 120)}`;
-  const details = args
-    ? `Tool: ${toolName}\nError: ${message}\nArgs: ${JSON.stringify(args).slice(0, 300)}`
-    : `Tool: ${toolName}\nError: ${message}`;
-  await captureToInbox({
-    scope: 'project',
-    type: 'lesson',
-    summary,
-    details,
-    source: 'auto-capture'
-  });
-}
-
-async function attachRecoveryMemory(content, { toolName, args, error, config, workspaceRoot, experienceTracker, onEvent }) {
-  if (resolveMemoryEngine(config) !== 'legacy'
-      || config?.memory?.enabled === false || config?.memory?.retrieval?.enabled === false) return content;
-  if (shouldSkipFailureRecall(error)) return content;
-  const query = buildFailureMemoryQuery({ tool: toolName, args, error });
-  const hits = await retrieveMemories({
-    query,
-    family: ['coding'],
-    workspaceRoot,
-    config,
-    mode: 'failure'
-  }).catch(() => []);
-  if (!hits.length) return content;
-  const visibleHits = budgetRecoveryMemoryItems(hits, config?.memory?.recovery?.max_tokens ?? 500);
-  if (!visibleHits.length) return content;
-  experienceTracker?.noteRecovery(visibleHits);
-  if (typeof onEvent === 'function') {
-    onEvent({
-      type: 'memory:retrieved',
-      mode: 'failure',
-      tool: toolName,
-      query,
-      retrieved: visibleHits.map(compactMemoryHit),
-      startedAt: new Date().toISOString()
-    });
-  }
-  return `${renderRecoveryMemory(visibleHits)}\n\n${content}`;
-}
-
-function shouldAutoCaptureRunFailure(message) {
-  const value = String(message || '').trim();
-  if (!value) return false;
-  if (/blocked by (?:safe mode|policy|dangerous command)/i.test(value)) return false;
-  const now = Date.now();
-  const lastTime = lastAutoCaptureByTool.get('run') || 0;
-  if (now - lastTime < DREAM_AUTO_CAPTURE_COOLDOWN_MS) return false;
-  lastAutoCaptureByTool.set('run', now);
-  return true;
 }
 
 function resolveRunToolFailure(toolName, toolResult) {
@@ -723,14 +626,6 @@ export async function runAgentLoop({
   generateSummary = null,
   onCompaction = null,
 }) {
-  const experienceTracker = resolveMemoryEngine(config) === 'legacy'
-    && config?.memory?.enabled !== false && config?.memory?.experience?.enabled !== false
-    ? createExperienceTracker({ sessionId, workspaceRoot, config })
-    : null;
-  const settleLoop = async (payload) => {
-    if (experienceTracker) await experienceTracker.flush().catch(() => {});
-    return payload;
-  };
   const toolRuntime = providedToolRuntime || createToolRuntime({
     toolRegistry: providedToolRegistry,
     definitions: toolDefinitions,
@@ -907,7 +802,7 @@ export async function runAgentLoop({
       const text = 'Step limit reached. Continue in a new turn to resume.';
       if (onEvent) onEvent({ type: 'checkpoint', step, reason: 'max_steps' });
       await fireStopHooks(text);
-      return settleLoop({ text, messages, steps: step, checkpoint: true, stopReason: 'max_steps' });
+      return { text, messages, steps: step, checkpoint: true, stopReason: 'max_steps' };
     }
     step += 1;
     // 检查是否已被用户中止
@@ -1057,7 +952,7 @@ export async function runAgentLoop({
       emitStepEnd('incomplete');
       if (++incompleteRetries > retryLimit) {
         if (pendingCompaction) onEvent?.({ type: 'compact:skipped' });
-        return settleLoop({ text: 'Completion retry limit reached.', messages, steps: step, checkpoint: true, stopReason: 'incomplete_retries' });
+        return { text: 'Completion retry limit reached.', messages, steps: step, checkpoint: true, stopReason: 'incomplete_retries' };
       }
       continue;
     }
@@ -1157,7 +1052,7 @@ export async function runAgentLoop({
       }
       void maybeRunAutoDream(step, { force: true });
       emitStepEnd('final');
-      return settleLoop({ text: finalText, messages, steps: step });
+      return { text: finalText, messages, steps: step };
     }
 
     pendingSummaryNudges = 0;
@@ -1886,14 +1781,7 @@ export async function runAgentLoop({
         if (onEvent) {
           onEvent({ type: 'tool:error', name: toolName, displayName, id: call.id, arguments: effectiveArgs, durationMs, summary });
         }
-        experienceTracker?.recordAttempt({ tool: toolName, args: effectiveArgs, result: 'failure', error: message });
-        if (!experienceTracker && isAutoCaptureEnabled(config) && shouldAutoCaptureError(toolName, message)) {
-          await captureToolFailure(toolName, message, effectiveArgs, config).catch(() => {});
-        }
-        const content = await attachRecoveryMemory(
-          clipToolResult({ error: message }, toolResultMaxChars),
-          { toolName, args: effectiveArgs, error: message, config, workspaceRoot, experienceTracker, onEvent }
-        );
+        const content = clipToolResult({ error: message }, toolResultMaxChars);
         return {
           callId: call.id,
           content,
@@ -1926,30 +1814,12 @@ export async function runAgentLoop({
             summary
           });
         }
-        if (!experienceTracker && isAutoCaptureEnabled(config) && shouldAutoCaptureRunFailure(runFailureMessage)) {
-          await captureToolFailure(toolName, runFailureMessage, effectiveArgs, config).catch(() => {});
-        }
-        experienceTracker?.recordAttempt({
-          tool: toolName,
-          args: effectiveArgs,
-          result: 'failure',
-          error: runFailureMessage
-        });
         let formatted = formatToolResult(toolResult, toolName, effectiveArgs, toolRuntime, toolResultMaxChars);
         if (!String(formatted || '').trim() || formatted === emptyToolResultMarker(toolName)) {
           formatted = runFailureMessage;
         } else if (!/^error:/im.test(formatted)) {
           formatted = `error: ${runFailureMessage}\n\n${formatted}`;
         }
-        formatted = await attachRecoveryMemory(formatted, {
-          toolName,
-          args: effectiveArgs,
-          error: runFailureMessage,
-          config,
-          workspaceRoot,
-          experienceTracker,
-          onEvent
-        });
         if (shouldPersistLargeToolResult(toolName, toolResult)) {
           formatted = await activeToolResultStore.storeResultIfNeeded(call.id, formatted, toolResult);
         }
@@ -2028,35 +1898,11 @@ export async function runAgentLoop({
         postToolContexts = formatHookContextLines(postToolUse, 'PostToolUse', toolName);
       }
 
-      if (toolResult && typeof toolResult === 'object' && toolResult.error) {
-        const errMsg = String(toolResult.error).slice(0, 120);
-        experienceTracker?.recordAttempt({ tool: toolName, args: effectiveArgs, result: 'failure', error: errMsg });
-        if (!experienceTracker && isAutoCaptureEnabled(config) && shouldAutoCaptureError(toolName, errMsg)) {
-          await captureToolFailure(toolName, errMsg, effectiveArgs, config).catch(() => {});
-        }
-      } else {
-        experienceTracker?.recordAttempt({ tool: toolName, args: effectiveArgs, result: 'success' });
-        if (typeof effectiveArgs?.command === 'string' && isVerificationCommand(effectiveArgs.command)) {
-          experienceTracker?.noteVerification({ type: 'test_exit_zero', tool: toolName });
-        }
-      }
-
       // P1b: Use per-tool formatter if available, else fallback
       let formatted = formatToolResult(toolResult, toolName, effectiveArgs, toolRuntime, toolResultMaxChars);
       const hookContexts = [...preToolContexts, ...postToolContexts].filter(Boolean);
       if (hookContexts.length > 0) {
         formatted = `${formatted}\n\n[Hook context]\n${hookContexts.join('\n')}`;
-      }
-      if (toolResult && typeof toolResult === 'object' && toolResult.error) {
-        formatted = await attachRecoveryMemory(formatted, {
-          toolName,
-          args: effectiveArgs,
-          error: toolResult.error,
-          config,
-          workspaceRoot,
-          experienceTracker,
-          onEvent
-        });
       }
 
       // A loaded deferred schema becomes visible on the next model response.
@@ -2177,14 +2023,14 @@ export async function runAgentLoop({
       void maybeRunAutoDream(step, { force: true });
       await fireStopHooks(workflowCompleteText);
       emitStepEnd('workflow');
-      return settleLoop({ text: workflowCompleteText, messages, steps: step, workflowComplete: true });
+      return { text: workflowCompleteText, messages, steps: step, workflowComplete: true };
     }
     if (doomLoopStop) {
       const stopText = doomLoopStop.reason === 'rejected'
         ? `Stopped: ${doomLoopStop.tool} was called ${doomLoopStop.repeats} times in a row with identical arguments and the repeat was not allowed.`
         : `Stopped: ${doomLoopStop.tool} kept being called with identical arguments after a repeated call was refused.`;
       emitStepEnd('doom_loop');
-      return settleLoop({ text: [lastAssistantText, stopText].filter(Boolean).join('\n\n'), messages, steps: step, doomLoop: doomLoopStop });
+      return { text: [lastAssistantText, stopText].filter(Boolean).join('\n\n'), messages, steps: step, doomLoop: doomLoopStop };
     }
     if (typeof shouldCheckpoint === 'function') {
       const checkpoint = await shouldCheckpoint({
@@ -2196,12 +2042,12 @@ export async function runAgentLoop({
         const checkpointText = lastAssistantText || '';
         if (onEvent) onEvent({ type: 'checkpoint', step });
         emitStepEnd('checkpoint');
-        return settleLoop({
+        return {
           text: checkpointText,
           messages,
           steps: step,
           checkpoint: true,
-        });
+        };
       }
     }
     emitStepEnd('tools');
@@ -2211,22 +2057,22 @@ export async function runAgentLoop({
   // 如果被用户中止，返回已有内容并标记
   if (signal?.aborted) {
     const fallback = lastAssistantText || '';
-    return settleLoop({
+    return {
       text: fallback,
       messages,
       steps: step,
       aborted: true
-    });
+    };
   }
 
   const fallback = lastAssistantText || 'Stopped before final response.';
   void maybeRunAutoDream(step, { force: true });
   await fireStopHooks(fallback);
-  return settleLoop({
+  return {
     text: fallback,
     messages,
     steps: step
-  });
+  };
 }
 
 function attachToolCallSessionMeta(assistantMessage, callId, meta = {}) {

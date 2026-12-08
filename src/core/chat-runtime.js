@@ -130,14 +130,13 @@ import { createCrewWorkerScheduler } from './crew-scheduler.js';
 import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
-import { composeMemorySnapshot, isMemoryBootstrapEnabled, isMemoryEnabled } from './memory-prompt.js';
-import { composeSqliteCoreSnapshot, isSqliteMemory, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
+import { isMemoryEnabled } from './memory-prompt.js';
+import { composeSqliteCoreSnapshot, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
 import {
   classifyMemoryRoute,
   isSensitiveMemoryContent,
-  shouldAutoCaptureUserPrompt as shouldAutoCaptureUserPromptShared,
   buildMemoryRouteHintBlock
 } from './memory-policy.js';
 import {
@@ -2911,38 +2910,6 @@ function looksLikeSuccessfulStepOutput(text = '') {
   if (acceptanceFailures.length > 0) return false;
   if (nextActionBullet && /^retry\b/i.test(nextActionBullet)) return false;
   return true;
-}
-
-async function capturePlanFailureLesson({
-  goal = '',
-  step = {},
-  stepIndex = 0,
-  totalSteps = 0,
-  config = {}
-} = {}) {
-  if (config?.memory?.enabled === false || config?.memory?.auto_capture === false || isSqliteMemory(config)) return null;
-  const role = String(step?.role || 'step').trim() || 'step';
-  const title = String(step?.title || 'plan step').trim() || 'plan step';
-  const reason = String(step?.failureReason || step?.output || 'plan step failed').trim().slice(0, 400);
-  const summary = `[plan:${role}] ${title}`.slice(0, 120);
-  const details = [
-    `Goal: ${String(goal || '').trim().slice(0, 300)}`,
-    `Step: ${stepIndex + 1}/${Math.max(totalSteps, stepIndex + 1)} [${role}] ${title}`,
-    `Failure: ${reason}`,
-    'Promote only if this is a reusable lesson; discard one-off environment noise during Dream.'
-  ].join('\n');
-  try {
-    return await captureToInbox({
-      scope: 'project',
-      type: 'lesson',
-      summary,
-      details,
-      tags: ['plan-failure', role],
-      source: 'plan-failure'
-    });
-  } catch {
-    return null;
-  }
 }
 
 const IMPLEMENTATION_EVIDENCE_ROLES = new Set(['coder', 'refactorer', 'writer']);
@@ -7403,28 +7370,12 @@ ${diffReview}`.trim();
     });
 
     if (stepRecord.failed && i < steps.length - 1) {
-      await capturePlanFailureLesson({
-        goal,
-        step: stepRecord,
-        stepIndex: i,
-        totalSteps: steps.length,
-        config
-      });
       const summarizerIndex = steps.findIndex((candidate, index) => index > i && candidate.role === 'summarizer');
       if (summarizerIndex > i) {
         i = summarizerIndex - 1;
         continue;
       }
       break;
-    }
-    if (stepRecord.failed && i >= steps.length - 1) {
-      await capturePlanFailureLesson({
-        goal,
-        step: stepRecord,
-        stepIndex: i,
-        totalSteps: steps.length,
-        config
-      });
     }
   }
 
@@ -7456,19 +7407,6 @@ ${diffReview}`.trim();
       ? 'Implementation changed files but no tester step ran.'
       : 'Implementation changed files but tester step failed or left items Not Verified.';
     summaryLines.push(`[VERIFIER] ${reason}`);
-    await capturePlanFailureLesson({
-      goal,
-      step: {
-        role: 'tester',
-        title: 'Verifier gate',
-        failed: true,
-        failureReason: reason,
-        output: reason
-      },
-      stepIndex: results.length,
-      totalSteps: steps.length,
-      config
-    });
   }
 
   if (signal?.aborted) {
@@ -8397,27 +8335,16 @@ export async function createChatRuntime({
     return value;
   };
   const getSessionMemoryBootstrap = async () => {
-    // Master switch: no L0 / bootstrap text for either engine.
     if (!isMemoryEnabled(config)) return '';
-    const sqliteMemory = isSqliteMemory(config);
-    if (!sqliteMemory && !isMemoryBootstrapEnabled(config)) return '';
-    const hasSqliteSnapshot = Array.isArray(currentSession?.memoryCoreFrozen?.facts);
-    if (sqliteMemory === hasSqliteSnapshot && typeof currentSession?.memoryBootstrapSnapshot === 'string') {
+    if (Array.isArray(currentSession?.memoryCoreFrozen?.facts)
+        && typeof currentSession?.memoryBootstrapSnapshot === 'string') {
       return currentSession.memoryBootstrapSnapshot;
     }
-    if (sqliteMemory) {
-      // L0 is frozen per session; refreshSqliteMemoryTurn() re-validates it every turn.
-      await prepareSqliteMemory({ config, workspaceRoot: root });
-      let composed = { text: '', frozen: { facts: [], digest: '' } };
-      try { composed = composeSqliteCoreSnapshot({ config, workspaceRoot: root }); } catch { /* engine unavailable */ }
-      currentSession.memoryBootstrapSnapshot = composed.text || '';
-      currentSession.memoryCoreFrozen = composed.frozen || { facts: [], digest: '' };
-      await saveSession(currentSession).catch(() => {});
-      return currentSession.memoryBootstrapSnapshot;
-    }
-    const composed = await composeMemorySnapshot({ config, workspaceRoot: root, query: '' }).catch(() => ({ text: '' }));
+    await prepareSqliteMemory({ config, workspaceRoot: root });
+    let composed = { text: '', frozen: { facts: [], digest: '' } };
+    try { composed = composeSqliteCoreSnapshot({ config, workspaceRoot: root }); } catch { /* engine unavailable */ }
     currentSession.memoryBootstrapSnapshot = composed.text || '';
-    delete currentSession.memoryCoreFrozen;
+    currentSession.memoryCoreFrozen = composed.frozen || { facts: [], digest: '' };
     await saveSession(currentSession).catch(() => {});
     return currentSession.memoryBootstrapSnapshot;
   };
@@ -8761,45 +8688,6 @@ export async function createChatRuntime({
     if (derivedTitle) titleCoordinator.emit(currentSession.id, currentSession.title);
   };
 
-  const captureCompactSummary = async ({ summary, mode, beforeTokens, afterTokens }) => {
-    // The sqlite engine learns from the session review (L2 records + extraction), not the legacy inbox.
-    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false || isSqliteMemory(config)) return null;
-    const normalizedSummary = String(summary || '').trim();
-    if (!normalizedSummary) return null;
-    const entrySummary = `Context compacted (${mode}): ${beforeTokens} -> ${afterTokens} tokens`;
-    return captureToInbox({
-      scope: 'project',
-      type: 'note',
-      summary: entrySummary,
-      details: normalizedSummary,
-      tags: ['compact', 'context-summary'],
-      source: 'auto-compact',
-      projectDir: root
-    }).catch(() => null);
-  };
-
-  const shouldAutoCaptureUserPrompt = (text) => {
-    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false || isSqliteMemory(config)) return false;
-    return shouldAutoCaptureUserPromptShared(text);
-  };
-
-  const captureUserPromptForDream = async (text) => {
-    // The background reviewer evaluates the completed exchange with evidence and
-    // replaces noisy task-prompt capture. Keep this path only as a fallback.
-    if (config?.memory?.background_review?.enabled !== false) return null;
-    if (!shouldAutoCaptureUserPrompt(text)) return null;
-    const value = String(text || '').replace(/\s+/g, ' ').trim();
-    return captureToInbox({
-      scope: 'project',
-      type: 'note',
-      summary: `User task: ${value.slice(0, 120)}`,
-      details: value,
-      tags: ['user-prompt'],
-      source: 'auto-user-prompt',
-      projectDir: root
-    }).catch(() => null);
-  };
-
   const getSkillIndexPrompt = async () => {
     const skillIndexCacheKey = `${executionMode}:${JSON.stringify(config.skills || {})}:${Array.from(commands.keys()).sort().join(',')}`;
     if (
@@ -8824,17 +8712,11 @@ export async function createChatRuntime({
     includeMemoryGuide = true,
     userQuery = '',
   } = {}) => {
-    const sqliteMemory = isSqliteMemory(config);
-    const memoryGuide = sqliteMemory
-      ? SQLITE_MEMORY_GUIDE
-      : 'Use save_memory for explicit requests to retain durable information. Coding discoveries go through session review.';
-    if (sqliteMemory) await getSessionMemoryBootstrap();
+    const memoryEnabled = isMemoryEnabled(config);
+    if (memoryEnabled) await getSessionMemoryBootstrap();
     const [skillsPrompt, recalled] = await Promise.all([
       includeSkillIndex ? getSkillIndexPrompt() : Promise.resolve(''),
-      sqliteMemory
-        ? refreshSqliteMemoryTurn(userQuery)
-        : composeMemorySnapshot({ config, workspaceRoot: root, query: userQuery, includeBootstrap: false })
-          .catch(() => ({ retrievedText: '', inject: null })),
+      memoryEnabled ? refreshSqliteMemoryTurn(userQuery) : { retrievedText: '', inject: null },
     ]);
     // Read after the refresh: a rebuild replaces the frozen L0 block.
     const memorySnapshot = await getSessionMemoryBootstrap();
@@ -8845,7 +8727,7 @@ export async function createChatRuntime({
       workspaceRoot: root,
       skillsPrompt,
       memorySnapshot,
-      extraPrompts: includeMemoryGuide && config?.memory?.enabled !== false ? [memoryGuide] : [],
+      extraPrompts: includeMemoryGuide && memoryEnabled ? [SQLITE_MEMORY_GUIDE] : [],
       soulContext: usesEngineeringRuntime(executionMode) ? 'coding' : 'daily',
     });
   };
@@ -9382,8 +9264,7 @@ export async function createChatRuntime({
       rememberExecutionMode: options?.crewWake !== true,
     });
     syncExecutionModeWithSession();
-    void captureUserPromptForDream(expandedText);
-    if (isSqliteMemory(config)) {
+    if (isMemoryEnabled(config)) {
       // Cited fact ids are the usage signal for L0 decay and promotion.
       try { recordSqliteMemoryCitations({ config, workspaceRoot: root, text: result.text }); } catch { /* best effort */ }
     }

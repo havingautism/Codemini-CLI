@@ -895,8 +895,6 @@ export const en = {
   taskDecisionSectionHelp: "Reviews tools, selects skills and context, checks completion, and records the decision trail during tasks.",
   harness: "Task Decision Assistant",
   harnessEnabled: "Enable Task Decision Assistant",
-  distillationMemory: "Memory distillation decisions",
-  distillationMemoryHelp: "With the task decision assistant and Jev/Laya configured, assess extraction value before background review, then batch-check reuse, duplication and applicability. Memory writeback switches and evidence checks still apply; candidates enter the Dream inbox.",
   distillationSkill: "Skill distillation decisions",
   distillationSkillHelp: "Assess workflow value and draft reuse, duplication and applicability in Reflect. Explicit requests and revisions always generate drafts; writing still requires draft approval. Requires the task decision assistant.",
   distillationMode: "Distillation decision mode",
@@ -1010,9 +1008,9 @@ export const en = {
   projectContextEnabled: "Project Index Context",
   projectContextEnabledHelp:
     "Loads the project AST and file index (.codemini/index.sqlite) into the model context each turn for lightweight navigation.",
-  memoryEnabled: "Memory",
+  memoryEnabled: "Enable memory",
   memoryEnabledHelp:
-    "Master switch for memory. Off: no core or bootstrap text in the prompt, no memory tools, no recall, and no background review or Dream jobs. Stored memories are kept and come back when this is turned on again.",
+    "Recall saved memories in chat and extract reusable information from sessions in the background. Turning memory off pauses these features and keeps saved memories.",
   shell: "Shell",
   defaultShell: "Default Shell",
   defaultShellHelp:

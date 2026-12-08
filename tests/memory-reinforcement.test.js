@@ -65,13 +65,9 @@ test('Dream bucket replace keeps reinforcement counts for the same fact', async 
   });
 });
 
-test('tool failure recalls coding memory after execute, not before every call', async () => {
+test('tool failures leave memory extraction to session review', async () => {
   const source = await fs.readFile(new URL('../src/core/agent-loop.js', import.meta.url), 'utf8');
-  const executeAt = source.indexOf('await toolRuntime.execute(toolName');
-  assert.ok(executeAt > 0);
-  assert.equal(source.slice(Math.max(0, executeAt - 700), executeAt).includes('retrieveMemories'), false);
-  assert.match(source, /renderRecoveryMemory/);
-  assert.match(source, /mode:\s*['"]failure['"]/);
+  assert.doesNotMatch(source, /retrieveMemories|renderRecoveryMemory|captureToolFailure/);
 });
 
 test('three confirmations promote a lesson to longterm', async () => {

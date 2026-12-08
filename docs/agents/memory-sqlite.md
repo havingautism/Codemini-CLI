@@ -1,25 +1,24 @@
 # SQLite memory engine
 
-The default engine is `sqlite`. The earlier engine also uses SQLite, with its user and global
+Codemini uses one memory engine backed by `memory.sqlite`. Older versions stored user and global
 memories in `codemini.sqlite` and project memories in `index.sqlite`. The new engine uses a
 separate `memory.sqlite` with versioned facts and automatic migration on first use per project.
-Set `memory.engine: 'legacy'` to keep using the earlier engine. Code: `src/core/memory/`.
+Codemini ignores the retired `memory.engine` field when loading settings and drops it on the next save.
+Code: `src/core/memory/`.
 Tests: `tests/memory-sqlite-engine.test.js`, `tests/memory-sqlite-runtime.test.js`, and the
 sqlite case in `tests/memory-cache-prefix.test.js`.
 
 ## Switches
 
-- `memory.enabled` (default `true`) is the master switch for **both** engines.
+- `memory.enabled` (default `true`) is the master switch.
   Set it in the Web/Desktop Context settings, or with `codemini config set memory.enabled false`.
   When it is `false`: no L0 / bootstrap text in the prompt, no per-turn recall, no memory
-  tools (`memory_search`, `memory_read`, `session_search`, `save_memory`, `forget_memory`,
-  and the legacy `list_memory` / `search_memory` / `dream_consolidate`), no worker or
+  tools (`memory_search`, `memory_read`, `session_search`, `save_memory`, `forget_memory`), no worker or
   Dream jobs, no auto-migrate, and no memory guidance in the system prompt. Existing
   data is left untouched and becomes available again when the switch is turned back on.
   An explicit `codemini memory migrate` still runs (it is not auto-migrate).
-- `memory.bootstrap.enabled` (and the older alias `memory.inject_on_session_start`)
-  only controls the **legacy** engine's session bootstrap block. It does not hide the
-  sqlite engine's L0 `<core_memory>`: sqlite manages its own core snapshot.
+- `memory.enabled` controls L0 `<core_memory>` injection. The core snapshot uses
+  `memory.bootstrap.max_tokens` for its size budget.
 - Engine-specific sqlite flags stay under `memory.sqlite.*` (`path`, `llm_reflection`,
   `llm_reconcile`, `auto_migrate`).
 
@@ -76,7 +75,6 @@ First use of a scope makes `user:local` owner and grants all four purposes once
   drains in the background. Prompts: `memory/prompts.js`. Optional LLM reflection:
   `memory.sqlite.llm_reflection`. Feishu sessions are still skipped. Legacy inbox capture
   (compact summaries, prompt capture, plan lessons, and tool-failure tracking) is off under this engine.
-  Tool-failure recovery reads from the legacy store only when that engine is selected.
 - Web, desktop, TUI, `codemini run` and `codemini feishu run` all go through these paths.
 
 ## Migration (`memory/migrate-legacy.js`)

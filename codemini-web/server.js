@@ -167,14 +167,11 @@ import {
 } from "../src/core/skill-registry.js";
 import {
   archiveEntry,
-  forgetMemory,
   listInbox,
-  listMemories,
-  searchMemories,
 } from "../src/core/memory-store.js";
 import { getMemoryMetrics } from "../src/core/memory-metrics.js";
 import { inferMemoryFamily } from "../src/core/memory-policy.js";
-import { getRuntimeMemoryEngine, prepareSqliteMemory, resolveMemoryEngine } from "../src/core/memory/runtime.js";
+import { getRuntimeMemoryEngine, prepareSqliteMemory } from "../src/core/memory/runtime.js";
 import { runDreamConsolidation } from "../src/core/dream-consolidate.js";
 import { normalizeSkillContexts } from "../src/core/skill-contexts.js";
 import {
@@ -2313,9 +2310,6 @@ function sqliteMemoryForManagement(config, workspaceRoot) {
 }
 
 async function listManagedMemories({ config, scope, query, workspaceRoot }) {
-  if (resolveMemoryEngine(config) !== "sqlite") {
-    return query ? searchMemories({ scope, query, workspaceRoot }) : listMemories({ scope, workspaceRoot });
-  }
   // Legacy global memories migrate into the personal scope.
   if (scope === "global") return [];
   await prepareSqliteMemory({ config, workspaceRoot });
@@ -4644,20 +4638,15 @@ async function main() {
               )
             : currentProjectDir;
         const config = await loadConfig();
-        if (resolveMemoryEngine(config) === "sqlite") {
-          const engine = sqliteMemoryForManagement(config, workspaceRoot);
-          const targetScope = engine.scopes[scope];
-          const fact = targetScope && engine.access.read(id, { scopes: [targetScope] });
-          if (!fact) {
-            jsonResponse(res, { error: true, message: "Memory not found" }, 404);
-            return;
-          }
-          const result = engine.writer.remove({ factId: id, reason: "memory panel" });
-          jsonResponse(res, { ok: true, scope, removed: result.deleted });
+        const engine = sqliteMemoryForManagement(config, workspaceRoot);
+        const targetScope = engine.scopes[scope];
+        const fact = targetScope && engine.access.read(id, { scopes: [targetScope] });
+        if (!fact) {
+          jsonResponse(res, { error: true, message: "Memory not found" }, 404);
           return;
         }
-        const result = await forgetMemory({ scope, id, workspaceRoot });
-        jsonResponse(res, { ok: true, scope, ...result });
+        const result = engine.writer.remove({ factId: id, reason: "memory panel" });
+        jsonResponse(res, { ok: true, scope, removed: result.deleted });
       } catch (err) {
         jsonResponse(res, { error: true, message: err.message }, 500);
       }

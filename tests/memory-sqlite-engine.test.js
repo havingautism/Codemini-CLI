@@ -22,7 +22,7 @@ import {
   renderMarkdownView,
   syncSkillsFromGit
 } from '../src/core/memory/index.js';
-import { loadConfig } from '../src/core/config-store.js';
+import { loadConfig, setConfigValue } from '../src/core/config-store.js';
 
 const OWNER = 'user:bruce';
 const USER = { type: 'user', id: 'bruce' };
@@ -444,21 +444,23 @@ test('skills: git holds versions, SQLite decides the effective one', async (t) =
   assert.match(loadEffectiveSkill(store, { repoDir: repo, name: 'release-check' }).body, /step two/);
 });
 
-test('SQLite is the default engine and an explicit legacy choice is preserved', async () => {
+test('obsolete memory engine selection is omitted on load and removed on save', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memengine-'));
   const previous = process.env.CODEMINI_GLOBAL_DIR;
   process.env.CODEMINI_GLOBAL_DIR = dir;
   try {
-    assert.equal((await loadConfig()).memory.engine, 'sqlite');
-    await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ memory: { enabled: true } }));
-    assert.equal((await loadConfig()).memory.engine, 'sqlite');
-    await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify({ memory: { engine: 'legacy' } }));
-    assert.equal((await loadConfig()).memory.engine, 'legacy');
+    const configFile = path.join(dir, 'config.json');
+    assert.equal(Object.hasOwn((await loadConfig()).memory, 'engine'), false);
+    await fs.writeFile(configFile, JSON.stringify({ memory: { engine: 'legacy', enabled: true } }));
+    assert.equal(Object.hasOwn((await loadConfig()).memory, 'engine'), false);
+    await setConfigValue('memory.enabled', false);
+    const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
+    assert.equal(Object.hasOwn(saved.memory, 'engine'), false);
+    assert.equal(saved.memory.enabled, false);
   } finally {
     if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
     else process.env.CODEMINI_GLOBAL_DIR = previous;
   }
-  assert.equal(createSqliteMemoryEngine({ config: { memory: { engine: 'legacy' } } }), null);
   const engine = createSqliteMemoryEngine({ filePath: path.join(dir, 'm.sqlite'), principal: OWNER });
   assert.ok(engine.access && engine.writer && engine.worker);
   engine.close();

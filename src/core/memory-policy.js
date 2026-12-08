@@ -27,10 +27,6 @@ export const MEMORY_KINDS = Object.freeze(['preference', 'convention', 'lesson',
 /** Orthogonal knowledge family — not a scope. */
 export const MEMORY_FAMILIES = Object.freeze(['personal', 'repo', 'coding', 'procedure']);
 
-export function resolveMemoryEngine(config = {}) {
-  return config?.memory?.engine === 'legacy' ? 'legacy' : 'sqlite';
-}
-
 const USER_PROFILE_KINDS = new Set(['preference']);
 
 /** Map legacy fine-grained kinds onto the four buckets. */

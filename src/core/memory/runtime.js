@@ -1,17 +1,14 @@
-// Runtime glue for `memory.engine: 'sqlite'`: one place the chat runtime,
-// `codemini run`, the session reviewer and the tools reach the engine.
+// Shared entry points for chat, `codemini run`, session review, and memory tools.
 // Every helper re-reads through the access layer; nothing here caches
 // memory content except the per-session frozen L0 snapshot, which is
 // re-validated against the latest state every turn (planSnapshotRefresh).
 
 import path from 'node:path';
-import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, recordMemoryUse, resolveMemoryEngine } from './index.js';
+import { createSqliteMemoryEngine, getRuntimeMemoryEngine as getBaseEngine, recordMemoryUse } from './index.js';
 import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snapshot.js';
 import { buildExtractionMessages, buildReconcileMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
 import { contentHash } from './text.js';
 import { redactSecretValues } from '../memory-policy.js';
-
-export { resolveMemoryEngine };
 
 /**
  * Engine for the current workspace with LLM worker hooks bound, so whichever
@@ -24,8 +21,6 @@ export function getRuntimeMemoryEngine({ config, workspaceRoot, complete } = {})
     ...createLlmWorkerHooks({ config, complete, projectDir: workspaceRoot }) });
 }
 
-export const isSqliteMemory = (config) => config?.memory?.enabled !== false && resolveMemoryEngine(config) === 'sqlite';
-
 export const SQLITE_MEMORY_GUIDE = 'Memory: <core_memory> lists pinned facts by id. Use memory_search / memory_read for anything else and cite fact ids; session_search finds raw past-session evidence. Use save_memory only for explicit lasting preferences or stable project conventions; never secrets. When the user asks you to forget something, call forget_memory with its fact id.';
 
 const migrationRuns = new Map();
@@ -36,10 +31,11 @@ const migrationRuns = new Map();
  * Disable with memory.sqlite.auto_migrate = false and run `codemini memory migrate`.
  */
 export async function prepareSqliteMemory({ config, workspaceRoot }) {
-  if (!isSqliteMemory(config) || config?.memory?.sqlite?.auto_migrate === false) return null;
+  if (config?.memory?.enabled === false || config?.memory?.sqlite?.auto_migrate === false) return null;
   const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
   if (!engine) return null;
-  const marker = `auto_migrated:${engine.scopes.project?.id || 'user-only'}`;
+  // Recheck stores upgraded after switching back to the retired engine.
+  const marker = `auto_migrated:single_engine:${engine.scopes.project?.id || 'user-only'}`;
   const key = `${engine.store.filePath}|${marker}`;
   if (!migrationRuns.has(key)) {
     migrationRuns.set(key, (async () => {

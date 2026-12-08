@@ -10,7 +10,7 @@ export const MEMORY_ALWAYS_ALLOW_TOOLS = [
   'search_memory',
   'forget_memory',
   'dream_consolidate',
-  // memory.engine = sqlite (read-only, access-layer gated)
+  // Access-layer reads
   'memory_search',
   'memory_read',
   'session_search'

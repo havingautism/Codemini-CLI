@@ -146,7 +146,6 @@ import { atomicWriteUtf8 } from "./atomic-write.js";
 import { evaluate, fromConfig, mergeRules } from "./permission/index.js";
 import { collectNestedInstructions } from "./project-instructions.js";
 import { isMemoryEnabled } from "./memory-prompt.js";
-import { isSqliteMemory } from "./memory/runtime.js";
 import { buildSqliteMemoryTools, LEGACY_ONLY_MEMORY_TOOLS, SQLITE_MEMORY_READ_TOOLS } from "./memory/tools.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
 const BACKGROUND_TASK_POLL_MS = 150;
@@ -7570,9 +7569,8 @@ export function getBuiltinTools({
     return Object.assign(wrapped, handler);
   };
 
-  // memory.engine = sqlite: the access-layer tools replace the legacy memory
-  // tools. Reads are direct tools; save/forget stay deferred like before.
-  if (isSqliteMemory(config)) {
+  // Register the access-layer memory tools and drop the retired definitions.
+  if (isMemoryEnabled(config)) {
     const sqliteMemory = buildSqliteMemoryTools({ config, workspaceRoot });
     for (const name of LEGACY_ONLY_MEMORY_TOOLS) {
       delete handlers[name];

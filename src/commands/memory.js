@@ -9,7 +9,7 @@ import { migrateLegacyMemoryStore } from '../core/memory/migrate-legacy.js';
 function usage() {
   console.log(`Usage:
   codemini memory migrate [--dry-run] [--project <dir>] [--backup-dir <dir>]
-    Import the legacy memory store into the SQLite engine (memory.engine = sqlite).
+    Import the legacy memory store into the SQLite engine.
     Idempotent; backs up the target database before writing.`);
 }
 
@@ -22,9 +22,8 @@ export async function handleMemory(args = []) {
   const [sub, ...rest] = args;
   if (sub !== 'migrate') { usage(); return; }
   const config = await loadConfig();
-  // Migration targets the sqlite engine even before the flag is switched on.
   // Explicit migrate still runs if memory.enabled is false (auto-migrate does not).
-  const sqliteConfig = { ...config, memory: { ...config.memory, engine: 'sqlite', enabled: true } };
+  const sqliteConfig = { ...config, memory: { ...config.memory, enabled: true } };
   const workspaceRoot = path.resolve(option(rest, '--project') || process.cwd());
   const dryRun = rest.includes('--dry-run');
   const target = path.resolve(config?.memory?.sqlite?.path || defaultMemoryDatabasePath());

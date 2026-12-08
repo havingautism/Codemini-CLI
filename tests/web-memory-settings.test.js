@@ -14,6 +14,14 @@ const { buildSettingsFields } = await import(
   '../codemini-web/client/src/lib/settings-config.js'
 );
 
+test('Context settings expose a single memory switch', () => {
+  const fields = buildSettingsFields().filter((field) =>
+    field.path?.startsWith('memory.') || field.path === 'harness.distillation.memory_enabled');
+  assert.deepEqual(fields.map(({ tab, path, control }) => ({ tab, path, control })), [
+    { tab: 'context', path: 'memory.enabled', control: 'switch' },
+  ]);
+});
+
 test('settings do not expose a Memory embedding tab or fields', async () => {
   assert.equal(SETTINGS_TABS.some((tab) => tab.id === 'memory'), false);
   const fields = buildSettingsFields();

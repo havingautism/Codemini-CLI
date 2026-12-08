@@ -1,10 +1,9 @@
-// Default SQLite memory engine. Lexical retrieval only (FTS5 + BM25); no vectors.
+// SQLite memory engine. Lexical retrieval only (FTS5 + BM25); no vectors.
 //
 // Active scopes: the local user's personal scope and the current project.
 // Retrieval defaults to [project, user]; project wins on conflict.
 
 import path from 'node:path';
-import { resolveMemoryEngine } from '../memory-policy.js';
 import { getProjectMemoryKey } from '../memory-store.js';
 import { getBaseConfigDir } from '../paths.js';
 import { createMemoryAccess, PURPOSES } from './access.js';
@@ -12,11 +11,8 @@ import { openMemoryDatabase, sql, writeTx } from './db.js';
 import { createMemoryWorker } from './worker.js';
 import { createMemoryWriter } from './writer.js';
 
-export const MEMORY_ENGINES = Object.freeze(['legacy', 'sqlite']);
 export const LOCAL_PRINCIPAL = 'user:local';
 export const LOCAL_USER_SCOPE = Object.freeze({ type: 'user', id: 'local' });
-
-export { resolveMemoryEngine };
 
 export function defaultMemoryDatabasePath() {
   return path.join(getBaseConfigDir(), 'memory', 'memory.sqlite');
@@ -45,12 +41,10 @@ export function bootstrapScope(store, writer, scope, { purposes = PURPOSES } = {
   return true;
 }
 
-/** Returns null for configurations that explicitly select the legacy engine. */
 export function createSqliteMemoryEngine({
   config = {}, filePath, store: sharedStore, principal = LOCAL_PRINCIPAL, workspaceRoot, projectAlias,
   userScope = LOCAL_USER_SCOPE, extractor, reviewer, reconciler, now, bootstrap = true
 } = {}) {
-  if (resolveMemoryEngine(config) !== 'sqlite') return null;
   const store = sharedStore || openMemoryDatabase(filePath || defaultMemoryDatabasePath(), { now });
   const project = workspaceRoot ? projectScopeFor(workspaceRoot, projectAlias ?? config?.memory?.project_alias ?? '') : null;
   const scopes = { user: userScope, ...(project ? { project } : {}) };
@@ -78,7 +72,6 @@ const runtimeStores = new Map();
  */
 export function getRuntimeMemoryEngine({ config = {}, workspaceRoot = process.cwd(), filePath } = {}) {
   if (config?.memory?.enabled === false) return null;
-  if (resolveMemoryEngine(config) !== 'sqlite') return null;
   const file = path.resolve(filePath || config?.memory?.sqlite?.path || defaultMemoryDatabasePath());
   let store = runtimeStores.get(file);
   if (!store) {

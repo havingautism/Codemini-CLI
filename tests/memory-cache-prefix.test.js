@@ -7,11 +7,17 @@ import path from 'node:path';
 
 import { createChatRuntime, toOpenAIMessages } from '../src/core/chat-runtime.js';
 import { initializeProjectIndex } from '../src/core/project-index.js';
-import { rememberMemory } from '../src/core/memory-store.js';
+import { getRuntimeMemoryEngine as memoryEngine } from '../src/core/memory/runtime.js';
+import { closeRuntimeMemoryEngines as closeMemoryEngines } from '../src/core/memory/index.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 import { createSession, loadSession } from '../src/core/session-store.js';
 import { buildDefaultSystemPrompt } from '../src/core/default-system-prompt.js';
 import { saveConfig } from '../src/core/config-store.js';
+
+function saveCoreMemory(config, workspaceRoot, content) {
+  const engine = memoryEngine({ config, workspaceRoot });
+  engine.writer.save({ scope: engine.scopes.project, layer: 'L0', content });
+}
 
 async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = false) {
   closeSqliteDatabasesForTests();
@@ -23,17 +29,25 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
     ? 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
     : JSON.stringify({ choices: [{ message: { content: 'Fixture title' } }] });
   const server = http.createServer(async (req, res) => {
+    if (req.method === 'HEAD') {
+      res.writeHead(204).end();
+      return;
+    }
     let raw = '';
     for await (const chunk of req) raw += chunk;
     bodies.push(JSON.parse(raw));
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(await respond({ body: bodies.at(-1), bodies }));
   });
-  const blockedFetchPorts = new Set([2049, 3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080]);
   do {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    if (!blockedFetchPorts.has(server.address().port)) break;
-    await new Promise((resolve) => server.close(resolve));
+    try {
+      await fetch(`http://127.0.0.1:${server.address().port}`, { method: 'HEAD' });
+      break;
+    } catch (error) {
+      await new Promise((resolve) => server.close(resolve));
+      if (error.cause?.message !== 'bad port') throw error;
+    }
   } while (true);
   try {
     const port = server.address().port;
@@ -44,7 +58,7 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
       context: { project_context_enabled: false, project_instructions_enabled: false },
       execution: { mode, approval_mode: 'auto' },
       memory: {
-        engine: 'legacy',
+        sqlite: { auto_migrate: false },
         enabled: true,
         bootstrap: { enabled: true },
         retrieval: { enabled: false },
@@ -85,6 +99,7 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
+    closeMemoryEngines();
     closeSqliteDatabasesForTests();
     if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
     else process.env.CODEMINI_GLOBAL_DIR = previous;
@@ -97,10 +112,7 @@ for (const mode of ['normal', 'code']) {
     await withRuntime(async ({ bodies, runtime, config, dir }) => {
       config.context.project_instructions_enabled = true;
       await fs.writeFile(path.join(dir, 'AGENTS.md'), 'Unique project contract fixture.');
-      await rememberMemory({
-        scope: 'project', family: 'repo', kind: 'convention',
-        content: 'Unique stable memory fixture.', workspaceRoot: dir, config,
-      });
+      saveCoreMemory(config, dir, 'Unique stable memory fixture.');
       await runtime.submitMessage({ text: 'explain this project' });
       await runtime.submitMessage({ text: 'continue explaining' });
       assert.equal(bodies.length, 2);
@@ -111,11 +123,11 @@ for (const mode of ['normal', 'code']) {
       }
       // Daily uses the Soft soul; the bundled coding Default soul is omitted.
       assert.equal(system.split('[Soul guard]').length - 1, mode === 'code' ? 0 : 1);
-      assert.match(system, /<relevant_memory>/);
+      assert.match(system, /<core_memory>/);
       assert.ok(system.indexOf('[Reply language]') < system.indexOf('Unique project contract fixture.'));
       assert.ok(system.indexOf('Unique project contract fixture.') < system.indexOf('Execution Mode:'));
-      assert.ok(system.indexOf('Execution Mode:') < system.indexOf('<relevant_memory>'));
-      assert.ok(system.trimEnd().endsWith('</relevant_memory>'));
+      assert.ok(system.indexOf('Execution Mode:') < system.lastIndexOf('<core_memory>'));
+      assert.ok(system.trimEnd().endsWith('</core_memory>'));
       if (mode === 'code') assert.match(system, /Implementation quality:/);
       else assert.doesNotMatch(system, /Implementation quality:|coding approach/);
     }, mode, false, true);
@@ -143,15 +155,9 @@ test('base system prompt follows mode switches within one chat', async () => {
 
 test('bootstrap memory stays byte-identical for the lifetime of a session', async () => {
   await withRuntime(async ({ dir, bodies, runtime, config }) => {
-    await rememberMemory({
-      scope: 'project', family: 'repo', kind: 'convention',
-      content: 'Run npm test before handoff.', workspaceRoot: dir, config,
-    });
+    saveCoreMemory(config, dir, 'Run npm test before handoff.');
     await runtime.submitMessage({ text: 'first turn' });
-    await rememberMemory({
-      scope: 'project', family: 'repo', kind: 'convention',
-      content: 'Do not edit generated files.', workspaceRoot: dir, config,
-    });
+    saveCoreMemory(config, dir, 'Do not edit generated files.');
     await runtime.submitMessage({ text: 'second turn' });
     assert.equal(bodies.length, 2);
     assert.equal(bodies[1].messages[0].content, bodies[0].messages[0].content);
@@ -161,10 +167,7 @@ test('bootstrap memory stays byte-identical for the lifetime of a session', asyn
 for (const mode of ['normal', 'code']) {
   test(`${mode} excludes saved bootstrap memory while memory is disabled`, async () => {
     await withRuntime(async ({ dir, bodies, runtime, config }) => {
-      await rememberMemory({
-        scope: 'project', family: 'repo', kind: 'convention',
-        content: 'Private bootstrap marker.', workspaceRoot: dir, config,
-      });
+      saveCoreMemory(config, dir, 'Private bootstrap marker.');
       // The first turn can load config asynchronously to generate a title.
       await saveConfig(config);
       await runtime.submitMessage({ text: 'first turn' });
@@ -186,9 +189,9 @@ for (const mode of ['normal', 'code']) {
         .map((body) => body.messages.find((message) => message.role === 'system').content);
       assert.equal(systems.length, 4);
       assert.match(systems[0], /Private bootstrap marker/);
-      assert.match(systems[0], /Use save_memory for explicit requests/);
-      assert.doesNotMatch(systems[1], /Private bootstrap marker|<relevant_memory>|Use save_memory for explicit requests/);
-      assert.doesNotMatch(systems[2], /Private bootstrap marker|<relevant_memory>/);
+      assert.match(systems[0], /Memory: <core_memory>/);
+      assert.doesNotMatch(systems[1], /Private bootstrap marker|<core_memory>|Memory: <core_memory>/);
+      assert.match(systems[2], /Private bootstrap marker/);
       assert.equal(systems[3], systems[0]);
     }, mode, false, true);
   });
@@ -328,7 +331,6 @@ test('sqlite memory engine: frozen L0 stays byte-identical; edits ride in the ta
   const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
   const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
   await withRuntime(async ({ dir, bodies, runtime, config }) => {
-    config.memory.engine = 'sqlite';
     config.memory.sqlite = { auto_migrate: false };
     try {
       const engine = getRuntimeMemoryEngine({ config, workspaceRoot: dir });
@@ -370,32 +372,10 @@ test('sqlite memory engine: frozen L0 stays byte-identical; edits ride in the ta
   }, 'normal', false, true);
 });
 
-test('legacy engine: turn-retrieved memory reaches the model request', async () => {
-  await withRuntime(async ({ dir, bodies, runtime, config }) => {
-    config.memory.retrieval = { enabled: true, turn_limit: 5, min_score: 0 };
-    await rememberMemory({
-      scope: 'global', kind: 'lesson', family: 'coding',
-      content: 'Use node instead of pnpm exec tsx in this repo', summary: 'node not tsx',
-      workspaceRoot: dir, config,
-    });
-    await runtime.submitMessage({ text: 'run the tsx migration' });
-    const userTurns = JSON.stringify(bodies.at(-1).messages.filter((message) => message.role === 'user'));
-    assert.match(userTurns, /retrieved_memory[\s\S]*node not tsx|node instead of pnpm exec tsx/);
-    // The system prefix stays free of per-turn recall.
-    const system = bodies.at(-1).messages.find((message) => message.role === 'system').content;
-    assert.doesNotMatch(system, /retrieved_memory/);
-    await runtime.submitMessage({ text: 'thanks, continue' });
-    const firstUser = bodies.at(-1).messages.find((message) => message.role === 'user').content;
-    assert.match(firstUser, /run the tsx migration/);
-    assert.doesNotMatch(firstUser, /retrieved_memory|node not tsx/);
-  });
-});
-
 test('sqlite engine: relevant L1 memory is recalled into the turn tail every turn, honoring revokes', async () => {
   const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
   const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
   await withRuntime(async ({ dir, bodies, runtime, config }) => {
-    config.memory.engine = 'sqlite';
     config.memory.sqlite = { auto_migrate: false };
     config.memory.retrieval = { enabled: true, turn_top_k: 5, max_tokens: 400 };
     try {
@@ -433,36 +413,18 @@ test('historical user prompts shed generated memory while keeping task text', ()
   assert.equal(raw.content, 'original input');
 });
 
-test('switching between engines replaces the frozen snapshot of the other engine', async () => {
-  const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
-  const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
-  await withRuntime(async ({ dir, bodies, runtime, config }) => {
-    await rememberMemory({
-      scope: 'project', kind: 'convention', content: 'Legacy-only snapshot marker.', workspaceRoot: dir, config,
-    });
-    const system = () => bodies.at(-1).messages.find((message) => message.role === 'system').content;
+test('a resumed session replaces its old snapshot even when its configuration still says legacy', async () => {
+  await withRuntime(async ({ dir, bodies, runtime, config, session }) => {
+    config.memory.engine = 'legacy';
+    session.memoryBootstrapSnapshot = 'Old cached snapshot marker.';
+    saveCoreMemory(config, dir, 'Current SQLite snapshot marker.');
     await runtime.submitMessage({ text: 'Explain this project.' });
-    assert.match(system(), /Legacy-only snapshot marker/);
-    config.memory.engine = 'sqlite';
-    config.memory.sqlite = { auto_migrate: false };
-    await saveConfig(config);
-    try {
-      const engine = getRuntimeMemoryEngine({ config, workspaceRoot: dir });
-      engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'SQLite-only snapshot marker.' });
-      await runtime.submitMessage({ text: 'Tell me more.' });
-      assert.match(system(), /SQLite-only snapshot marker/);
-      assert.doesNotMatch(system(), /Legacy-only snapshot marker/);
-      config.memory.engine = 'legacy';
-      await saveConfig(config);
-      await runtime.submitMessage({ text: 'Continue.' });
-      assert.match(system(), /Legacy-only snapshot marker/);
-      assert.doesNotMatch(system(), /SQLite-only snapshot marker/);
-    } finally {
-      closeRuntimeMemoryEngines();
-    }
+    const system = systemOf(bodies.at(-1));
+    assert.match(system, /Current SQLite snapshot marker/);
+    assert.doesNotMatch(system, /Old cached snapshot marker/);
+    assert.ok(toolNamesOf(bodies.at(-1)).includes('memory_search'));
   });
 });
-
 
 const MEMORY_TOOL_NAMES = [
   'save_memory', 'forget_memory', 'list_memory', 'search_memory', 'dream_consolidate',
@@ -473,51 +435,29 @@ const systemOf = (body) => body.messages.find((message) => message.role === 'sys
 const hasMemoryTool = (body) => toolNamesOf(body).some((name) => MEMORY_TOOL_NAMES.includes(name));
 const hasMemoryText = (text) => /<core_memory>|<relevant_memory>|<retrieved_memory>|<memory_corrections>|Use save_memory |Memory: <core_memory>/.test(text);
 
-test('memory.enabled=false means no memory tools and no memory text for both engines', async () => {
-  const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
-  const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
-  for (const engine of ['legacy', 'sqlite']) {
-    await withRuntime(async ({ dir, bodies, runtime, config }) => {
-      try {
-        config.memory.engine = engine;
-        config.memory.sqlite = { ...(config.memory.sqlite || {}), auto_migrate: false };
-        if (engine === 'legacy') {
-          await rememberMemory({
-            scope: 'project', family: 'repo', kind: 'convention',
-            content: 'Hidden while memory is off.', workspaceRoot: dir, config,
-          });
-        } else {
-          const seed = getRuntimeMemoryEngine({
-            config: { ...config, memory: { ...config.memory, enabled: true, engine: 'sqlite' } },
-            workspaceRoot: dir,
-          });
-          seed.writer.save({ scope: seed.scopes.user, layer: 'L0', content: 'Hidden while memory is off.' });
-        }
-        config.memory.enabled = false;
-        await saveConfig(config);
-        await runtime.reloadConfig();
-        await runtime.submitMessage({ text: 'first turn' });
-        const body = bodies.filter((item) => item.stream).at(-1);
-        const system = systemOf(body);
-        assert.equal(hasMemoryTool(body), false, `${engine}: no memory tools`);
-        assert.equal(hasMemoryText(system), false, `${engine}: no memory text in the system prompt`);
-        assert.doesNotMatch(JSON.stringify(body.messages), /Hidden while memory is off/);
-        await runtime.submitMessage({ text: 'second turn' });
-        const again = bodies.filter((item) => item.stream).at(-1);
-        assert.equal(systemOf(again), system, `${engine}: prompt stays byte-identical when nothing changes`);
-        assert.equal(JSON.stringify(toolNamesOf(again)), JSON.stringify(toolNamesOf(body)));
-      } finally {
-        if (engine === 'sqlite') closeRuntimeMemoryEngines();
-      }
-    }, 'normal', false, true);
-  }
+test('memory.enabled=false means no memory tools and no memory text', async () => {
+  await withRuntime(async ({ dir, bodies, runtime, config }) => {
+    saveCoreMemory(config, dir, 'Hidden while memory is off.');
+    config.memory.enabled = false;
+    await saveConfig(config);
+    await runtime.reloadConfig();
+    await runtime.submitMessage({ text: 'first turn' });
+    const body = bodies.filter((item) => item.stream).at(-1);
+    const system = systemOf(body);
+    assert.equal(hasMemoryTool(body), false);
+    assert.equal(hasMemoryText(system), false);
+    assert.doesNotMatch(JSON.stringify(body.messages), /Hidden while memory is off/);
+    await runtime.submitMessage({ text: 'second turn' });
+    const again = bodies.filter((item) => item.stream).at(-1);
+    assert.equal(systemOf(again), system);
+    assert.deepEqual(toolNamesOf(again), toolNamesOf(body));
+  }, 'normal', false, true);
 });
 
 test('sqlite still injects L0 when memory.bootstrap.enabled is false', async () => {
   const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
   const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
   await withRuntime(async ({ dir, bodies, runtime, config }) => {
-    config.memory.engine = 'sqlite';
     config.memory.sqlite = { auto_migrate: false };
     config.memory.bootstrap.enabled = false;
     config.memory.inject_on_session_start = false;
@@ -535,24 +475,5 @@ test('sqlite still injects L0 when memory.bootstrap.enabled is false', async () 
     } finally {
       closeRuntimeMemoryEngines();
     }
-  }, 'normal', false, true);
-});
-
-test('legacy still suppresses bootstrap when memory.bootstrap.enabled is false', async () => {
-  await withRuntime(async ({ dir, bodies, runtime, config }) => {
-    await rememberMemory({
-      scope: 'project', family: 'repo', kind: 'convention',
-      content: 'Legacy bootstrap marker should stay out.', workspaceRoot: dir, config,
-    });
-    config.memory.bootstrap.enabled = false;
-    await saveConfig(config);
-    await runtime.reloadConfig();
-    await runtime.submitMessage({ text: 'first turn' });
-    const body = bodies.filter((item) => item.stream).at(-1);
-    const system = systemOf(body);
-    assert.doesNotMatch(system, /Legacy bootstrap marker should stay out|<relevant_memory>/);
-    assert.match(system, /Use save_memory for explicit requests/);
-    await runtime.submitMessage({ text: 'second turn' });
-    assert.equal(systemOf(bodies.filter((item) => item.stream).at(-1)), system);
   }, 'normal', false, true);
 });

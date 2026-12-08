@@ -8,7 +8,6 @@ import { atomicWriteUtf8 } from './atomic-write.js';
 import { normalizeReplyLanguage } from './reply-language.js';
 import { normalizeShellName } from './shell-profile.js';
 import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
-import { resolveMemoryEngine } from './memory-policy.js';
 import { normalizeReasoningAuto, normalizeReasoningEffort } from './provider/reasoning-effort.js';
 import { normalizeSkillContexts } from './skill-contexts.js';
 import { normalizeSandboxMode, normalizeSandboxPowerShellVersion } from './sandbox-policy.js';
@@ -491,7 +490,7 @@ function normalizePolicyLists(config) {
   next.memory.project_binding = ['path', 'alias', 'path-or-alias'].includes(String(next.memory.project_binding || ''))
     ? String(next.memory.project_binding)
     : 'path-or-alias';
-  next.memory.engine = resolveMemoryEngine(next);
+  delete next.memory.engine;
   next.memory.sqlite = next.memory.sqlite || {};
   next.memory.sqlite.path = typeof next.memory.sqlite.path === 'string' ? next.memory.sqlite.path : '';
   next.memory.sqlite.llm_reflection = next.memory.sqlite.llm_reflection === true;
@@ -800,6 +799,7 @@ export async function saveConfig(config) {
 
 async function saveConfigAtPath(configPath, config) {
   const toWrite = structuredClone(config);
+  if (isObject(toWrite.memory)) delete toWrite.memory.engine;
   if (toWrite?.execution && Object.prototype.hasOwnProperty.call(toWrite.execution, 'mode')) {
     toWrite.execution.mode = normalizeExecutionMode(toWrite.execution.mode);
   }

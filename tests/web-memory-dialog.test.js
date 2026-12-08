@@ -37,7 +37,7 @@ test('memory dialog supports family filters, coding detail, and search debounce'
 test('Web memory lists, searches and deletes facts with the default SQLite engine', { timeout: 20000 }, async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-web-memory-'));
   const filePath = path.join(directory, 'memory.sqlite');
-  const config = { memory: { sqlite: { path: filePath, auto_migrate: false } } };
+  const config = { memory: { engine: 'legacy', sqlite: { path: filePath, auto_migrate: false } } };
   await fs.writeFile(path.join(directory, 'config.json'), JSON.stringify(config));
   const engine = createSqliteMemoryEngine({ config, filePath, workspaceRoot: directory });
   let web;
@@ -70,11 +70,24 @@ test('Web memory lists, searches and deletes facts with the default SQLite engin
     once(web, 'exit').then(([code]) => { throw new Error(`Web exited with ${code}: ${logs}`); }),
   ]);
   const token = (await fs.readFile(ready.tokenPath, 'utf8')).trim();
-  const call = (route, method = 'GET') => fetch(`http://127.0.0.1:${port}/api/memory${route}`, {
-    method, headers: { authorization: `Bearer ${token}` },
+  const request = (route, method = 'GET', body) => fetch(`http://127.0.0.1:${port}/api${route}`, {
+    method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
+  const call = (route, method) => request(`/memory${route}`, method);
   const list = async (query) => (await (await call(query)).json()).items;
   assert.deepEqual((await list('?scope=user')).map(({ id }) => id), [factId]);
+  const savedConfig = await (await request('/config')).json();
+  assert.equal(savedConfig.memory.enabled, true);
+  assert.equal(Object.hasOwn(savedConfig.memory, 'engine'), false);
+  for (const value of [false, true]) {
+    const update = await request('/config/set', 'POST', { key: 'memory.enabled', value });
+    assert.equal(update.status, 200, await update.text());
+    const stored = JSON.parse(await fs.readFile(path.join(directory, 'config.json'), 'utf8'));
+    assert.equal(stored.memory.enabled, value);
+    assert.equal(Object.hasOwn(stored.memory, 'engine'), false);
+    assert.equal(engine.access.read(factId).factId, factId);
+  }
   assert.deepEqual((await list('?scope=user&q=juniper')).map(({ id }) => id), [factId]);
   assert.equal((await call(`/${factId}?scope=project`, 'DELETE')).status, 404);
   assert.equal((await (await call(`/${factId}?scope=user`, 'DELETE')).json()).removed, true);

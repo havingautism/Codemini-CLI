@@ -11,7 +11,7 @@ function joinPromptParts(parts) {
   return parts.map(normalizePromptPart).filter(Boolean).join('\n\n');
 }
 
-const MEMORY_TAIL_RE = /(^|\n\n)<relevant_memory>/g;
+const MEMORY_TAIL_RE = /(^|\n\n)<(?:core_memory|relevant_memory)>/g;
 
 /**
  * Insert a block (the execution-mode block) right before the volatile memory

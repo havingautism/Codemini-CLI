@@ -18,7 +18,7 @@ import {
   buildMemoryRouteHintBlock
 } from '../src/core/memory-policy.js';
 import { rememberMemory, listMemories, captureToInbox, listInbox } from '../src/core/memory-store.js';
-import { buildMemorySnapshot } from '../src/core/memory-prompt.js';
+import { composeMemorySnapshot } from '../src/core/memory-prompt.js';
 import {
   isSessionMemoryCandidateEligible,
   normalizeSessionMemoryCandidate
@@ -257,7 +257,7 @@ test('listInbox normalizes legacy repo scope to project', async () => {
   }
 });
 
-test('buildMemorySnapshot does not duplicate lifecycle sections', async () => {
+test('composeMemorySnapshot does not duplicate lifecycle sections', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-snapshot-'));
   const prev = process.env.CODEMINI_GLOBAL_DIR;
   process.env.CODEMINI_GLOBAL_DIR = tmp;
@@ -271,8 +271,8 @@ test('buildMemorySnapshot does not duplicate lifecycle sections', async () => {
       workspaceRoot: tmp
     });
     // Tag lifecycle by rewriting through remember+manual is hard; snapshot text check is enough:
-    const snapshot = await buildMemorySnapshot({
-      config: { memory: { engine: 'legacy', enabled: true, inject_on_session_start: true, max_items_per_scope: 12 } },
+    const { text: snapshot } = await composeMemorySnapshot({
+      config: { memory: { enabled: true, inject_on_session_start: true, max_items_per_scope: 12 } },
       workspaceRoot: tmp
     });
     assert.match(snapshot, /User Memory/);

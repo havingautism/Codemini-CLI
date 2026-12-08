@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { rememberMemory, listMemories, searchMemories } from '../src/core/memory-store.js';
 import { retrieveMemories, renderRecoveryMemory } from '../src/core/memory-retriever.js';
-import { composeMemorySnapshot, buildMemorySnapshot } from '../src/core/memory-prompt.js';
+import { composeMemorySnapshot } from '../src/core/memory-prompt.js';
 import { toOpenAIMessages } from '../src/core/chat-runtime.js';
 import { withMemoryEnv } from './helpers/memory-env.js';
 
@@ -20,8 +20,8 @@ test('Case A: high-value project convention is injected for a new session instal
       workspaceRoot: dir,
       config: STORE_CONFIG
     });
-    const snapshot = await buildMemorySnapshot({
-      config: { memory: { engine: 'legacy', enabled: true, inject_on_session_start: true, retrieval: { enabled: true, turn_limit: 5, min_score: 0 } } },
+    const { text: snapshot } = await composeMemorySnapshot({
+      config: { memory: { enabled: true, inject_on_session_start: true, retrieval: { enabled: true, turn_limit: 5, min_score: 0 } } },
       workspaceRoot: dir,
       query: '安装一个 dependency'
     });
@@ -129,8 +129,8 @@ test('session profile keeps pinned/personal/conventions and drops a random recen
       workspaceRoot: dir,
       config: STORE_CONFIG
     });
-    const snapshot = await buildMemorySnapshot({
-      config: { memory: { engine: 'legacy', enabled: true, inject_on_session_start: true, retrieval: { enabled: false } } },
+    const { text: snapshot } = await composeMemorySnapshot({
+      config: { memory: { enabled: true, inject_on_session_start: true, retrieval: { enabled: false } } },
       workspaceRoot: dir
     });
     assert.match(snapshot, /pnpm/);
@@ -170,8 +170,8 @@ test('pinned critical convention is guaranteed even without a retrieval query', 
       workspaceRoot: dir,
       config: STORE_CONFIG
     });
-    const snapshot = await buildMemorySnapshot({
-      config: { memory: { engine: 'legacy', enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
+    const { text: snapshot } = await composeMemorySnapshot({
+      config: { memory: { enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
       workspaceRoot: dir
     });
     assert.match(snapshot, /<guaranteed_memory>/);
@@ -197,8 +197,8 @@ test('bootstrap profile does not count as access, retrieval hits do', async () =
       workspaceRoot: dir,
       config: STORE_CONFIG
     });
-    await buildMemorySnapshot({
-      config: { memory: { engine: 'legacy', enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
+    await composeMemorySnapshot({
+      config: { memory: { enabled: true, bootstrap: { enabled: true }, retrieval: { enabled: false } } },
       workspaceRoot: dir
     });
     const [pref] = await listMemories({ scope: 'user', workspaceRoot: dir });

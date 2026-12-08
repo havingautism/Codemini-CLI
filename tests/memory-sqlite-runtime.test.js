@@ -13,7 +13,7 @@ import { getRuntimeMemoryEngine, kickMemoryWorker, reviewSessionIntoSqlite } fro
 import { migrateLegacyMemories, migrateLegacyMemoryStore } from '../src/core/memory/migrate-legacy.js';
 import { SQLITE_MEMORY_TOOL_DEFINITIONS } from '../src/core/memory/tools.js';
 
-const SQLITE = { memory: { enabled: true, engine: 'sqlite', sqlite: { auto_migrate: false } } };
+const SQLITE = { memory: { enabled: true, sqlite: { auto_migrate: false } } };
 
 async function withHome(t) {
   closeSqliteDatabasesForTests();
@@ -51,8 +51,7 @@ test('sqlite engine swaps the memory tools and keeps their definitions stable', 
   assert.equal(JSON.stringify(a.definitions), JSON.stringify(b.definitions));
   assert.ok(JSON.stringify(SQLITE_MEMORY_TOOL_DEFINITIONS).length < 2400, 'compact tool schemas');
   const legacy = getBuiltinTools({ workspaceRoot: project, config: { memory: { engine: 'legacy' } } });
-  assert.ok(!legacy.definitions.some((def) => def.function?.name === 'memory_search'));
-  assert.ok(legacy.deferredDefinitions.search_memory);
+  assert.deepEqual(legacy.definitions, a.definitions);
 });
 
 const allMemoryToolNames = [
@@ -68,9 +67,9 @@ const offeredMemoryTools = (bundle) => {
   return allMemoryToolNames.filter((name) => names.has(name));
 };
 
-test('memory.enabled=false registers no memory tools for either engine', async (t) => {
+test('memory.enabled=false registers no memory tools with or without the obsolete engine setting', async (t) => {
   const { project } = await withHome(t);
-  for (const engine of ['legacy', 'sqlite']) {
+  for (const engine of [undefined, 'legacy']) {
     const off = getBuiltinTools({
       workspaceRoot: project,
       config: { memory: { enabled: false, engine, sqlite: { auto_migrate: false } } },
@@ -81,12 +80,8 @@ test('memory.enabled=false registers no memory tools for either engine', async (
       config: { memory: { enabled: true, engine, sqlite: { auto_migrate: false } } },
     });
     assert.ok(offeredMemoryTools(on).includes('save_memory'), engine);
-    if (engine === 'sqlite') {
-      assert.ok(offeredMemoryTools(on).includes('memory_search'));
-      assert.ok(!offeredMemoryTools(on).includes('search_memory'));
-    } else {
-      assert.ok(offeredMemoryTools(on).includes('search_memory'));
-    }
+    assert.ok(offeredMemoryTools(on).includes('memory_search'));
+    assert.ok(!offeredMemoryTools(on).includes('search_memory'));
   }
 });
 
@@ -278,13 +273,16 @@ test('the default engine migrates existing SQLite memory during prompt compositi
   const { buildMemorySnapshot } = await import('../src/core/memory-prompt.js');
   const configFile = path.join(home, 'global', 'config.json');
   await fs.mkdir(path.dirname(configFile), { recursive: true });
-  await fs.writeFile(configFile, JSON.stringify({ memory: { enabled: true } }));
+  await fs.writeFile(configFile, JSON.stringify({ memory: { engine: 'legacy', enabled: true } }));
   const legacy = getGlobalDatabase();
   upsertMemory(legacy, normalizePersistentMemory({
     id: 'preferences-from-earlier-sqlite', kind: 'preference', pinned: true,
     content: 'Always state assumptions.',
   }, 'user'));
   const config = await loadConfig();
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot: project });
+  engine.store.db.prepare('INSERT INTO mem_meta (key, value) VALUES (?, ?)')
+    .run(`auto_migrated:${engine.scopes.project.id}`, 'previous migration');
   const text = await buildMemorySnapshot({ config, workspaceRoot: project });
   assert.match(text, /<core_memory>[\s\S]*Always state assumptions\./);
   assert.equal(fsSync.existsSync(path.join(home, 'global', 'memory', 'memory.sqlite')), true);
@@ -298,7 +296,7 @@ test('codemini run / harness prompts get the L0 block through buildMemorySnapsho
   engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'Always state assumptions.' });
   const text = await buildMemorySnapshot({ config: SQLITE, workspaceRoot: project });
   assert.match(text, /<core_memory>[\s\S]*Always state assumptions\./);
-  assert.doesNotMatch(await buildMemorySnapshot({ config: { memory: { engine: 'legacy' } }, workspaceRoot: project }), /core_memory/);
+  assert.doesNotMatch(await buildMemorySnapshot({ config: { memory: { enabled: false } }, workspaceRoot: project }), /core_memory/);
 });
 
 test('session review only sends new messages (plus a little context) to the extractor', async (t) => {

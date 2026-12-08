@@ -890,8 +890,6 @@ export const zh = {
   taskDecisionSectionHelp: "在执行任务时参与工具审查、Skill 选择、上下文筛选和完成复核，并记录决策轨迹。",
   harness: "任务决策助手",
   harnessEnabled: "启用任务决策助手",
-  distillationMemory: "记忆沉淀判断",
-  distillationMemoryHelp: "启用任务决策助手并配置 Jev/Laya 后，在后台记忆提取前判断沉淀价值，再批量评估候选的复用价值、重复度和适用范围。沿用记忆写回开关和证据检查，候选进入 Dream 收件箱。",
   distillationSkill: "Skill 沉淀判断",
   distillationSkillHelp: "在 Reflect 中判断工作流是否值得生成 Skill，并检查草稿的复用价值、重复度和适用范围。明确请求和修订始终生成草稿，写入仍需草稿确认。需启用任务决策助手。",
   distillationMode: "沉淀判断模式",
@@ -1002,9 +1000,9 @@ export const zh = {
   projectContextEnabled: "项目索引上下文",
   projectContextEnabledHelp:
     "每次对话时将项目的 AST 与文件索引（.codemini/index.sqlite）载入模型上下文，供轻量导航参考。",
-  memoryEnabled: "记忆",
+  memoryEnabled: "启用记忆",
   memoryEnabledHelp:
-    "记忆总开关。关闭后：提示词不再注入核心/启动记忆，不注册记忆工具，不做逐轮召回，也不再跑后台审阅或 Dream。已存储的记忆会保留，重新打开后即可恢复使用。",
+    "开启后，聊天会召回保存的记忆，后台会从会话中提取可复用的信息。关闭后暂停这些功能，已保存的记忆会保留。",
   shell: "终端",
   defaultShell: "默认 Shell",
   defaultShellHelp: "代理执行命令时使用的 Shell。",

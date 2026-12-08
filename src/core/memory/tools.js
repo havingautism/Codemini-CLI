@@ -1,4 +1,4 @@
-// Memory tools for `memory.engine: 'sqlite'`. Every call goes through the
+// Memory tools. Every call goes through the
 // access layer with a fresh read: grants are applied before Top-K, and
 // tombstones and the current version are checked on the latest state.
 // Definitions are static strings so the tool block stays prompt-cache stable.
