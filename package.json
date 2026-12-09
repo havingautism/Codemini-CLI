@@ -47,6 +47,9 @@
   "files": [
     "bin",
     "src",
+    "desktop/main.cjs",
+    "desktop/preload.cjs",
+    "desktop/runtime-plan.cjs",
     "codemini-web/server.js",
     "codemini-web/lib",
     "codemini-web/shared",
