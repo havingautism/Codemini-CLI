@@ -74,13 +74,13 @@ export function sliceCoreMessagesThroughUi(coreMessages, uiPrefix) {
 }
 
 /** Snapshot an idle session into a new independent session, including the Web UI transcript. */
-export async function forkIdleSession(source, { uiMessages = [], messageId } = {}) {
+export async function forkIdleSession(source, { uiMessages = [], messageId, title } = {}) {
   const ui = sliceUiMessagesThrough(uiMessages, messageId);
   if (!ui) throw new Error('Message not found');
   const snapshot = cloneJson(source || {});
   const messages = sliceCoreMessagesThroughUi(snapshot.messages, ui);
   const full = messages.length === (Array.isArray(snapshot.messages) ? snapshot.messages.length : 0);
-  snapshot.title = forkSessionTitle(snapshot.title);
+  snapshot.title = (typeof title === 'string' && title.trim()) || forkSessionTitle(snapshot.title);
   if (!full) {
     snapshot.planState = undefined;
     snapshot.specState = undefined;

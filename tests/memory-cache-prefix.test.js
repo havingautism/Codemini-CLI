@@ -13,6 +13,7 @@ import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 import { createSession, loadSession } from '../src/core/session-store.js';
 import { buildDefaultSystemPrompt } from '../src/core/default-system-prompt.js';
 import { saveConfig } from '../src/core/config-store.js';
+import { serializeSessionMessages } from '../codemini-web/lib/runtime-bridge.js';
 
 function saveCoreMemory(config, workspaceRoot, content) {
   const engine = memoryEngine({ config, workspaceRoot });
@@ -82,7 +83,7 @@ async function withRuntime(task, mode = 'normal', indexed = false, fullPrompt = 
     const session = await createSession(dir);
     const runtime = await createChatRuntime({
       session, config, model: 'test-model', workspaceRoot: dir,
-      systemPrompt: fullPrompt ? buildDefaultSystemPrompt(config, { workspaceRoot: dir }) : 'stable',
+      systemPrompt: fullPrompt ? undefined : 'stable',
       systemPromptFactory: fullPrompt
         ? (nextConfig, { executionMode }) => buildDefaultSystemPrompt(nextConfig, { workspaceRoot: dir, executionMode })
         : undefined,
@@ -372,29 +373,41 @@ test('sqlite memory engine: frozen L0 stays byte-identical; edits ride in the ta
   }, 'normal', false, true);
 });
 
-test('sqlite engine: relevant L1 memory is recalled into the turn tail every turn, honoring revokes', async () => {
+test('SQLite recall sends the same facts to the prompt, the Web event and the reloaded transcript', async () => {
   const { getRuntimeMemoryEngine } = await import('../src/core/memory/runtime.js');
   const { closeRuntimeMemoryEngines } = await import('../src/core/memory/index.js');
-  await withRuntime(async ({ dir, bodies, runtime, config }) => {
+  await withRuntime(async ({ dir, bodies, runtime, config, session }) => {
     config.memory.sqlite = { auto_migrate: false };
     config.memory.retrieval = { enabled: true, turn_top_k: 5, max_tokens: 400 };
     try {
       const engine = getRuntimeMemoryEngine({ config, workspaceRoot: dir });
-      engine.writer.save({ scope: engine.scopes.project, category: 'domain', content: 'Unit tests run with `pnpm test:unit`.' });
+      const recalled = engine.writer.save({ scope: engine.scopes.project, category: 'domain', content: 'Unit tests run with `pnpm test:unit`.' });
       engine.writer.save({ scope: engine.scopes.user, layer: 'L0', content: 'Call the user Captain.' });
       await engine.worker.drain(); // FTS rows are written by the index job
       const systemOf = (body) => body.messages.find((message) => message.role === 'system').content;
       const lastUser = (body) => JSON.stringify(body.messages.filter((message) => message.role === 'user').at(-1));
 
-      await runtime.submitMessage({ text: 'How do I run the unit tests?' });
+      const events = [];
+      const submit = (text) => runtime.submitMessage({ text }, (event) => events.push(event));
+      const userMessages = async () => serializeSessionMessages((await loadSession(session.id)).messages)
+        .filter((message) => message.role === 'user');
+      await submit('How do I run the unit tests?');
       const first = systemOf(bodies.at(-1));
       assert.match(lastUser(bodies.at(-1)), /retrieved_memory[\s\S]*\(this project\) Unit tests run with `pnpm test:unit`/);
       assert.doesNotMatch(lastUser(bodies.at(-1)), /Captain/, 'L0 facts are not repeated in the tail');
+      const promptIds = lastUser(bodies.at(-1)).match(/m_[0-9a-f-]{36}/g);
+      const notifications = () => events.filter((event) => event.type === 'memory:retrieved');
+      assert.deepEqual(promptIds, [recalled.factId]);
+      assert.deepEqual(notifications().map((event) => event.retrieved.map(({ id }) => id)), [promptIds]);
+      const [firstUserMessage] = await userMessages();
+      assert.deepEqual(firstUserMessage.memoryInject.retrieved, notifications()[0].retrieved);
 
       engine.writer.revokePurpose({ scope: engine.scopes.project, purpose: 'retrieval' });
-      await runtime.submitMessage({ text: 'And the unit tests again?' });
+      await submit('And the unit tests again?');
       assert.doesNotMatch(JSON.stringify(bodies.at(-1).messages), /pnpm test:unit/);
       assert.equal(systemOf(bodies.at(-1)), first, 'recall never touches the cached prefix');
+      assert.equal(notifications().length, 1);
+      assert.equal((await userMessages()).at(-1).memoryInject, undefined);
     } finally {
       closeRuntimeMemoryEngines();
     }

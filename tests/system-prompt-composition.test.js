@@ -31,7 +31,7 @@ for (const { platform, backend, sandbox } of environments) {
       const memory = '<relevant_memory>Stable fixture memory.</relevant_memory>';
       const command = resolveShellContext(config, { platform, cwd: FAKE_ROOT });
       const composed = await composeSystemPrompt({
-        shellRulesPrompt: buildDefaultSystemPrompt(config, { platform, workspaceRoot: FAKE_ROOT }),
+        shellRulesPrompt: await buildDefaultSystemPrompt(config, { platform, workspaceRoot: FAKE_ROOT }),
         config,
         workspaceRoot: FAKE_ROOT,
         soulContext: mode === 'coding' ? 'coding' : 'daily',
@@ -84,7 +84,7 @@ for (const { platform, backend, sandbox } of environments) {
 
 test('Crew composition keeps coordinator restrictions without ordinary coding or daily mode rules', async () => {
   const prompt = await composeSystemPrompt({
-    shellRulesPrompt: buildDefaultSystemPrompt({ sandbox: { enabled: false } }, { workspaceRoot: FAKE_ROOT }),
+    shellRulesPrompt: await buildDefaultSystemPrompt({ sandbox: { enabled: false } }, { workspaceRoot: FAKE_ROOT }),
     config: { soul: { coding: 'Default' } },
     soulContext: 'coding',
     includeMemory: false,
@@ -115,7 +115,7 @@ for (const platform of ['win32', 'linux', 'darwin']) {
     const config = { sandbox: { enabled: false } };
     const tools = getBuiltinTools({ config, workspaceRoot: FAKE_ROOT, platform });
     try {
-      const system = buildDefaultSystemPrompt(config, { platform, workspaceRoot: FAKE_ROOT });
+      const system = await buildDefaultSystemPrompt(config, { platform, workspaceRoot: FAKE_ROOT });
       const examples = [...system.matchAll(/^Tool: (\w+)\((.+)\)$/gm)];
       assert.ok(examples.length, 'shared prompt advertises tool examples');
       for (const [, name, args] of examples) {

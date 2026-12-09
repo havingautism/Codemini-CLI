@@ -527,13 +527,13 @@ test('successful completion reconciles a done card whose plan phase is still exe
   assert.equal(card.planRun.steps[0].status, 'done');
 });
 
-test('subagent system shell rules stay isomorphic across roles and allow-lists', () => {
+test('subagent system shell rules stay isomorphic across roles and allow-lists', async () => {
   const workspaceRoot = 'E:/Git Projects/Codemini-CLI';
-  const explorer = buildSubAgentShellRulesPrompt(['read', 'search_code'], {
+  const explorer = await buildSubAgentShellRulesPrompt(['read', 'search_code'], {
     role: 'explorer',
     workspaceRoot,
   });
-  const coder = buildSubAgentShellRulesPrompt(['read', 'edit', 'write', 'run'], {
+  const coder = await buildSubAgentShellRulesPrompt(['read', 'edit', 'write', 'run'], {
     role: 'coder',
     workspaceRoot,
   });

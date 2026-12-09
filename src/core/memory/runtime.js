@@ -90,20 +90,21 @@ const RECALL_STOPWORDS = new Set(('a an and are as at be by can could do does fo
  * it never did for "how do I run the tests here?".
  */
 export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
-  if (config?.memory?.retrieval?.enabled === false) return '';
+  if (config?.memory?.retrieval?.enabled === false) return null;
   const words = String(query || '').toLowerCase().split(/[^\p{L}\p{N}_:.-]+/u)
     .filter((word) => word && !RECALL_STOPWORDS.has(word) && (word.length > 1 || /\p{Script=Han}/u.test(word)));
-  if (!words.length) return '';
+  if (!words.length) return null;
   const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
-  if (!engine) return '';
+  if (!engine) return null;
   const k = Math.max(1, Math.min(10, Number(config?.memory?.retrieval?.turn_top_k || 5)));
   const maxChars = Math.max(320, Number(config?.memory?.retrieval?.max_tokens || 1000) * 4);
   const skip = new Set((frozen?.facts || []).map((fact) => fact.factId || fact.id));
   const hits = engine.access.search(words.join(' '), { k: k + skip.size, layers: ['L1'] })
     .filter((hit) => !skip.has(hit.factId));
-  if (!hits.length) return '';
+  if (!hits.length) return null;
   const top = Number(hits[0].score) || 0;
   const lines = [];
+  const retrieved = [];
   let used = 0;
   for (const hit of hits.slice(0, k)) {
     if (top > 0 && Number(hit.score) < top * 0.35) break;
@@ -111,9 +112,25 @@ export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
     const line = `- [${hit.factId}] ${scopeLabel(hit)}${flag}${String(hit.content).replace(/\s+/g, ' ').trim()}`;
     if (used + line.length > maxChars) break;
     lines.push(line);
+    retrieved.push({
+      id: hit.factId,
+      scope: hit.scope.type,
+      kind: hit.category,
+      summary: String(hit.summary || hit.content).replace(/\s+/g, ' ').trim().slice(0, 120),
+      score: hit.score,
+    });
     used += line.length;
   }
-  return lines.length ? ['<retrieved_memory>', 'Stored memories that may be relevant (cite the id if you use one). Personal entries apply in every project; a this-project entry wins when they conflict:', ...lines, '</retrieved_memory>'].join('\n') : '';
+  if (!lines.length) return null;
+  return {
+    text: [
+      '<retrieved_memory>',
+      'Stored memories that may be relevant (cite the id if you use one). Personal entries apply in every project; a this-project entry wins when they conflict:',
+      ...lines,
+      '</retrieved_memory>',
+    ].join('\n'),
+    inject: { mode: 'turn', query, retrieved },
+  };
 }
 
 const FACT_ID = /\bm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g;

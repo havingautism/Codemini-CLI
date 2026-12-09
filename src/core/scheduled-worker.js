@@ -30,7 +30,7 @@ export async function executeScheduledRun(run, { onRuntime = () => {}, isInterru
     bindScheduledSession(run.id, session.id);
     runtime = await createChatRuntime({
       session, config, model: config.model?.name, workspaceRoot: root,
-      systemPrompt: buildDefaultSystemPrompt(config, { workspaceRoot: root }),
+      systemPrompt: await buildDefaultSystemPrompt(config, { workspaceRoot: root }),
       requestToolApproval: async () => {
         attention = 'This task needs tool approval. Open the session and continue interactively.';
         runtime?.abort({ continueInPlace: true });

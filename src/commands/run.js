@@ -111,7 +111,7 @@ function makeCompletionFn(config) {
 
 async function buildSystemPrompt(config, workspaceRoot = process.cwd()) {
   return composeSystemPrompt({
-    shellRulesPrompt: buildDefaultSystemPrompt(config, { workspaceRoot }),
+    shellRulesPrompt: await buildDefaultSystemPrompt(config, { workspaceRoot }),
     config,
     workspaceRoot
   });

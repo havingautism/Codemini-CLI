@@ -4218,7 +4218,13 @@ export function AppProvider({ children }) {
         }
       },
 
-      forkSession: async (messageId) => {
+      getCurrentSessionTitle: () => {
+        const { currentSessionId, runtimeState, sessions } = stateRef.current;
+        const sidebarTitle = sessions.find((session) => session.id === currentSessionId)?.title;
+        return sidebarTitle || (runtimeState?.sessionId === currentSessionId ? runtimeState.sessionTitle : "") || "";
+      },
+
+      forkSession: async (messageId, title) => {
         const sessionId = String(stateRef.current.currentSessionId || "").trim();
         const targetMessageId = String(messageId || "").trim();
         if (!sessionId || !targetMessageId) {
@@ -4231,18 +4237,20 @@ export function AppProvider({ children }) {
         ) {
           return { error: true, message: t("forkSessionBusy") };
         }
-        update({ messagesLoading: true });
         try {
-          const result = await api.forkSession(sessionId, targetMessageId);
+          const result = await api.forkSession(sessionId, targetMessageId, title);
           if (!result?.ok || !result.sessionId) {
-            update({ messagesLoading: false });
-            return result || { error: true, message: "Failed to fork session" };
+            const message = result?.code === "BUSY"
+              ? t("forkSessionBusy")
+              : result?.message || t("forkSessionFailed");
+            return { error: true, message };
           }
-          await switchSessionRef.current?.(result.sessionId);
+          if (stateRef.current.currentSessionId === sessionId) {
+            await switchSessionRef.current?.(result.sessionId);
+          }
           return { ok: true, sessionId: result.sessionId };
         } catch (err) {
-          update({ messagesLoading: false });
-          return { error: true, message: err?.message || "Failed to fork session" };
+          return { error: true, message: err?.message || t("forkSessionFailed") };
         }
       },
 

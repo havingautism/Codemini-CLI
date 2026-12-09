@@ -128,6 +128,10 @@ test('forkIdleSession copies only the prefix at the clicked answer', async () =>
     const again = await forkIdleSession(created, { uiMessages: loadUiTranscriptFromSqlite(created.id), messageId: 'a1' });
     assert.notEqual(again.id, created.id);
     assert.equal(again.title, 'Original-fork');
+
+    const named = await forkIdleSession(source, { uiMessages: ui, messageId: 'a1', title: '  🌿 Original (1)  ' });
+    assert.equal((await loadSession(named.id)).title, '🌿 Original (1)');
+    assert.equal((await loadSession(source.id)).title, 'Original');
   });
 });
 
@@ -138,11 +142,12 @@ test('web UI forks the clicked message, not the whole transcript', async () => {
   );
   assert.match(bubble, /canSaveToScrapbook=\{false\}\s+onRetry=\{onRetry\}/);
   assert.match(bubble, /showFork\s+canFork=\{!turnActive\}/);
-  assert.match(bubble, /forkSession\(messageId\)/);
+  assert.match(bubble, /forkSession\(messageId, title\)/);
   const server = await fs.readFile(
     new URL('../codemini-web/server.js', import.meta.url),
     'utf8'
   );
   assert.match(server, /\/api\/sessions\/fork/);
   assert.match(server, /body\?\.messageId/);
+  assert.match(server, /forkIdleSession\(source, \{ uiMessages, messageId, title: body\?\.title \}\)/);
 });

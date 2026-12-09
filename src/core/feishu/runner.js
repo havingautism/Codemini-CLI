@@ -34,7 +34,7 @@ export function createRuntimeRunner({ baseConfig, feishu, createRuntime = create
     const entry = { runtime: null, timer: null, approval: null };
     entry.runtime = await createRuntime({
       session, config, model: config.model?.name, workspaceRoot: root,
-      systemPrompt: buildDefaultSystemPrompt(config, { workspaceRoot: root }),
+      systemPrompt: await buildDefaultSystemPrompt(config, { workspaceRoot: root }),
       // Indirection so each turn can bring its own approval handler.
       requestToolApproval: (request) => entry.approval?.(request) ?? { approved: false, reason: 'No approver for this turn.' },
       sessionAllowStore,

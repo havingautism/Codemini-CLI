@@ -92,18 +92,18 @@ test('coding prompt creates design docs only for material decisions', () => {
   assert.match(prompt, /Confirm those choices before implementation unless already authorized/);
 });
 
-function assembledCodingPrompt(platform, shell = '') {
+async function assembledCodingPrompt(platform, shell = '') {
   const config = { sandbox: { enabled: false }, shell: { default: shell || 'bash' } };
-  return [buildDefaultSystemPrompt(config, { platform }), buildExecutionModePromptBlock('coding', platform, shell)].join('\n\n');
+  return [await buildDefaultSystemPrompt(config, { platform }), buildExecutionModePromptBlock('coding', platform, shell)].join('\n\n');
 }
 
-test('assembled coding prompt gets platform-specific write rules from the base only', () => {
-  const unixPrompt = assembledCodingPrompt('linux');
+test('assembled coding prompt gets platform-specific write rules from the base only', async () => {
+  const unixPrompt = await assembledCodingPrompt('linux');
   assert.match(unixPrompt, /old_string\/new_string/);
   assert.match(unixPrompt, /search_code\/read\/grep\/glob\/edit\/write over Bash/);
   assert.doesNotMatch(unixPrompt, /apply_patch|staged writes/);
 
-  const windowsPrompt = assembledCodingPrompt('win32');
+  const windowsPrompt = await assembledCodingPrompt('win32');
   assert.match(windowsPrompt, /apply_patch/);
   assert.match(windowsPrompt, /old_string\/new_string/);
   assert.doesNotMatch(windowsPrompt, /skeleton/);
@@ -112,8 +112,8 @@ test('assembled coding prompt gets platform-specific write rules from the base o
   assert.doesNotMatch(buildExecutionModePromptBlock('coding', 'win32'), /apply_patch|old_string|# Tool discipline/);
 });
 
-test('coding prompt can follow the effective sandbox command platform', () => {
-  const vmPrompt = assembledCodingPrompt('linux', 'bash');
+test('coding prompt can follow the effective sandbox command platform', async () => {
+  const vmPrompt = await assembledCodingPrompt('linux', 'bash');
   assert.match(vmPrompt, /old_string\/new_string/);
   assert.doesNotMatch(vmPrompt, /apply_patch|begin_write/);
   assert.match(

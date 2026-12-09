@@ -234,8 +234,8 @@ test('coding mode auto-approves browser tools and mentions them only in the codi
   assert.match(codingPrompt, /browser_diagnose/);
   assert.match(codingPrompt, /frontend-interaction-debug/);
   assert.doesNotMatch(normalPrompt, /browser_inspect|browser_act|browser_diagnose|frontend-interaction-debug/);
-  assert.doesNotMatch(buildDefaultSystemPrompt({ execution: { mode: 'plan' } }), /browser_inspect/);
-  assert.doesNotMatch(buildDefaultSystemPrompt({ execution: { mode: 'normal' } }), /browser_inspect/);
+  assert.doesNotMatch(await buildDefaultSystemPrompt({ execution: { mode: 'plan' } }), /browser_inspect/);
+  assert.doesNotMatch(await buildDefaultSystemPrompt({ execution: { mode: 'normal' } }), /browser_inspect/);
 });
 
 test('doctor reports Chrome or Edge and skips the check when none is installed', async () => {

@@ -662,6 +662,7 @@ export class RuntimeBridge {
     const turnActive = this.#sessionTurnActive();
     return {
       ...serializableState,
+      sessionTitle: this.#runtime.getSession?.()?.title || '',
       busy: turnActive,
       requestInFlight: this.#busy,
       crewWorkersInFlight: this.#runtime.getCrewWorkersInFlight?.() ?? 0,
