@@ -470,6 +470,7 @@ function normalizePolicyLists(config) {
     ? next.mcp.servers.filter((server) => isObject(server))
     : [];
   next.memory = next.memory || {};
+  // Master switch (default on): false turns both engines fully off.
   next.memory.enabled = next.memory.enabled !== false;
   next.memory.auto_write = next.memory.auto_write !== false;
   next.memory.auto_capture = next.memory.auto_capture !== false;
@@ -489,6 +490,13 @@ function normalizePolicyLists(config) {
   next.memory.project_binding = ['path', 'alias', 'path-or-alias'].includes(String(next.memory.project_binding || ''))
     ? String(next.memory.project_binding)
     : 'path-or-alias';
+  delete next.memory.engine;
+  next.memory.sqlite = next.memory.sqlite || {};
+  next.memory.sqlite.path = typeof next.memory.sqlite.path === 'string' ? next.memory.sqlite.path : '';
+  next.memory.sqlite.llm_reflection = next.memory.sqlite.llm_reflection === true;
+  next.memory.sqlite.auto_migrate = next.memory.sqlite.auto_migrate !== false;
+  delete next.memory.sqlite.vector_extension;
+  delete next.memory.sqlite.vector_extension_path;
   next.memory.retrieval = next.memory.retrieval || {};
   next.memory.retrieval.enabled = next.memory.retrieval.enabled !== false;
   next.memory.retrieval.adapter = ['fts5', 'fallback'].includes(String(next.memory.retrieval.adapter || ''))
@@ -791,6 +799,7 @@ export async function saveConfig(config) {
 
 async function saveConfigAtPath(configPath, config) {
   const toWrite = structuredClone(config);
+  if (isObject(toWrite.memory)) delete toWrite.memory.engine;
   if (toWrite?.execution && Object.prototype.hasOwnProperty.call(toWrite.execution, 'mode')) {
     toWrite.execution.mode = normalizeExecutionMode(toWrite.execution.mode);
   }

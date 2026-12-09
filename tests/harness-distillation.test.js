@@ -7,7 +7,6 @@ import { validateWebConfigValue } from '../codemini-web/shared/web-config-policy
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { captureToInbox, listInbox } from '../src/core/memory-store.js';
 import { createHarnessSqliteStore } from '../src/core/harness/audit/harness-sqlite-store.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 
@@ -149,7 +148,7 @@ test('Web config validates distillation candidate bounds and probability thresho
   validateWebConfigValue('harness.distillation.confidence_threshold', 0.8);
 });
 
-test('Jev transport, audit and inbox retain typed distillation results through persistence', async () => {
+test('Jev transport and audit retain typed distillation results through persistence', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-distillation-'));
   const originalDirectory = process.env.CODEMINI_GLOBAL_DIR;
   const originalFetch = globalThis.fetch;
@@ -172,9 +171,6 @@ test('Jev transport, audit and inbox retain typed distillation results through p
     const [episode] = store.listEpisodes({ sessionId: 'persisted-session' });
     assert.equal(episode.status, 'completed');
     assert.equal(store.listEpisodeEvents(episode.id)[0].payload.decision.provider, 'jev');
-    await captureToInbox({ scope: 'project', summary: candidate.summary, details: candidate.content, evidence: { distillation: candidate.distillation } });
-    assert.equal((await listInbox())[0].evidence.distillation.suggestedScope, 'project');
-    assert.equal((await listInbox())[0].evidence.distillation.reusableProbability, 0.95);
   } finally {
     globalThis.fetch = originalFetch;
     closeSqliteDatabasesForTests(directory);

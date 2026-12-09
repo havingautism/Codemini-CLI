@@ -297,7 +297,8 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
         <div className="codemini-disclosure-body codemini-thinking-body">
           <StreamdownRenderer
             text={segment.text}
-            streaming={segment.isStreaming}
+            streaming={streaming}
+            animate={false}
             className="msg-process-thought-body text-[13px] leading-5"
             inlineEmbeds={false}
           />
@@ -484,7 +485,7 @@ function getDreamNotice(text) {
     return {
       status: "done",
       title: value,
-      description: "Memory inbox and stale buckets were consolidated.",
+      description: "Memory worker jobs were processed.",
     };
   }
   if (value.startsWith("Dream failed:")) {
@@ -1538,9 +1539,8 @@ function UserText({ text }) {
           >
             <div className="font-semibold mb-1.5">Dream</div>
             <div className="text-(--text-secondary)">
-              Consolidates memory inbox entries and stale memory buckets. It can
-              run from the action palette or automatically when the inbox
-              threshold is reached.
+              Runs the memory worker's Dream stages now: reconcile duplicates and
+              conflicts, and promote or demote facts.
             </div>
           </TooltipContent>
         </Tooltip>
@@ -2256,12 +2256,10 @@ export const MessageBubble = memo(function MessageBubble({
   const ts = timestamp ? formatTimestamp(timestamp) : "";
 
   const renderGroups = useMemo(() => {
-    // When no turn is running, a leftover streaming text segment belongs to a
-    // dead stream: drop its streaming flag so the empty-body loader (rendered
-    // by StreamdownRenderer for streaming-but-empty text) and the blinking
-    // cursor stop instead of spinning forever.
+    // A stopped or restored turn can still contain streaming flags. Settle them
+    // so the reply stops animating and any buffered thinking remains readable.
     const groups = buildRenderGroups(segments || []).map((group) =>
-      group.type === "text" && group.isStreaming && !turnActive
+      (group.type === "text" || group.type === "thinking") && group.isStreaming && !turnActive
         ? { ...group, isStreaming: false }
         : group,
     );

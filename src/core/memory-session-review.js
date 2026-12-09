@@ -4,7 +4,7 @@ import { createChatCompletion } from './provider/index.js';
 import { resolveAuxiliaryModel } from './model-settings.js';
 import { listSessions, loadSession } from './session-store.js';
 import { isFeishuSessionInSqlite } from './session-sqlite-store.js';
-import { captureToInbox, listMemories, listInbox } from './memory-store.js';
+import { listMemories } from './memory-store.js';
 import { createDistillationJudge } from './harness/distillation.js';
 import {
   assertSafeMemoryContent,
@@ -14,15 +14,9 @@ import {
   normalizeMemoryText,
   buildDreamPromotionGraphBlock
 } from './memory-policy.js';
-import {
-  claimSessionMemoryReview,
-  completeSessionMemoryReview,
-  failSessionMemoryReview
-} from './memory-review-store.js';
 import { appendStructuredOutputLanguageRule } from './reply-language.js';
 import { parseModelJsonObject } from './model-json.js';
-
-export const SESSION_MEMORY_REVIEWER_VERSION = 1;
+import { reviewSessionIntoSqlite } from './memory/runtime.js';
 
 const REVIEW_SYSTEM_PROMPT = `You review a completed coding-assistant conversation for durable memory candidates.
 
@@ -46,7 +40,7 @@ Respond with JSON only:
 Use durable_score 0-10. A candidate needs at least 5. Project ideas must be accepted, implemented, verified, or repeated. Global knowledge needs explicit cross-project/environment evidence. If uncertain, return an empty candidates array.
 
 ${buildDreamPromotionGraphBlock()}
-This reviewer only nominates into the Dream inbox leaf — never promote to durable memory here.`;
+This reviewer only nominates candidates — never promote to durable memory here.`;
 
 const TEMPORARY_PATTERN =
   /(?:这次|本次|当前任务|这个任务|这一轮|暂时|先不要|先试|目前|今天|稍后|当前分支|当前\s*pr|for this task|this time|for now|temporarily|current branch|current pr)/i;
@@ -75,10 +69,6 @@ function visibleConversationMessages(session) {
       ).slice(0, message.role === 'tool' ? 800 : 2400)
     }))
     .filter((message) => message.content);
-}
-
-function conversationHash(messages) {
-  return sha256(JSON.stringify(messages.map((message) => [message.role, message.content])));
 }
 
 function compactConversation(messages, maxChars) {
@@ -174,8 +164,7 @@ export async function evaluateSessionMemory({ session, messages, config, maxInpu
   loadExisting = async () => {
     const scopes = ['user', 'project', 'global'];
     const groups = await Promise.all(scopes.map((scope) => listMemories({ scope, workspaceRoot: session.projectDir || process.cwd() })));
-    const inbox = await listInbox();
-    return [...groups.flat(), ...inbox.filter((item) => item.scope !== 'project' || item.projectDir === session.projectDir)];
+    return groups.flat();
   },
 }) {
   const preflight = await judge.preflight(messages);
@@ -223,63 +212,7 @@ export async function reviewSessionMemory({ sessionId, config }) {
   const session = await loadSession(sessionId);
   const messages = visibleConversationMessages(session);
   if (messages.length < 2) return { skipped: true, reason: 'insufficient-conversation' };
-  // A changed decision policy must not reuse an earlier review's completion marker.
-  const contentHash = config?.harness?.distillation?.memory_enabled === true ? sha256(JSON.stringify({ conversation: conversationHash(messages),
-    distillation: config?.harness?.distillation || {}, enabled: config?.harness?.enabled,
-    provider: config?.harness?.provider, rollout: config?.harness?.rollout,
-    model: config?.harness?.providers?.[config?.harness?.provider]?.model,
-    endpoint: config?.harness?.providers?.[config?.harness?.provider]?.base_url,
-    hasKey: Boolean(config?.harness?.providers?.[config?.harness?.provider]?.api_key),
-  })) : conversationHash(messages);
-  const reviewerVersion = SESSION_MEMORY_REVIEWER_VERSION;
-  const leaseMs = Math.max(30000, Number(config?.memory?.background_review?.lease_ms || 120000));
-  const claim = await claimSessionMemoryReview({ sessionId, contentHash, reviewerVersion, leaseMs });
-  if (!claim.claimed) return { skipped: true, reason: claim.reason };
-
-  try {
-    const maxInputChars = Math.max(2000, Number(config?.memory?.background_review?.max_input_chars || 12000));
-    const candidates = await evaluateSessionMemory({ session, messages, config, maxInputChars });
-    let captured = 0;
-    for (const candidate of candidates) {
-      const idempotencyKey = `${sessionId}:${reviewerVersion}:${contentHash}:${candidate.semanticKey}`;
-      const entry = await captureToInbox({
-        scope: candidate.scope,
-        type: candidate.kind,
-        family: candidate.family,
-        summary: candidate.summary,
-        details: candidate.content,
-        source: 'session-review',
-        tags: ['session-review', candidate.decisionState].filter(Boolean),
-        semanticKey: candidate.semanticKey,
-        idempotencyKey,
-        evidence: {
-          sessionId,
-          reviewerVersion,
-          contentHash,
-          evidenceRoles: candidate.evidenceRoles,
-          evidenceMessageIndices: candidate.evidenceIndices,
-          decisionState: candidate.decisionState,
-          durableScore: candidate.durableScore,
-          confidence: candidate.confidence,
-          reason: candidate.reason,
-          ...(candidate.distillation ? { distillation: candidate.distillation } : {})
-        },
-        projectDir: session.projectDir || ''
-      });
-      if (!entry?.duplicate) captured += 1;
-    }
-    await completeSessionMemoryReview({
-      sessionId,
-      contentHash,
-      reviewerVersion,
-      reviewedMessageCount: messages.length,
-      candidateCount: captured
-    });
-    return { ok: true, sessionId, candidateCount: captured };
-  } catch (error) {
-    await failSessionMemoryReview({ sessionId, contentHash, reviewerVersion, error });
-    throw error;
-  }
+  return reviewSessionIntoSqlite({ session, messages, config });
 }
 
 function enqueueReview(sessionId, config, isCurrent = () => true) {
@@ -298,6 +231,7 @@ function enqueueReview(sessionId, config, isCurrent = () => true) {
 export function scheduleSessionMemoryReview({ sessionId, config, delayMs } = {}) {
   if (
     !sessionId ||
+    config?.memory?.enabled === false ||
     config?.memory?.writeback?.enabled === false ||
     config?.memory?.background_review?.enabled === false
   ) return false;
@@ -309,6 +243,7 @@ export function scheduleSessionMemoryReview({ sessionId, config, delayMs } = {})
 
 export function scheduleMemoryReviewBacklog({ config, currentSessionId } = {}) {
   if (
+    config?.memory?.enabled === false ||
     config?.memory?.writeback?.enabled === false ||
     config?.memory?.background_review?.enabled === false ||
     config?.memory?.background_review?.on_start === false

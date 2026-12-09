@@ -52,6 +52,7 @@ export function buildTurnUserPrompt({
   projectContextSnippet = '',
   projectContextGuidance = '',
   turnRoutingContext = '',
+  memoryText = '',
   userText = ''
 } = {}) {
   const prefix = String(turnContextPrefix || '').trim();
@@ -59,6 +60,7 @@ export function buildTurnUserPrompt({
   const guidance = String(projectContextGuidance || '').trim();
   const routing = String(turnRoutingContext || '').trim();
   const request = String(userText || '').trim();
+  const memory = String(memoryText || '').trim();
 
   const parts = [
     prefix,
@@ -66,8 +68,24 @@ export function buildTurnUserPrompt({
     snippet
       ? `<project_context>\n${snippet}\n${guidance ? `${guidance}\n` : ''}</project_context>`
       : '',
+    memory,
     request ? `<task>\n${request}\n</task>` : ''
   ].filter(Boolean);
 
   return parts.join('\n\n');
+}
+
+// Older sessions persisted generated recall both before raw input and inside
+// the assembled turn context. Leave the user's actual <task> body untouched.
+const STORED_MEMORY_BLOCK = /(?:^|\n\n)<(retrieved_memory|memory_corrections)>\n(?=Stored memories that may be relevant \(cite the id if you use one\)\.|These entries supersede the same ids in <core_memory>:|- \[(?:preference|convention|lesson|note)\][^\n]* summary=)[\s\S]*?\n<\/\1>(?=\n\n|$)/g;
+
+export function stripStoredMemoryBlocks(content) {
+  if (typeof content !== 'string') return content;
+  const wrapped = content.startsWith('<runtime>\n');
+  const task = wrapped ? content.indexOf('\n\n<task>\n') : -1;
+  if (!wrapped && !/^<(?:retrieved_memory|memory_corrections)>\n/.test(content)) return content;
+  const prefix = task < 0 ? content : content.slice(0, task);
+  const stripped = prefix.replace(STORED_MEMORY_BLOCK, '');
+  if (stripped === prefix) return content;
+  return task < 0 ? stripped.replace(/^\n\n/, '') : stripped + content.slice(task);
 }

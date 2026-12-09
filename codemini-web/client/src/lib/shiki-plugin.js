@@ -75,18 +75,24 @@ function getHighlighter() {
 }
 
 const loadedLangs = new Set();
+const pendingLanguages = new Map();
 async function ensureLang(lang) {
   if (!lang) return;
   if (loadedLangs.has(lang)) return;
-  const h = await getHighlighter();
-  try {
-    if (!h.getLoadedLanguages().includes(lang)) {
-      await h.loadLanguage(lang);
-    }
-    loadedLangs.add(lang);
-  } catch {
-    loadedLangs.add(lang); // mark to avoid retrying unknown langs
+  if (!pendingLanguages.has(lang)) {
+    const pending = getHighlighter().then(async (highlighter) => {
+      try {
+        if (!highlighter.getLoadedLanguages().includes(lang)) {
+          await highlighter.loadLanguage(lang);
+        }
+      } finally {
+        loadedLangs.add(lang);
+      }
+    }).finally(() => pendingLanguages.delete(lang));
+    pendingLanguages.set(lang, pending);
   }
+  // Unknown grammars fall back to plain text in both chat and file previews.
+  await pendingLanguages.get(lang).catch(() => {});
 }
 
 export function languageFromPath(filePath = "") {
@@ -118,8 +124,8 @@ const highlightCache = new Map();
 /**
  * While a code fence is still open, every streaming delta would re-tokenize the whole
  * block (about 20ms for 200 lines), which is what made finished blocks look late.
- * Streaming repaints are therefore rate limited per language: the previous tokens stay
- * on screen (so colours never disappear) and the next paint picks up the newest text.
+ * Streaming syntax repaint is rate limited per language. Keep the colours of
+ * unchanged leading lines and show the newest text immediately on the remaining lines.
  */
 const STREAM_REPAINT_BASE_MS = 100;
 const STREAM_REPAINT_MAX_MS = 400;
@@ -128,6 +134,26 @@ const streamPaints = new Map();
 function streamRepaintInterval(code) {
   const extra = Math.floor(String(code || "").length / 4000) * 100;
   return Math.min(STREAM_REPAINT_MAX_MS, STREAM_REPAINT_BASE_MS + extra);
+}
+
+function updateStreamingText(code, previous) {
+  if (code === previous.code) return previous.result;
+  const lines = code.split(/\r?\n/);
+  let unchangedLines = 0;
+  while (
+    unchangedLines < lines.length &&
+    unchangedLines < previous.result.tokens.length &&
+    lines[unchangedLines] === previous.lines[unchangedLines]
+  ) {
+    unchangedLines += 1;
+  }
+  return {
+    ...previous.result,
+    tokens: [
+      ...previous.result.tokens.slice(0, unchangedLines),
+      ...lines.slice(unchangedLines).map((line) => [{ content: line }]),
+    ],
+  };
 }
 
 function currentMs() {
@@ -234,35 +260,17 @@ export function createCodePlugin({ preload = true, now = currentMs } = {}) {
   const paintStreaming = (code, language) => {
     const result = doHighlight(code, language);
     if (!result) return null;
-    streamPaints.set(language, { tokens: result, updatedAt: now() });
+    streamPaints.set(language, { code, lines: code.split(/\r?\n/), result, updatedAt: now() });
     return result;
-  };
-
-  // One pending language load per language: while the grammar downloads, only the
-  // newest code is kept so the first paint does not tokenize every intermediate delta.
-  const pendingLoads = new Map();
-  const highlightAfterLoad = (code, language, callback) => {
-    const pending = pendingLoads.get(language);
-    if (pending) {
-      pending.code = code;
-      pending.callback = callback;
-      return;
-    }
-    const entry = { code, callback };
-    pendingLoads.set(language, entry);
-    ensureLang(language).then(() => {
-      pendingLoads.delete(language);
-      if (entry.callback) entry.callback(doHighlight(entry.code, language) || plainHighlight(entry.code));
-    }).catch(() => {
-      pendingLoads.delete(language);
-    });
   };
 
   const highlightNow = (code, language, callback) => {
     streamPaints.delete(language);
     const result = doHighlight(code, language);
     if (result) return result;
-    highlightAfterLoad(code, language, callback);
+    ensureLang(language).then(() => {
+      if (callback) callback(doHighlight(code, language) || plainHighlight(code));
+    }).catch(() => {});
     return plainHighlight(code);
   };
 
@@ -292,9 +300,14 @@ export function createCodePlugin({ preload = true, now = currentMs } = {}) {
 
       const previous = streamPaints.get(language);
       if (previous && now() - previous.updatedAt < streamRepaintInterval(text)) {
-        return previous.tokens;
+        return updateStreamingText(text, previous);
       }
-      return paintStreaming(text, language) || highlightNow(text, language, callback);
+      const painted = paintStreaming(text, language);
+      if (painted) return painted;
+      // The next stream update will pick up the grammar. Avoid highlighting
+      // intermediate snapshots in callbacks after the grammar finishes loading.
+      void ensureLang(language);
+      return plainHighlight(text);
     },
   };
 }

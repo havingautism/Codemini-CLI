@@ -12,6 +12,10 @@ function hasColor(tokens) {
     && tokens.some((line) => Array.isArray(line) && line.some((token) => token.htmlStyle || token.color));
 }
 
+function codeText(result) {
+  return result.tokens.map((line) => line.map((token) => token.content).join('')).join('\n');
+}
+
 test('an open code fence repaints on a rate limit instead of re-tokenizing every delta', async () => {
   resetCodePluginState();
   await highlightCodeLines('const seed = 1;', 'javascript');
@@ -28,7 +32,16 @@ test('an open code fence repaints on a rate limit instead of re-tokenizing every
     language: 'javascript',
     isIncomplete: true,
   });
-  assert.equal(throttled, first, 'skips re-tokenizing inside the rate limit window');
+  assert.equal(codeText(throttled), 'const a = 1;\nconst b = 2;');
+  assert.equal(throttled.tokens[0], first.tokens[0], 'keeps existing syntax colours');
+  assert.deepEqual(throttled.tokens[1], [{ content: 'const b = 2;' }]);
+
+  const changed = plugin.highlight({
+    code: 'const differentBlock = 3;',
+    language: 'javascript',
+    isIncomplete: true,
+  });
+  assert.deepEqual(changed.tokens, [[{ content: 'const differentBlock = 3;' }]]);
 
   clock = 600;
   const repainted = plugin.highlight({
@@ -38,7 +51,20 @@ test('an open code fence repaints on a rate limit instead of re-tokenizing every
   });
   assert.notEqual(repainted, first);
   assert.equal(repainted.tokens.length, 2, 'paints the newest text once the window elapsed');
-  assert.ok(hasColor(repainted.tokens));
+  assert.ok(hasColor([repainted.tokens[1]]));
+});
+
+test('two closed fences show text immediately and both get color after a shared grammar load', async () => {
+  const plugin = createCodePlugin({ preload: false });
+  const first = 'fn first() {}';
+  const second = 'fn second() {}';
+  const highlighted = [first, second].map((code) => new Promise((resolve) => {
+    const raw = plugin.highlight({ code, language: 'rust' }, resolve);
+    assert.equal(codeText(raw), code);
+  }));
+  const results = await Promise.all(highlighted);
+  assert.deepEqual(results.map(codeText), [first, second]);
+  assert.ok(results.every((result) => hasColor(result.tokens)));
 });
 
 test('a closed fence paints immediately and unknown languages stay plain', async () => {

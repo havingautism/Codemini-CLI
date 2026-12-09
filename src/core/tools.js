@@ -70,6 +70,7 @@ import {
   TEXT_EXTENSIONS,
   CODE_WRITE_GUARD_EXTENSIONS,
   LANGUAGE_FILE_TYPES,
+  MEMORY_ALWAYS_ALLOW_TOOLS,
 } from "./constants.js";
 import {
   globFilePathsByPattern,
@@ -85,10 +86,8 @@ import {
   listMemories,
   rememberMemory,
   searchMemories,
-  captureToInbox,
 } from "./memory-store.js";
 import { getMemoryMetrics } from "./memory-metrics.js";
-import { runDreamConsolidation } from "./dream-consolidate.js";
 import { inferMemoryScope, normalizeMemoryKind } from "./memory-policy.js";
 import { getReplyLanguageName } from "./reply-language.js";
 import { normalizePlanState } from "./plan-state.js";
@@ -144,6 +143,8 @@ import {
 import { atomicWriteUtf8 } from "./atomic-write.js";
 import { evaluate, fromConfig, mergeRules } from "./permission/index.js";
 import { collectNestedInstructions } from "./project-instructions.js";
+import { isMemoryEnabled } from "./memory-prompt.js";
+import { buildSqliteMemoryTools, LEGACY_ONLY_MEMORY_TOOLS, SQLITE_MEMORY_READ_TOOLS } from "./memory/tools.js";
 const BACKGROUND_TASK_RECENT_OUTPUT_LIMIT = 80;
 const BACKGROUND_TASK_POLL_MS = 150;
 const SKILL_ALIASES = new Map();
@@ -5124,24 +5125,6 @@ export function getBuiltinTools({
         },
       },
     },
-    dream_consolidate: {
-      type: "function",
-      function: {
-        name: "dream_consolidate",
-        description:
-          "Consolidate the Dream inbox into durable memories and write an audit report. Use off-hours or when asked. Do not call mid-task instead of save_memory.",
-        parameters: {
-          type: "object",
-          properties: {
-            scope: {
-              type: "string",
-              description: "user, global, or project.",
-            },
-            dry_run: { type: "boolean", description: "Preview only." },
-          },
-        },
-      },
-    },
     list_background_tasks: {
       type: "function",
       function: {
@@ -6531,17 +6514,12 @@ export function getBuiltinTools({
           sourceBranchId: context.branchId || '',
           agentRole: context.agentRole || ''
         };
-        const entry = typeof context.sink === 'function'
-          ? await context.sink(candidate)
-          : await captureToInbox({
-              scope: candidate.scope,
-              type: candidate.kind,
-              family: candidate.family,
-              summary: candidate.summary,
-              details: candidate.content,
-              source: "branch-candidate",
-              projectDir: workspaceRoot,
-            });
+        // Staged for the parent join, which stores it as a candidate fact in the
+        // SQLite memory DB. Without a sink there is nowhere to stage it.
+        if (typeof context.sink !== 'function') {
+          return { ok: false, candidate: true, scope: memoryScope, error: 'No fork branch is collecting memory candidates.' };
+        }
+        const entry = await context.sink(candidate);
         return { ok: true, candidate: true, scope: memoryScope, entry };
       }
       const saved = await rememberMemory({
@@ -6590,15 +6568,6 @@ export function getBuiltinTools({
         workspaceRoot,
       })),
     }),
-    dream_consolidate: async (args = {}) => {
-      return runDreamConsolidation({
-        dryRun: args.dry_run === true,
-        scope: args.scope || null,
-        workspaceRoot,
-        config,
-        writeAudit: true,
-      });
-    },
     skill: async (args = {}) => {
       const indexedSkills = await loadIndexedSkills(workspaceRoot);
       const allSkills = Array.from(indexedSkills.values())
@@ -7566,6 +7535,43 @@ export function getBuiltinTools({
     return Object.assign(wrapped, handler);
   };
 
+  // Register the access-layer memory tools and drop the retired definitions.
+  if (isMemoryEnabled(config)) {
+    const sqliteMemory = buildSqliteMemoryTools({ config, workspaceRoot });
+    for (const name of LEGACY_ONLY_MEMORY_TOOLS) {
+      delete handlers[name];
+      delete formatters[name];
+      delete deferredToolCatalog[name];
+    }
+    definitions = definitions.filter((def) => !LEGACY_ONLY_MEMORY_TOOLS.includes(def?.function?.name));
+    for (const name of SQLITE_MEMORY_READ_TOOLS) {
+      if (!definitions.some((def) => def?.function?.name === name)) definitions.push(sqliteMemory.definitions[name]);
+    }
+    for (const name of ["save_memory", "forget_memory"]) {
+      if (deferredToolCatalog[name]) deferredToolCatalog[name] = sqliteMemory.definitions[name];
+      definitions = definitions.map((def) => (def?.function?.name === name ? sqliteMemory.definitions[name] : def));
+    }
+    // Deleting must not depend on the model discovering a deferred tool: in
+    // the DeepSeek e2e run it answered "I have no tool to delete memories".
+    if (!definitions.some((def) => def?.function?.name === "forget_memory")) {
+      definitions.push(sqliteMemory.definitions.forget_memory);
+      delete deferredToolCatalog.forget_memory;
+    }
+    if (config?.memory?.candidate_writes === true) {
+      const stageMemory = handlers.save_memory;
+      sqliteMemory.handlers.save_memory = (args = {}) => stageMemory({
+        ...args,
+        kind: { decision: "convention", domain: "note", experience: "lesson" }[args.kind] || args.kind,
+      });
+      sqliteMemory.formatters.save_memory = formatters.save_memory;
+      sqliteMemory.handlers.forget_memory = async () => {
+        throw new Error("Forked tasks can propose memory candidates. Delete memories from the parent session.");
+      };
+    }
+    Object.assign(handlers, sqliteMemory.handlers);
+    Object.assign(formatters, sqliteMemory.formatters);
+  }
+
   const coordinatedHandlers = {};
   for (const [name, handler] of Object.entries(handlers)) {
     coordinatedHandlers[name] =
@@ -7579,6 +7585,19 @@ export function getBuiltinTools({
   if (sandboxPolicy.enabled && !osSandbox && !canAskApproval) {
     definitions = definitions.filter((def) => (def?.function?.name || def?.name) !== commandToolName);
   }
+  // memory.enabled = false: no memory tools, for either engine. Existing
+  // stored facts are left untouched; they just are not offered or written.
+  if (!isMemoryEnabled(config)) {
+    const hidden = new Set(MEMORY_ALWAYS_ALLOW_TOOLS);
+    definitions = definitions.filter((def) => !hidden.has(def?.function?.name || def?.name));
+    for (const name of hidden) {
+      delete handlers[name];
+      delete formatters[name];
+      delete deferredToolCatalog[name];
+      delete coordinatedHandlers[name];
+    }
+  }
+
   definitions = definitions.map(compactToolDefinition);
   for (const name of Object.keys(deferredToolCatalog)) {
     deferredToolCatalog[name] = compactToolDefinition(deferredToolCatalog[name]);

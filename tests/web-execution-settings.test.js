@@ -94,7 +94,8 @@ test('settings show new limits and security status with matching defaults and ra
     for (const key of ['context.preflight_trigger_pct', 'context.hard_limit_pct', 'context.microcompact_keep_recent']) {
       assert.equal(fields.some(f => f.path === key), false, key);
     }
-    for (const key of ['memory_enabled', 'skill_enabled', 'mode', 'confidence_threshold', 'max_candidates']) {
+    assert.equal(fields.some(f => f.path === 'harness.distillation.memory_enabled'), false);
+    for (const key of ['skill_enabled', 'mode', 'confidence_threshold', 'max_candidates']) {
       const field = fields.find(f => f.path === `harness.distillation.${key}`);
       assert.equal(field?.tab, 'decision');
       assert.ok(field.help.length > 20);

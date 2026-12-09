@@ -96,7 +96,7 @@ import {
 import { getReplyLanguage, stripReplyLanguageDirective, buildSystemPromptWithReplyLanguage, appendStructuredOutputLanguageRule } from './reply-language.js';
 import { composeSystemPrompt, insertBeforeVolatileTail } from './system-prompt-composer.js';
 import { getDailyModePromptAdditions } from './default-system-prompt.js';
-import { buildExecutionModeSwitchNotice, buildTurnContextPrefix, buildTurnUserPrompt } from './turn-context.js';
+import { buildExecutionModeSwitchNotice, buildTurnContextPrefix, buildTurnUserPrompt, stripStoredMemoryBlocks } from './turn-context.js';
 import { buildSubAgentShellRulesPrompt, buildSubAgentRuntimeNote, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getProjectIndexDir, getProjectPlansDir, getProjectSpecsDir, getProjectWorkspaceDir, getSessionsDir, getSkillsDir } from './paths.js';
 import { prepareRetryTurn } from './retry-turn.js';
@@ -130,13 +130,13 @@ import { createCrewWorkerScheduler } from './crew-scheduler.js';
 import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
-import { composeMemorySnapshot, isMemoryBootstrapEnabled } from './memory-prompt.js';
+import { isMemoryEnabled } from './memory-prompt.js';
+import { composeSqliteCoreSnapshot, commitForkMemoryCandidates, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, runSqliteDream, captureExplicitMemory, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
-import { captureToInbox, commitForkMemoryCandidates, listInbox } from './memory-store.js';
+
 import {
   classifyMemoryRoute,
   isSensitiveMemoryContent,
-  shouldAutoCaptureUserPrompt as shouldAutoCaptureUserPromptShared,
   buildMemoryRouteHintBlock
 } from './memory-policy.js';
 import {
@@ -158,7 +158,6 @@ import {
   listSubAgentHandoffs,
   saveSubAgentHandoff,
 } from './subagent-handoff-store.js';
-import { runDreamConsolidation } from './dream-consolidate.js';
 import {
   beginSessionMemoryActivity,
   scheduleMemoryReviewBacklog,
@@ -276,7 +275,8 @@ function modelContentForMessage(message) {
   const modelContent = typeof message?.model_content === 'string' && message.model_content
     ? message.model_content
     : '';
-  const baseContent = modelContent || message?.content;
+  const stored = modelContent || message?.content;
+  const baseContent = message?.role === 'user' ? stripStoredMemoryBlocks(stored) : stored;
   const images = Array.isArray(message?.model_images)
     ? message.model_images
     : [];
@@ -291,8 +291,7 @@ function modelContentForMessage(message) {
       }))
     ];
   }
-  if (!modelContent) return message?.content;
-  return modelContent;
+  return baseContent;
 }
 
 export function modelVisibleMessages(messages = []) {
@@ -492,7 +491,7 @@ export const EXECUTION_MODE_TOOL_POLICY = {
   code: [
     'read', 'search_code', 'grep', 'ast_grep', 'list', 'glob', 'ast_query', 'read_ast_node',
     'query_project_index', 'query_project_graph', 'tool_search', 'skill', 'web_fetch', 'web_search',
-    'save_memory',
+    'save_memory', 'memory_search', 'memory_read', 'session_search',
     'tasks',
     'edit', 'write', 'apply_patch', 'delete', 'run',
     'run_subagent', 'fork_task', 'land_workers', 'cancel_worker', 'crew_status', 'crew_send', 'crew_inbox', 'request_user_input',
@@ -2912,38 +2911,6 @@ function looksLikeSuccessfulStepOutput(text = '') {
   return true;
 }
 
-async function capturePlanFailureLesson({
-  goal = '',
-  step = {},
-  stepIndex = 0,
-  totalSteps = 0,
-  config = {}
-} = {}) {
-  if (config?.memory?.enabled === false || config?.memory?.auto_capture === false) return null;
-  const role = String(step?.role || 'step').trim() || 'step';
-  const title = String(step?.title || 'plan step').trim() || 'plan step';
-  const reason = String(step?.failureReason || step?.output || 'plan step failed').trim().slice(0, 400);
-  const summary = `[plan:${role}] ${title}`.slice(0, 120);
-  const details = [
-    `Goal: ${String(goal || '').trim().slice(0, 300)}`,
-    `Step: ${stepIndex + 1}/${Math.max(totalSteps, stepIndex + 1)} [${role}] ${title}`,
-    `Failure: ${reason}`,
-    'Promote only if this is a reusable lesson; discard one-off environment noise during Dream.'
-  ].join('\n');
-  try {
-    return await captureToInbox({
-      scope: 'project',
-      type: 'lesson',
-      summary,
-      details,
-      tags: ['plan-failure', role],
-      source: 'plan-failure'
-    });
-  } catch {
-    return null;
-  }
-}
-
 const IMPLEMENTATION_EVIDENCE_ROLES = new Set(['coder', 'refactorer', 'writer']);
 
 function implementationRoleHasToolEvidence(role, artifactPaths = []) {
@@ -4820,20 +4787,7 @@ async function askModelInSession({
     const last = session.messages[session.messages.length - 1];
     const alreadyInserted = last?.role === 'user' && String(last.content || '') === String(text);
     const hasFileMentions = typeof modelText === 'string' && modelText && modelText !== text;
-    const retrievedPart = typeof retrievedText === 'string' && retrievedText.trim() ? retrievedText.trim() : '';
-    let userContent = text;
-    let modelExtra = {};
-    if (hasFileMentions) {
-      // File mentions keep raw content (so findCurrentTurnUserIndex still
-      // matches) and fold retrieved memory into model_content.
-      modelExtra = {
-        model_content: retrievedPart ? `${retrievedPart}\n\n${modelText}` : modelText,
-      };
-    } else if (retrievedPart) {
-      // No file mentions: prepend retrieved memory to the user content so the
-      // stored history stays byte-stable (cache-friendly) across turns.
-      userContent = `${retrievedPart}\n\n${text}`;
-    }
+    const modelExtra = hasFileMentions ? { model_content: modelText } : {};
     const imageExtra = Array.isArray(modelImages) && modelImages.length
       ? { model_images: modelImages }
       : {};
@@ -4845,7 +4799,7 @@ async function askModelInSession({
       : {};
     const memoryExtra = memoryInject && typeof memoryInject === 'object' ? { memoryInject } : {};
     if (!alreadyInserted) {
-      const userMessage = stampedMessage('user', userContent, { ...modelExtra, ...imageExtra, ...selectedSkillExtra, ...memoryExtra });
+      const userMessage = stampedMessage('user', text, { ...modelExtra, ...imageExtra, ...selectedSkillExtra, ...memoryExtra });
       session.messages.push(userMessage);
       if (compacted) {
         compacted.push({ ...userMessage, compact_source_index: session.messages.length - 1 });
@@ -4899,13 +4853,17 @@ async function askModelInSession({
   const effectiveSystemPrompt = skipExecutionModeInsert
     ? systemPromptText
     : insertBeforeVolatileTail(systemPromptText, modePromptBlocks);
-  const projectContextPrompt = buildTurnUserPrompt({
+  const turnPromptOptions = {
     turnContextPrefix: buildTurnContextPrefix(config),
     projectContextSnippet,
     projectContextGuidance,
     turnRoutingContext,
     userText: modelInputText
-  });
+  };
+  const durableTurnPrompt = buildTurnUserPrompt(turnPromptOptions);
+  const projectContextPrompt = retrievedText
+    ? buildTurnUserPrompt({ ...turnPromptOptions, memoryText: retrievedText })
+    : durableTurnPrompt;
 
   const inFlightCrewWorkers = crewWorkersInFlight instanceof Set
     ? crewWorkersInFlight
@@ -5984,13 +5942,13 @@ async function askModelInSession({
       : baseInitialMessages;
   if (persistSession && text) {
     const userMessage = session.messages[turnStartMessageCount];
-    const nextUserMessage = attachCurrentTurnModelContent(userMessage, projectContextPrompt);
+    const nextUserMessage = attachCurrentTurnModelContent(userMessage, durableTurnPrompt);
     if (nextUserMessage !== userMessage) {
       session.messages[turnStartMessageCount] = nextUserMessage;
       if (compacted) {
         compacted[turnStartCompactedCount] = attachCurrentTurnModelContent(
           compacted[turnStartCompactedCount],
-          projectContextPrompt,
+          durableTurnPrompt,
         );
         onCompactedUpdate?.(compacted);
       }
@@ -6421,7 +6379,8 @@ async function askModelInSession({
       onForkJoin: (candidates) => commitForkMemoryCandidates({
         candidates,
         sessionId: session.id,
-        workspaceRoot
+        workspaceRoot,
+        config
       }),
       changeTracker: changeTracker?.enabled
         ? {
@@ -7411,28 +7370,12 @@ ${diffReview}`.trim();
     });
 
     if (stepRecord.failed && i < steps.length - 1) {
-      await capturePlanFailureLesson({
-        goal,
-        step: stepRecord,
-        stepIndex: i,
-        totalSteps: steps.length,
-        config
-      });
       const summarizerIndex = steps.findIndex((candidate, index) => index > i && candidate.role === 'summarizer');
       if (summarizerIndex > i) {
         i = summarizerIndex - 1;
         continue;
       }
       break;
-    }
-    if (stepRecord.failed && i >= steps.length - 1) {
-      await capturePlanFailureLesson({
-        goal,
-        step: stepRecord,
-        stepIndex: i,
-        totalSteps: steps.length,
-        config
-      });
     }
   }
 
@@ -7464,19 +7407,6 @@ ${diffReview}`.trim();
       ? 'Implementation changed files but no tester step ran.'
       : 'Implementation changed files but tester step failed or left items Not Verified.';
     summaryLines.push(`[VERIFIER] ${reason}`);
-    await capturePlanFailureLesson({
-      goal,
-      step: {
-        role: 'tester',
-        title: 'Verifier gate',
-        failed: true,
-        failureReason: reason,
-        output: reason
-      },
-      stepIndex: results.length,
-      totalSteps: steps.length,
-      config
-    });
   }
 
   if (signal?.aborted) {
@@ -8405,14 +8335,37 @@ export async function createChatRuntime({
     return value;
   };
   const getSessionMemoryBootstrap = async () => {
-    if (!isMemoryBootstrapEnabled(config)) return '';
-    if (typeof currentSession?.memoryBootstrapSnapshot === 'string') {
+    if (!isMemoryEnabled(config)) return '';
+    if (Array.isArray(currentSession?.memoryCoreFrozen?.facts)
+        && typeof currentSession?.memoryBootstrapSnapshot === 'string') {
       return currentSession.memoryBootstrapSnapshot;
     }
-    const composed = await composeMemorySnapshot({ config, workspaceRoot: root, query: '' }).catch(() => ({ text: '' }));
+    await prepareSqliteMemory({ config, workspaceRoot: root });
+    let composed = { text: '', frozen: { facts: [], digest: '' } };
+    try { composed = composeSqliteCoreSnapshot({ config, workspaceRoot: root }); } catch { /* engine unavailable */ }
     currentSession.memoryBootstrapSnapshot = composed.text || '';
+    currentSession.memoryCoreFrozen = composed.frozen || { facts: [], digest: '' };
     await saveSession(currentSession).catch(() => {});
     return currentSession.memoryBootstrapSnapshot;
+  };
+  // sqlite engine, per turn: deletes/revokes of frozen L0 facts force a
+  // rebuild (they must leave the cached prefix); edits ride in the user tail.
+  const refreshSqliteMemoryTurn = async (userQuery = '') => {
+    const frozen = currentSession?.memoryCoreFrozen || { facts: [] };
+    let plan;
+    try { plan = refreshSqliteCoreSnapshot({ config, workspaceRoot: root, frozen }); } catch { return { retrievedText: '', inject: null }; }
+
+    if (plan.action === 'rebuild') {
+      currentSession.memoryBootstrapSnapshot = plan.text || '';
+      currentSession.memoryCoreFrozen = plan.frozen || { facts: [], digest: '' };
+      await saveSession(currentSession).catch(() => {});
+    }
+    let recalled = '';
+    try {
+      recalled = recallSqliteMemory({ config, workspaceRoot: root, query: userQuery, frozen: currentSession?.memoryCoreFrozen || frozen });
+    } catch { /* recall is best effort */ }
+    const corrections = plan.action === 'correct' ? plan.corrections : '';
+    return { retrievedText: [corrections, recalled].filter(Boolean).join('\n\n'), inject: null };
   };
   const reloadCommandsAndSkills = async ({ force = false } = {}) => {
     if (!force && Date.now() - commandsReloadedAt < COMMAND_RELOAD_TTL_MS) return false;
@@ -8735,44 +8688,6 @@ export async function createChatRuntime({
     if (derivedTitle) titleCoordinator.emit(currentSession.id, currentSession.title);
   };
 
-  const captureCompactSummary = async ({ summary, mode, beforeTokens, afterTokens }) => {
-    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false) return null;
-    const normalizedSummary = String(summary || '').trim();
-    if (!normalizedSummary) return null;
-    const entrySummary = `Context compacted (${mode}): ${beforeTokens} -> ${afterTokens} tokens`;
-    return captureToInbox({
-      scope: 'project',
-      type: 'note',
-      summary: entrySummary,
-      details: normalizedSummary,
-      tags: ['compact', 'context-summary'],
-      source: 'auto-compact',
-      projectDir: root
-    }).catch(() => null);
-  };
-
-  const shouldAutoCaptureUserPrompt = (text) => {
-    if (config?.memory?.enabled === false || config?.memory?.auto_capture === false) return false;
-    return shouldAutoCaptureUserPromptShared(text);
-  };
-
-  const captureUserPromptForDream = async (text) => {
-    // The background reviewer evaluates the completed exchange with evidence and
-    // replaces noisy task-prompt capture. Keep this path only as a fallback.
-    if (config?.memory?.background_review?.enabled !== false) return null;
-    if (!shouldAutoCaptureUserPrompt(text)) return null;
-    const value = String(text || '').replace(/\s+/g, ' ').trim();
-    return captureToInbox({
-      scope: 'project',
-      type: 'note',
-      summary: `User task: ${value.slice(0, 120)}`,
-      details: value,
-      tags: ['user-prompt'],
-      source: 'auto-user-prompt',
-      projectDir: root
-    }).catch(() => null);
-  };
-
   const getSkillIndexPrompt = async () => {
     const skillIndexCacheKey = `${executionMode}:${JSON.stringify(config.skills || {})}:${Array.from(commands.keys()).sort().join(',')}`;
     if (
@@ -8797,13 +8712,14 @@ export async function createChatRuntime({
     includeMemoryGuide = true,
     userQuery = '',
   } = {}) => {
-    const memoryGuide = 'Use save_memory for explicit requests to retain durable information. Coding discoveries go through session review.';
-    const [skillsPrompt, memorySnapshot, recalled] = await Promise.all([
+    const memoryEnabled = isMemoryEnabled(config);
+    if (memoryEnabled) await getSessionMemoryBootstrap();
+    const [skillsPrompt, recalled] = await Promise.all([
       includeSkillIndex ? getSkillIndexPrompt() : Promise.resolve(''),
-      getSessionMemoryBootstrap(),
-      composeMemorySnapshot({ config, workspaceRoot: root, query: userQuery, includeBootstrap: false })
-        .catch(() => ({ retrievedText: '', inject: null })),
+      memoryEnabled ? refreshSqliteMemoryTurn(userQuery) : { retrievedText: '', inject: null },
     ]);
+    // Read after the refresh: a rebuild replaces the frozen L0 block.
+    const memorySnapshot = await getSessionMemoryBootstrap();
     turnMemorySnapshot = recalled;
     return composeSystemPrompt({
       shellRulesPrompt: getMemoizedBaseSystemPrompt(),
@@ -8811,7 +8727,7 @@ export async function createChatRuntime({
       workspaceRoot: root,
       skillsPrompt,
       memorySnapshot,
-      extraPrompts: includeMemoryGuide && config?.memory?.enabled !== false ? [memoryGuide] : [],
+      extraPrompts: includeMemoryGuide && memoryEnabled ? [SQLITE_MEMORY_GUIDE] : [],
       soulContext: usesEngineeringRuntime(executionMode) ? 'coding' : 'daily',
     });
   };
@@ -9348,14 +9264,17 @@ export async function createChatRuntime({
       rememberExecutionMode: options?.crewWake !== true,
     });
     syncExecutionModeWithSession();
-    void captureUserPromptForDream(expandedText);
+    if (isMemoryEnabled(config)) {
+      // Cited fact ids are the usage signal for L0 decay and promotion.
+      try { recordSqliteMemoryCitations({ config, workspaceRoot: root, text: result.text }); } catch { /* best effort */ }
+    }
     return { type: 'assistant', text: result.text, aborted: !!result.aborted };
     } finally {
       activeTurnCount -= 1;
       // A finished turn's controller must not swallow a later stop.
       if (activeAbortController === turnAbortController) activeAbortController = null;
       endMemoryActivity();
-      if (config?.memory?.background_review?.after_turn !== false) {
+      if (isMemoryEnabled(config) && config?.memory?.background_review?.after_turn !== false) {
         scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
       }
       if (!crewWakeExternalSubmit) {
@@ -9483,7 +9402,7 @@ export async function createChatRuntime({
       dismissedAlwaysSkills: normalized.dismissedAlwaysSkills,
       selectedSkillNames: composed.skillNames
     });
-    if (result?.type === 'assistant' && config?.memory?.background_review?.after_turn !== false) {
+    if (result?.type === 'assistant' && isMemoryEnabled(config) && config?.memory?.background_review?.after_turn !== false) {
       scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
     }
     return result;
@@ -9508,22 +9427,18 @@ export async function createChatRuntime({
     }), approvalRequestState.current));
     const payload = normalized.payload;
     const handlers = {
-      [CHAT_ACTIONS.CAPTURE]: async () => captureToInbox({
-        summary: String(payload.summary || '').trim(),
-        scope: payload.scope || 'project',
-        type: payload.type || 'note',
-        details: String(payload.details || '').trim(),
-        source: 'chat-action',
-        projectDir: root
-      }),
-      [CHAT_ACTIONS.INBOX]: async () => listInbox(),
-      [CHAT_ACTIONS.DREAM]: async () => runDreamConsolidation({
-        dryRun: payload.dryRun === true,
-        scope: payload.scope || null,
-        workspaceRoot: root,
-        config,
-        writeAudit: true
-      }),
+      [CHAT_ACTIONS.CAPTURE]: async () => {
+        const saved = captureExplicitMemory({
+          summary: String(payload.summary || '').trim(),
+          details: String(payload.details || '').trim(),
+          scope: payload.scope || '',
+          config,
+          workspaceRoot: root
+        });
+        if (saved.skipped) return { type: 'system', text: 'Memory is off; nothing was saved.' };
+        return { type: 'system', text: `Saved to memory (${saved.scope}): ${String(payload.summary || '').trim()}` };
+      },
+      [CHAT_ACTIONS.DREAM]: async () => runSqliteDream({ config, workspaceRoot: root }),
       [CHAT_ACTIONS.SPEC_REJECT]: async () => {
         currentSession.specState = null;
         if (currentSession.planState?.status === 'pending_spec_approval') currentSession.planState = null;

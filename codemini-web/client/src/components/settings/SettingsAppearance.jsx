@@ -4,6 +4,7 @@ import { SettingsSection } from './SettingsSection.jsx';
 import { SettingsField } from './SettingsField.jsx';
 import { SettingsChoiceList } from './SettingsChoiceList.jsx';
 import { SettingsSegmentedControl } from './SettingsSegmentedControl.jsx';
+import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 
 export function SettingsAppearance({ value, onChange, disabled }) {
@@ -51,6 +52,14 @@ export function SettingsAppearance({ value, onChange, disabled }) {
             { value: 'serif', label: t('appearanceSerif'), description: 'Source Serif 4 · Noto Serif SC' },
             { value: 'system', label: t('appearanceSystemFont'), description: t('appearanceSystemFontHelp') },
           ]}
+        />
+      </SettingsField>
+      <SettingsField id="appearance-streaming-motion" label={t('appearanceReduceStreamingMotion')} description={t('appearanceReduceStreamingMotionHelp')} inline>
+        <Switch
+          id="appearance-streaming-motion"
+          checked={value.reduceStreamingMotion}
+          disabled={disabled}
+          onCheckedChange={(reduced) => change('reduceStreamingMotion', reduced)}
         />
       </SettingsField>
     </SettingsSection>

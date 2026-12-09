@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { rememberMemory, listMemories, replaceMemoryBucket, listInbox } from '../src/core/memory-store.js';
+import { rememberMemory, listMemories, replaceMemoryBucket } from '../src/core/memory-store.js';
 import { recordRetrievedOutcome, confirmRetrievedMemories } from '../src/core/memory-retriever.js';
 import { withMemoryEnv } from './helpers/memory-env.js';
 
@@ -65,13 +65,9 @@ test('Dream bucket replace keeps reinforcement counts for the same fact', async 
   });
 });
 
-test('tool failure recalls coding memory after execute, not before every call', async () => {
+test('tool failures leave memory extraction to session review', async () => {
   const source = await fs.readFile(new URL('../src/core/agent-loop.js', import.meta.url), 'utf8');
-  const executeAt = source.indexOf('await toolRuntime.execute(toolName');
-  assert.ok(executeAt > 0);
-  assert.equal(source.slice(Math.max(0, executeAt - 700), executeAt).includes('retrieveMemories'), false);
-  assert.match(source, /renderRecoveryMemory/);
-  assert.match(source, /mode:\s*['"]failure['"]/);
+  assert.doesNotMatch(source, /retrieveMemories|renderRecoveryMemory|captureToolFailure/);
 });
 
 test('three confirmations promote a lesson to longterm', async () => {
@@ -122,25 +118,3 @@ test('content update bumps revision and keeps confirmation count', async () => {
     assert.ok(kept.revision >= 2);
   });
 });
-
-test('fork save_memory writes an inbox candidate instead of durable memory', async () => {
-  await withMemoryEnv(async (dir) => {
-    const { getBuiltinTools } = await import('../src/core/tools.js');
-    const { handlers } = getBuiltinTools({
-      workspaceRoot: dir,
-      config: { memory: { candidate_writes: true, max_items_per_scope: 50 } }
-    });
-    const result = await handlers.save_memory({
-      scope: 'project',
-      kind: 'note',
-      content: 'Branch-only observation about tsx'
-    });
-    assert.equal(result.candidate, true);
-    const durable = await listMemories({ scope: 'project', workspaceRoot: dir });
-    assert.equal(durable.length, 0);
-    const inbox = await listInbox();
-    assert.equal(inbox.length, 1);
-    assert.match(inbox[0].details || inbox[0].summary, /tsx/);
-  });
-});
-

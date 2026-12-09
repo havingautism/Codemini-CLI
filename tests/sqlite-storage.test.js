@@ -27,13 +27,6 @@ import {
   failSessionMemoryReview
 } from '../src/core/memory-review-store.js';
 import {
-  archiveEntry,
-  captureToInbox,
-  listArchive,
-  listInbox,
-  updateInboxEntry
-} from '../src/core/memory-store.js';
-import {
   initializeProjectIndex,
   queryProjectIndex,
   refreshIndexedFile
@@ -186,17 +179,6 @@ test('memory review leases and queue transitions are transactional', async () =>
       sessionId: 's2', contentHash: 'h2', reviewerVersion: 1, error: new Error('nope')
     })).status, 'failed');
 
-    const entry = await captureToInbox({
-      summary: 'Prefer SQLite transactions', scope: 'global', idempotencyKey: 'sqlite-rule'
-    });
-    const duplicate = await captureToInbox({
-      summary: 'Prefer SQLite transactions', scope: 'global', idempotencyKey: 'sqlite-rule'
-    });
-    assert.equal(duplicate.duplicate, true);
-    assert.equal((await updateInboxEntry(entry.id, { lifecycle: 'operational' })).lifecycle, 'operational');
-    await archiveEntry(entry, 'tested');
-    assert.equal((await listInbox({})).length, 0);
-    assert.equal((await listArchive({ scope: 'global' }))[0].archiveReason, 'tested');
   });
 });
 

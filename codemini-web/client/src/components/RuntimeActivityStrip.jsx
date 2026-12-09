@@ -19,7 +19,7 @@ const STATUS_STYLES = {
   },
 };
 
-const ACTIVITY_ICONS = { compact: ArrowsInSimple, inbox: Tray };
+const ACTIVITY_ICONS = { compact: ArrowsInSimple, memory: Tray };
 
 export function RuntimeActivityStrip({ activities = [] }) {
   const visible = activities

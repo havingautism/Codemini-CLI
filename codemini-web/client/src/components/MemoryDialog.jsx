@@ -6,7 +6,6 @@ import {
   CaretRight,
   Folder,
   MagnifyingGlass,
-  Moon,
   Tray,
   Trash,
   WarningCircle,
@@ -18,7 +17,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmentedControl.jsx";
 import { ResourceLibraryDialog } from "@/components/ResourceLibraryDialog.jsx";
 import { ConfirmDialog } from "@/components/ConfirmDialog.jsx";
@@ -27,7 +25,6 @@ import * as api from "@/hooks/use-api";
 import { t } from "../../i18n/index.js";
 
 const SCOPES = ["user", "project", "global"];
-const INBOX_SCOPES = ["all", ...SCOPES];
 const FAMILIES = ["all", "personal", "repo", "coding", "procedure"];
 
 function formatMemoryTime(value) {
@@ -97,14 +94,6 @@ function scopeLabel(scope) {
 
 function memoryKey(memory, scope) {
   return `${memory?.projectDir || scope}:${memory?.id || ""}`;
-}
-
-function itemTimestamp(item, inbox) {
-  return inbox ? item?.timestamp : item?.updatedAt;
-}
-
-function itemKind(item, inbox) {
-  return inbox ? item?.type : item?.kind;
 }
 
 function projectDisplayName(value) {
@@ -256,102 +245,6 @@ function MemoryDetailPane({ memory, scope }) {
   );
 }
 
-function InboxDetailPane({ entry }) {
-  if (!entry) {
-    return (
-      <div className="flex h-full items-center justify-center text-[13px] text-(--text-muted)">
-        {t("noInboxEntries")}
-      </div>
-    );
-  }
-
-  const { title } = memoryDisplayParts({
-    summary: entry.summary,
-    content: entry.details,
-  });
-  const details = String(entry.details || entry.summary || "").trim() || t("noPreview");
-  const capturedLabel = formatMemoryTime(entry.timestamp);
-  const confidence = Number(entry.evidence?.confidence);
-  const confidenceLabel = Number.isFinite(confidence)
-    ? `${Math.round(confidence * 100)}%`
-    : "";
-  const durableScore = Number(entry.evidence?.durableScore);
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-(--border-default) px-5 py-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 truncate text-[17px] font-semibold leading-6 text-(--text-primary)">
-            {title}
-          </h3>
-          <Badge variant="outline" className="h-6 rounded-md px-2 text-[11px]">
-            {memoryKindLabel(entry.type || "note")}
-          </Badge>
-          {entry.family ? (
-            <Badge variant="secondary" className="h-6 rounded-md px-2 text-[11px]">
-              {memoryFamilyLabel(entry.family)}
-            </Badge>
-          ) : null}
-        </div>
-        <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-(--text-muted)">
-          <span>{scopeLabel(entry.scope)}</span>
-          {entry.source ? <span>{t("inboxSource")}: {entry.source}</span> : null}
-          {capturedLabel ? <span>{capturedLabel}</span> : null}
-          {confidenceLabel ? <span>{confidenceLabel}</span> : null}
-          {Number.isFinite(durableScore) ? (
-            <span>{t("inboxDurableScore")}: {durableScore}/10</span>
-          ) : null}
-        </div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-smooth p-5">
-        <div className="flex flex-col gap-5 text-[13px] leading-6 text-(--text-primary)">
-          <pre className="codemini-resource-detail-prose whitespace-pre-wrap break-words">{details}</pre>
-          {entry.suggestedAction ? (
-            <section className="flex flex-col gap-1">
-              <h4 className="text-[11px] font-medium uppercase tracking-wide text-(--text-muted)">
-                {t("inboxSuggestedAction")}
-              </h4>
-              <p>{entry.suggestedAction}</p>
-            </section>
-          ) : null}
-          <DistillationSummary decision={entry.evidence?.distillation} />
-          {entry.evidence?.reason ? (
-            <section className="flex flex-col gap-1">
-              <h4 className="text-[11px] font-medium uppercase tracking-wide text-(--text-muted)">
-                {t("inboxEvidence")}
-              </h4>
-              <p>{entry.evidence.reason}</p>
-            </section>
-          ) : null}
-          {entry.evidence?.failed_approach ? (
-            <section className="flex flex-col gap-1">
-              <h4 className="text-[11px] font-medium uppercase tracking-wide text-(--text-muted)">
-                {t("memoryFailedApproach")}
-              </h4>
-              <p>{entry.evidence.failed_approach}</p>
-            </section>
-          ) : null}
-          {entry.evidence?.working_approach ? (
-            <section className="flex flex-col gap-1">
-              <h4 className="text-[11px] font-medium uppercase tracking-wide text-(--text-muted)">
-                {t("memoryWorkingApproach")}
-              </h4>
-              <p>{entry.evidence.working_approach}</p>
-            </section>
-          ) : null}
-          {Array.isArray(entry.tags) && entry.tags.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
-              {entry.tags.map((tag) => (
-                <Badge key={tag} variant="secondary">{tag}</Badge>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function MemoryGroupHeader({ name, count, collapsed, title, onClick }) {
   return (
     <button
@@ -377,12 +270,10 @@ function MemoryGroupHeader({ name, count, collapsed, title, onClick }) {
   );
 }
 
-function MemoryCard({ memory, inbox = false, selected, deleting, onSelect, onDelete }) {
+function MemoryCard({ memory, selected, deleting, onSelect, onDelete }) {
   const pinned = !!memory.pinned;
-  const { title, preview } = memoryDisplayParts(
-    inbox ? { summary: memory.summary, content: memory.details } : memory,
-  );
-  const updatedLabel = formatMemoryTime(itemTimestamp(memory, inbox));
+  const { title, preview } = memoryDisplayParts(memory);
+  const updatedLabel = formatMemoryTime(memory?.updatedAt);
 
   const handleDeleteClick = (event) => {
     event.stopPropagation();
@@ -413,7 +304,7 @@ function MemoryCard({ memory, inbox = false, selected, deleting, onSelect, onDel
             {title}
           </span>
           <Badge variant="outline" className="h-5 rounded-md px-1.5 text-[11px]">
-            {memoryKindLabel(itemKind(memory, inbox) || "note")}
+            {memoryKindLabel(memory?.kind || "note")}
           </Badge>
           {memory.family ? (
             <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-[11px]">
@@ -450,8 +341,8 @@ function MemoryCard({ memory, inbox = false, selected, deleting, onSelect, onDel
             disabled={deleting}
             className="text-(--accent-red) hover:bg-(--accent-red-bg) hover:text-(--accent-red)"
             onClick={handleDeleteClick}
-            aria-label={inbox ? t("discard") : t("delete")}
-            title={inbox ? t("discard") : t("delete")}
+            aria-label={t("delete")}
+            title={t("delete")}
           >
             <Trash size={15} />
           </Button>
@@ -462,28 +353,21 @@ function MemoryCard({ memory, inbox = false, selected, deleting, onSelect, onDel
 }
 
 export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
-  const [view, setView] = useState("memory");
   const [memoryScope, setMemoryScope] = useState("user");
-  const [inboxScope, setInboxScope] = useState("all");
   const [memoryFamily, setMemoryFamily] = useState("all");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [items, setItems] = useState([]);
-  const [inboxCount, setInboxCount] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [organizing, setOrganizing] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [deletingId, setDeletingId] = useState("");
   const [pendingDelete, setPendingDelete] = useState(null);
   const [selectedItem, setSelectedItem] = useState(null);
   const [collapsedProjects, setCollapsedProjects] = useState(() => new Set());
   const loadSeq = useRef(0);
 
-  const inbox = view === "inbox";
-  const scope = inbox ? inboxScope : memoryScope;
-  const setScope = inbox ? setInboxScope : setMemoryScope;
-  const scopeOptions = inbox ? INBOX_SCOPES : SCOPES;
+  const scope = memoryScope;
+  const setScope = setMemoryScope;
   const trimmedQuery = debouncedQuery;
   const projectKey = projectDirsKey(projectDirs);
   const requestProjectDirs = useMemo(
@@ -491,17 +375,6 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     [projectKey],
   );
 
-  const refreshInboxCount = useCallback(async () => {
-    try {
-      const result = await api.fetchInbox({
-        scope: "all",
-        projectDirs: requestProjectDirs,
-      });
-      if (!result?.error) setInboxCount(Array.isArray(result.items) ? result.items.length : 0);
-    } catch {
-      // The main list surfaces actionable errors; the count is best effort.
-    }
-  }, [requestProjectDirs]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 200);
@@ -513,22 +386,15 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     setLoading(true);
     setError("");
     try {
-      const result = inbox
-        ? await api.fetchInbox({
-            scope,
-            query: trimmedQuery,
-            projectDirs: requestProjectDirs,
-          })
-        : await api.fetchMemories({
-            scope,
-            query: trimmedQuery,
-            projectDirs: requestProjectDirs,
-          });
+      const result = await api.fetchMemories({
+        scope,
+        query: trimmedQuery,
+        projectDirs: requestProjectDirs,
+      });
       if (requestId !== loadSeq.current) return;
       if (result?.error) throw new Error(result.message || t("memoryLoadFailed"));
       const nextItems = Array.isArray(result.items) ? result.items : [];
       setItems(nextItems);
-      if (inbox && scope === "all" && !trimmedQuery) setInboxCount(nextItems.length);
     } catch (err) {
       if (requestId !== loadSeq.current) return;
       setItems([]);
@@ -536,17 +402,12 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     } finally {
       if (requestId === loadSeq.current) setLoading(false);
     }
-  }, [inbox, scope, trimmedQuery, requestProjectDirs]);
+  }, [scope, trimmedQuery, requestProjectDirs]);
 
   useEffect(() => {
     if (!open) return;
     loadEntries();
   }, [open, loadEntries]);
-
-  useEffect(() => {
-    if (!open) return;
-    refreshInboxCount();
-  }, [open, refreshInboxCount]);
 
   const visibleItems = useMemo(() => {
     if (memoryFamily === "all") return items;
@@ -555,12 +416,12 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
 
   const kindCounts = useMemo(() => {
     const counts = visibleItems.reduce((acc, item) => {
-      const kind = itemKind(item, inbox) || "note";
+      const kind = item?.kind || "note";
       acc[kind] = (acc[kind] || 0) + 1;
       return acc;
     }, {});
     return Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  }, [visibleItems, inbox]);
+  }, [visibleItems]);
 
   const groupedItems = useMemo(() => {
     if (scope !== "project") return { regular: visibleItems, projectGroups: [] };
@@ -601,16 +462,6 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     });
   }, []);
 
-  const handleViewChange = (nextView) => {
-    setView(nextView);
-    setQuery("");
-    setDebouncedQuery("");
-    setItems([]);
-    setSelectedItem(null);
-    setError("");
-    setNotice("");
-  };
-
   const handleDelete = (item) => {
     if (!item?.id) return;
     setPendingDelete(item);
@@ -622,44 +473,16 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     setDeletingId(memoryKey(item, scope));
     setError("");
     try {
-      const result = inbox
-        ? await api.discardInboxEntry(item.id)
-        : await api.forgetMemory(scope, item.id, item.projectDir);
+      const result = await api.forgetMemory(scope, item.id, item.projectDir);
       if (result?.error) {
-        throw new Error(result.message || t(inbox ? "discardFailed" : "deleteFailed"));
+        throw new Error(result.message || t("deleteFailed"));
       }
       setPendingDelete(null);
       await loadEntries();
-      if (inbox && scope !== "all") await refreshInboxCount();
     } catch (err) {
-      setError(err.message || t(inbox ? "discardFailed" : "deleteFailed"));
+      setError(err.message || t("deleteFailed"));
     } finally {
       setDeletingId("");
-    }
-  };
-
-  const handleDream = async () => {
-    if (organizing) return;
-    setOrganizing(true);
-    setError("");
-    setNotice("");
-    try {
-      const result = await api.runInboxDream(scope);
-      if (result?.error) throw new Error(result.message || t("inboxDreamFailed"));
-      const promotions = Array.isArray(result.promotions) ? result.promotions.length : 0;
-      const archives = (Array.isArray(result.archives) ? result.archives.length : 0)
-        + (Array.isArray(result.rejections) ? result.rejections.length : 0);
-      setNotice(
-        t("inboxDreamComplete")
-          .replace("{{promotions}}", String(promotions))
-          .replace("{{archives}}", String(archives)),
-      );
-      await loadEntries();
-      await refreshInboxCount();
-    } catch (err) {
-      setError(err.message || t("inboxDreamFailed"));
-    } finally {
-      setOrganizing(false);
     }
   };
 
@@ -667,7 +490,6 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     <MemoryCard
       key={memoryKey(item, scope)}
       memory={item}
-      inbox={inbox}
       selected={memoryKey(item, scope) === memoryKey(selectedItem, scope)}
       deleting={deletingId === memoryKey(item, scope)}
       onSelect={setSelectedItem}
@@ -683,18 +505,7 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
         title={t("memoryManagement")}
         description={t("memoryPanelHint")}
       >
-        <Tabs value={view} onValueChange={handleViewChange} className="h-full min-h-0 gap-0">
-          <div className="flex shrink-0 items-center border-b border-(--border-default) px-3 py-2">
-            <TabsList variant="line" className="h-8">
-              <TabsTrigger value="memory">{t("memoryTab")}</TabsTrigger>
-              <TabsTrigger value="inbox">
-                {t("memoryInboxTab")}
-                {inboxCount > 0 ? <Badge variant="secondary">{inboxCount}</Badge> : null}
-              </TabsTrigger>
-            </TabsList>
-          </div>
-
-          <TabsContent value={view} className="min-h-0 flex-1">
+        <div className="h-full min-h-0">
           <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)]">
             <div className="flex min-h-0 flex-col gap-3 border-b border-(--border-default) p-3 lg:border-b-0 lg:border-r">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -713,16 +524,6 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  {inbox ? (
-                    <Button
-                      variant="outline"
-                      onClick={handleDream}
-                      disabled={organizing || loading || inboxCount === 0}
-                    >
-                      <Moon data-icon="inline-start" />
-                      {t(organizing ? "organizingInbox" : "organizeInbox")}
-                    </Button>
-                  ) : null}
                   <Button
                     variant="ghost"
                     onClick={loadEntries}
@@ -745,19 +546,19 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
                   <Input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder={t(inbox ? "searchInbox" : "searchMemories")}
+                    placeholder={t("searchMemories")}
                     className="h-9 pl-8 text-[13px]"
                   />
                 </div>
                 <SettingsSegmentedControl
-                  idPrefix={`${view}-scope`}
+                  idPrefix="memory-scope"
                   value={scope}
                   onValueChange={setScope}
-                  options={scopeOptions.map((item) => ({ value: item, label: scopeLabel(item) }))}
+                  options={SCOPES.map((item) => ({ value: item, label: scopeLabel(item) }))}
                   className="w-full shrink-0 [&_button]:truncate [&_button]:text-[11px] sm:[&_button]:text-[12px]"
                 />
                 <SettingsSegmentedControl
-                  idPrefix={`${view}-family`}
+                  idPrefix="memory-family"
                   value={memoryFamily}
                   onValueChange={setMemoryFamily}
                   options={FAMILIES.map((item) => ({ value: item, label: memoryFamilyLabel(item) }))}
@@ -771,12 +572,6 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               ) : null}
-              {notice ? (
-                <Alert aria-live="polite">
-                  <AlertDescription>{notice}</AlertDescription>
-                </Alert>
-              ) : null}
-
               <div className="min-h-[220px] flex-1 overflow-y-auto scroll-smooth pr-2 [scrollbar-gutter:stable]">
                 {loading ? (
                   <div className="grid gap-2">
@@ -788,10 +583,10 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
                   <Empty className="rounded-lg py-10">
                     <Tray size={28} className="mb-2 text-(--text-muted)" aria-hidden />
                     <EmptyDescription className="text-[13px] text-(--text-primary)">
-                      {trimmedQuery || memoryFamily !== "all" ? t("noMatches") : t(inbox ? "noInboxEntries" : "noMemories")}
+                      {trimmedQuery || memoryFamily !== "all" ? t("noMatches") : t("noMemories")}
                     </EmptyDescription>
                     <EmptyDescription className="text-[11px] text-(--text-muted)">
-                      {t(inbox ? "noInboxEntriesHint" : "noMemoriesHint")}
+                      {t("noMemoriesHint")}
                     </EmptyDescription>
                   </Empty>
                 ) : (
@@ -821,23 +616,18 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
               </div>
             </div>
             <div className="hidden min-h-0 bg-(--bg-primary) lg:block">
-              {inbox ? (
-                <InboxDetailPane entry={selectedItem} />
-              ) : (
-                <MemoryDetailPane memory={selectedItem} scope={scope} />
-              )}
+              <MemoryDetailPane memory={selectedItem} scope={scope} />
             </div>
           </div>
-          </TabsContent>
-        </Tabs>
+        </div>
       </ResourceLibraryDialog>
 
       <ConfirmDialog
         open={!!pendingDelete}
-        title={t(inbox ? "discardInboxEntry" : "deleteMemoryConfirm")}
+        title={t("deleteMemoryConfirm")}
         description={
           pendingDelete
-            ? t(inbox ? "discardInboxDescription" : "deleteMemoryDescription").replace(
+            ? t("deleteMemoryDescription").replace(
                 "{{summary}}",
                 pendingDelete.summary || pendingDelete.id || "",
               )

@@ -148,7 +148,7 @@ test('waiting loaders stop when no turn is running, so dead streams do not spin 
   );
   assert.match(
     streamingStrip,
-    /group\.type === "text" && group\.isStreaming && !turnActive/,
-    'streaming text from a dead stream must be settled when no turn is active',
+    /\(group\.type === "text" \|\| group\.type === "thinking"\) && group\.isStreaming && !turnActive/,
+    'streaming text and thinking must settle when no turn is active',
   );
 });

@@ -2,9 +2,21 @@ import { APPEARANCE_PALETTES, getAppearancePalette } from './appearance-palettes
 
 export const APPEARANCE_KEY = 'codemini-ui-appearance';
 export const DEFAULT_APPEARANCE = Object.freeze({
-  mode: 'auto', palette: 'default', font: 'sans',
+  mode: 'auto', palette: 'default', font: 'sans', reduceStreamingMotion: false,
 });
 export const PALETTES = APPEARANCE_PALETTES.map((palette) => palette.id);
+
+let reduceStreamingMotion = DEFAULT_APPEARANCE.reduceStreamingMotion;
+const streamingMotionListeners = new Set();
+
+export function getReduceStreamingMotion() {
+  return reduceStreamingMotion;
+}
+
+export function subscribeToStreamingMotion(listener) {
+  streamingMotionListeners.add(listener);
+  return () => streamingMotionListeners.delete(listener);
+}
 
 export function normalizeAppearance(value = {}) {
   const input = value && typeof value === 'object' ? value : {};
@@ -12,6 +24,7 @@ export function normalizeAppearance(value = {}) {
     mode: ['auto', 'light', 'dark'].includes(input.mode) ? input.mode : DEFAULT_APPEARANCE.mode,
     palette: PALETTES.includes(input.palette) ? input.palette : DEFAULT_APPEARANCE.palette,
     font: ['sans', 'serif', 'system'].includes(input.font) ? input.font : DEFAULT_APPEARANCE.font,
+    reduceStreamingMotion: input.reduceStreamingMotion === true,
   };
 }
 
@@ -42,6 +55,10 @@ export function applyAppearance(value, { persist = true } = {}) {
   root.dataset.chatFont = appearance.font;
   const colors = getAppearancePalette(appearance.palette, root.dataset.theme);
   for (const [key, color] of Object.entries(colors)) root.style.setProperty(`--palette-${key}`, color);
+  if (reduceStreamingMotion !== appearance.reduceStreamingMotion) {
+    reduceStreamingMotion = appearance.reduceStreamingMotion;
+    for (const listener of streamingMotionListeners) listener();
+  }
   return appearance;
 }
 

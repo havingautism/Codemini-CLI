@@ -188,7 +188,8 @@ test('electron-builder config ships unsigned win and mac artifacts', () => {
 
 test('release tag check follows package.json', () => {
   const script = path.join(root, 'scripts', 'check-release-tag.js');
-  const match = spawnSync(process.execPath, [script, `v${pkg.version}`], { encoding: 'utf8' });
+  assert.equal(pkg.version, '0.14.2');
+  const match = spawnSync(process.execPath, [script, 'v0.14.2'], { encoding: 'utf8' });
   assert.equal(match.status, 0, match.stderr);
   const mismatch = spawnSync(process.execPath, [script, 'v0.0.0-not-a-release'], { encoding: 'utf8' });
   assert.notEqual(mismatch.status, 0);

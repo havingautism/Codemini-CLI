@@ -295,6 +295,13 @@ export function buildSettingsFields() {
       help: t("projectContextEnabledHelp"),
     },
     {
+      tab: "context",
+      path: "memory.enabled",
+      control: "switch",
+      label: t("memoryEnabled"),
+      help: t("memoryEnabledHelp"),
+    },
+    {
       tab: "shell",
       path: "shell.default",
       control: "choiceList",
@@ -323,10 +330,6 @@ export function buildSettingsFields() {
       control: "switch",
       label: t("harnessEnabled"),
       help: t("harnessEnabledHelp"),
-    },
-    {
-      tab: "decision", path: "harness.distillation.memory_enabled", control: "switch",
-      label: t("distillationMemory"), help: t("distillationMemoryHelp"),
     },
     {
       tab: "decision", path: "harness.distillation.skill_enabled", control: "switch",
