@@ -379,11 +379,11 @@ export async function newSession(projectDir) {
   return res.json();
 }
 
-export async function forkSession(sessionId, messageId) {
+export async function forkSession(sessionId, messageId, title) {
   const res = await api('/api/sessions/fork', {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ sessionId, messageId })
+    body: JSON.stringify({ sessionId, messageId, title })
   });
   return res.json();
 }

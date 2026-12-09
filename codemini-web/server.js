@@ -1291,7 +1291,7 @@ export function createWebRuntimeApi({
         const uiMessages = live?.bridge
           ? await live.bridge.getUiMessages(sessionId)
           : loadPersistedUiMessages(sessionId) || [];
-        const created = await forkIdleSession(source, { uiMessages, messageId });
+        const created = await forkIdleSession(source, { uiMessages, messageId, title: body?.title });
         jsonResponse(res, { ok: true, sessionId: created.id });
       } catch (error) {
         jsonResponse(
@@ -2490,15 +2490,10 @@ export async function buildRuntimeForSession({ sessionId, model, projectDir }) {
   );
   session.projectDir = sessionProjectDir;
   const isGeneral = isGeneralProjectDir(sessionProjectDir);
-  const systemPrompt = buildDefaultSystemPrompt(config, {
-    workspaceRoot: sessionProjectDir,
-    extraPrompts: isGeneral ? [getGeneralChatSystemPromptBlock()] : [],
-  });
   const runtime = await createChatRuntime({
     session,
     config,
     model: model || config.model?.name,
-    systemPrompt,
     systemPromptFactory: (nextConfig, { executionMode }) => buildDefaultSystemPrompt(nextConfig, {
       workspaceRoot: sessionProjectDir,
       executionMode,

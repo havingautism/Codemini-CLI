@@ -232,11 +232,11 @@ function resolveSubAgentShellContext({ shell, workspaceRoot = process.cwd(), con
   }, { cwd: workspaceRoot });
 }
 
-export function getPowerShellVersionPrompt(shellContext, config) {
+export async function getPowerShellVersionPrompt(shellContext, config) {
   if (shellContext.commandPlatform !== 'win32' || shellContext.shell !== 'powershell') return '';
   if (shellContext.sandbox.enabled && shellContext.sandbox.backend === 'none') return '';
   if (shellContext.sandbox.backend === 'os') {
-    return `PowerShell version: ${describeWindowsSandboxPowerShell(config)}.`;
+    return `PowerShell version: ${await describeWindowsSandboxPowerShell(config, shellContext.sandbox)}.`;
   }
   const version = probeWindowsPowerShellVersion(resolveShell('powershell').command);
   return version
@@ -248,10 +248,10 @@ export function getPowerShellVersionPrompt(shellContext, config) {
  * Stable across roles/allow-lists so sequential subagents share a prompt prefix.
  * Role and tool-scope notes belong in the user task message.
  */
-export function buildSubAgentShellRulesPrompt(_allowedTools = [], { shell, workspaceRoot = process.cwd(), config = {} } = {}) {
+export async function buildSubAgentShellRulesPrompt(_allowedTools = [], { shell, workspaceRoot = process.cwd(), config = {} } = {}) {
   const shellContext = resolveSubAgentShellContext({ shell, workspaceRoot, config });
   const commandToolName = shellContext.commandToolName;
-  const powerShellVersion = getPowerShellVersionPrompt(shellContext, config);
+  const powerShellVersion = await getPowerShellVersionPrompt(shellContext, config);
   return [
     `You are Codemini CLI, an AI assistant running as a pipeline sub-agent in a ${getShellProfile(shellContext.shell).label} shell environment.`,
     `Working directory: ${path.resolve(workspaceRoot || process.cwd())}`,

@@ -6704,7 +6704,7 @@ export async function runSubAgentTask({
     tools,
     crewSession: crewSessionActive,
   });
-  const subShellRulesPrompt = buildSubAgentShellRulesPrompt(roleAllowedTools, {
+  const subShellRulesPrompt = await buildSubAgentShellRulesPrompt(roleAllowedTools, {
     shell: config?.shell?.default,
     workspaceRoot,
     config
@@ -8360,12 +8360,15 @@ export async function createChatRuntime({
       currentSession.memoryCoreFrozen = plan.frozen || { facts: [], digest: '' };
       await saveSession(currentSession).catch(() => {});
     }
-    let recalled = '';
+    let recalled = null;
     try {
       recalled = recallSqliteMemory({ config, workspaceRoot: root, query: userQuery, frozen: currentSession?.memoryCoreFrozen || frozen });
     } catch { /* recall is best effort */ }
     const corrections = plan.action === 'correct' ? plan.corrections : '';
-    return { retrievedText: [corrections, recalled].filter(Boolean).join('\n\n'), inject: null };
+    return {
+      retrievedText: [corrections, recalled?.text].filter(Boolean).join('\n\n'),
+      inject: recalled?.inject ?? null,
+    };
   };
   const reloadCommandsAndSkills = async ({ force = false } = {}) => {
     if (!force && Date.now() - commandsReloadedAt < COMMAND_RELOAD_TTL_MS) return false;
@@ -8722,7 +8725,7 @@ export async function createChatRuntime({
     const memorySnapshot = await getSessionMemoryBootstrap();
     turnMemorySnapshot = recalled;
     return composeSystemPrompt({
-      shellRulesPrompt: getMemoizedBaseSystemPrompt(),
+      shellRulesPrompt: await getMemoizedBaseSystemPrompt(),
       config,
       workspaceRoot: root,
       skillsPrompt,
@@ -8903,7 +8906,7 @@ export async function createChatRuntime({
         parentSession: currentSession,
         config,
         model,
-        systemPrompt: getBaseSystemPrompt(),
+        systemPrompt: await getMemoizedBaseSystemPrompt(),
         onAgentEvent,
         signal,
         onSubSessionActive: (sub) => { activeSubSession = sub; },

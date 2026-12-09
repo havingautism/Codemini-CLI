@@ -136,7 +136,7 @@ export async function handleChat(args) {
       config,
       model: selectedModel,
       preferFastModel: parsed.fast,
-      systemPrompt: parsed.system || buildDefaultSystemPrompt(config, { workspaceRoot }),
+      systemPrompt: parsed.system,
       systemPromptFactory: parsed.system
         ? null
         : (nextConfig, { executionMode }) => buildDefaultSystemPrompt(nextConfig, { workspaceRoot, executionMode }),

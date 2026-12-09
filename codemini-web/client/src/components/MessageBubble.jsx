@@ -1,4 +1,4 @@
-import { memo, startTransition, useEffect, useState, useMemo } from "react";
+import { memo, startTransition, useEffect, useId, useState, useMemo, useRef } from "react";
 import { PatchDiff } from "@pierre/diffs/react";
 import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 import { ToolCard } from "./ToolCard";
@@ -38,6 +38,8 @@ import { TodoList } from "./TodoList";
 import { ConfirmDialog } from "@/components/ConfirmDialog.jsx";
 import { FileTypeIcon } from "@/components/FileTypeIcon.jsx";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { splitEmojiTitle } from "@/lib/emoji-title.js";
 import {
   Dialog,
   DialogContent,
@@ -1998,7 +2000,41 @@ function MessageActions({
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [forking, setForking] = useState(false);
+  const [forkTitle, setForkTitle] = useState(null);
+  const [forkError, setForkError] = useState("");
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const dialogTriggerRef = useRef(null);
+  const forkInputRef = useRef(null);
+  const descriptionId = useId();
+
+  function restoreActionFocus(event) {
+    event.preventDefault();
+    dialogTriggerRef.current?.focus();
+  }
+
+  function openForkDialog(event) {
+    dialogTriggerRef.current = event.currentTarget;
+    const sourceTitle = actions.getCurrentSessionTitle().trim();
+    const { emoji } = splitEmojiTitle(sourceTitle);
+    setForkError("");
+    setForkTitle(`${emoji ? "" : "🌿 "}${sourceTitle || t("newChat")} (1)`);
+  }
+
+  async function handleFork(event) {
+    event.preventDefault();
+    const title = forkTitle?.trim();
+    if (!canFork || forking || !messageId || !title) return;
+    setForkError("");
+    setForking(true);
+    try {
+      const result = await actions.forkSession(messageId, title);
+      if (result.ok) setForkTitle(null);
+      else setForkError(result.message);
+    } finally {
+      setForking(false);
+    }
+  }
 
   async function handleCopy() {
     const ok = await writeClipboard(text);
@@ -2009,19 +2045,25 @@ function MessageActions({
 
   async function handleSaveToScrapbook(navigateAfterSave = false) {
     if (!canSaveToScrapbook || saving) return;
-    setSaveDialogOpen(false);
+    setSaveError("");
     setSaving(true);
-    const result = await onSaveToScrapbook?.();
-    setSaving(false);
-    if (result?.error) return;
-    setSaved(true);
-    if (navigateAfterSave) {
+    try {
+      const result = await onSaveToScrapbook?.();
       const entryId = result?.entry?.id;
-      setSaved(false);
-      if (entryId) actions.openScrapbookEntry(entryId);
-      return;
+      if (result?.error || !entryId) {
+        setSaveError(result?.message || t("scrapbookSaveFailed"));
+        return;
+      }
+      setSaveDialogOpen(false);
+      if (navigateAfterSave) {
+        actions.openScrapbookEntry(entryId);
+      } else {
+        setSaved(true);
+        window.setTimeout(() => setSaved(false), 1400);
+      }
+    } finally {
+      setSaving(false);
     }
-    window.setTimeout(() => setSaved(false), 1400);
   }
 
   const actionButtons = (
@@ -2039,15 +2081,7 @@ function MessageActions({
         <MessageActionButton
           label={canFork ? t("forkSession") : t("forkSessionBusy")}
           disabled={!canFork || forking || !messageId}
-          onClick={async () => {
-            if (!canFork || forking || !messageId) return;
-            setForking(true);
-            try {
-              await actions.forkSession(messageId);
-            } finally {
-              setForking(false);
-            }
-          }}
+          onClick={openForkDialog}
         >
           <GitBranch size={17} />
         </MessageActionButton>
@@ -2058,7 +2092,11 @@ function MessageActions({
           copiedLabel={t("scrapbookSavedAnswer")}
           copied={saved}
           disabled={!text || saving}
-          onClick={() => setSaveDialogOpen(true)}
+          onClick={(event) => {
+            dialogTriggerRef.current = event.currentTarget;
+            setSaveError("");
+            setSaveDialogOpen(true);
+          }}
         >
           <Notebook size={17} />
         </MessageActionButton>
@@ -2102,20 +2140,25 @@ function MessageActions({
         open={saveDialogOpen}
         onOpenChange={(open) => !saving && setSaveDialogOpen(open)}
       >
-        <DialogContent className="sm:max-w-[420px] gap-5">
+        <DialogContent
+          className="w-[calc(100vw-1.5rem)] max-w-[420px] gap-4 sm:max-w-[420px]"
+          data-compact="true"
+          aria-describedby={`${descriptionId}-save`}
+          onCloseAutoFocus={restoreActionFocus}
+        >
           <DialogHeader showCloseButton={!saving}>
             <DialogTitle>{t("scrapbookSaveAnswer")}</DialogTitle>
-            <DialogDescription className="text-[13px] leading-6">
+            <DialogDescription id={`${descriptionId}-save`}>
               {t("scrapbookSaveAnswerDescription")}
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="sm:justify-stretch sm:flex-col-reverse">
+          {saveError ? <p role="alert" className="text-xs text-(--accent-red)">{saveError}</p> : null}
+          <DialogFooter className="flex-row flex-wrap justify-end">
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               disabled={saving}
               onClick={() => setSaveDialogOpen(false)}
-              className="sm:w-full"
             >
               {t("cancel")}
             </Button>
@@ -2124,20 +2167,62 @@ function MessageActions({
               variant="outline"
               disabled={saving}
               onClick={() => handleSaveToScrapbook(false)}
-              className="sm:w-full"
             >
-              {saving ? t("scrapbookSavingAnswer") : t("scrapbookSaveAndStay")}
+              {t("scrapbookSaveAndStay")}
             </Button>
             <Button
               type="button"
               variant="default"
               disabled={saving}
               onClick={() => handleSaveToScrapbook(true)}
-              className="sm:w-full"
             >
               {saving ? t("scrapbookSavingAnswer") : t("scrapbookSaveAndOpen")}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={forkTitle !== null}
+        onOpenChange={(open) => !open && !forking && setForkTitle(null)}
+      >
+        <DialogContent
+          className="sm:max-w-[420px]"
+          data-compact="true"
+          aria-describedby={`${descriptionId}-fork`}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            forkInputRef.current?.focus();
+            forkInputRef.current?.select();
+          }}
+          onCloseAutoFocus={restoreActionFocus}
+        >
+          <DialogHeader showCloseButton={!forking}>
+            <DialogTitle>{t("forkSessionTitle")}</DialogTitle>
+            <DialogDescription id={`${descriptionId}-fork`}>{t("forkSessionDescription")}</DialogDescription>
+          </DialogHeader>
+          <form className="grid min-w-0 gap-4 pt-3" onSubmit={handleFork}>
+            <label className="grid gap-1.5 text-xs font-medium text-(--text-secondary)">
+              {t("forkTitleLabel")}
+              <Input
+                ref={forkInputRef}
+                value={forkTitle ?? ""}
+                onChange={(event) => setForkTitle(event.target.value)}
+                required
+                disabled={forking}
+              />
+            </label>
+            {forkError || !canFork ? (
+              <p role="alert" className="text-xs text-(--accent-red)">{canFork ? forkError : t("forkSessionBusy")}</p>
+            ) : null}
+            <DialogFooter className="flex-row justify-end">
+              <Button type="button" variant="ghost" disabled={forking} onClick={() => setForkTitle(null)}>
+                {t("cancel")}
+              </Button>
+              <Button type="submit" disabled={forking || !canFork || !forkTitle?.trim()}>
+                {t(forking ? "forkSessionCreating" : "forkSessionConfirm")}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </EmbedBanner>

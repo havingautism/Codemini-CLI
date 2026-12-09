@@ -208,15 +208,31 @@ function selectWindowsSandboxShell(binShell, config) {
   return { executable, hasLegacy, mayUseStore: executable === 'powershell' && preference !== '5.1' };
 }
 
-export function describeWindowsSandboxPowerShell(config) {
-  const { executable, hasLegacy, mayUseStore } = selectWindowsSandboxShell('powershell', config);
+async function resolveWindowsSandboxShell(binShell, config, policy, abortSignal) {
+  const { executable, hasLegacy, mayUseStore } = selectWindowsSandboxShell(binShell, config);
   if (mayUseStore) {
-    return hasLegacy ? '7 or 5.1 (verify $PSVersionTable.PSVersion)' : '7 (if available)';
+    abortSignal?.throwIfAborted();
+    const prepareStoreShell = testHooks?.prepareWindowsStorePowerShell ?? prepareWindowsStorePowerShell;
+    const storeShell = await prepareStoreShell(policy);
+    abortSignal?.throwIfAborted();
+    if (storeShell) return { executable: storeShell, readRoot: path.win32.dirname(storeShell) };
   }
-  if (executable === 'powershell') {
-    return `Windows PowerShell ${probeWindowsPowerShellVersion(windowsPowerShellPath()) || '5.1'}`;
+  if (executable === 'powershell' && !hasLegacy) {
+    throw new Error('No supported PowerShell installation was found for the Windows sandbox.');
   }
-  return `PowerShell ${probeWindowsPowerShellVersion(executable) || '7'}`;
+  return { executable };
+}
+
+export async function describeWindowsSandboxPowerShell(config, policy) {
+  try {
+    const { executable } = await resolveWindowsSandboxShell('powershell', config, policy);
+    const legacy = executable === 'powershell';
+    const probe = testHooks?.probeWindowsPowerShellVersion ?? probeWindowsPowerShellVersion;
+    const version = probe(legacy ? windowsPowerShellPath() : executable);
+    return legacy ? `Windows PowerShell ${version || '5.1'}` : `PowerShell ${version || '7'}`;
+  } catch {
+    return 'unknown. Use syntax compatible with Windows PowerShell 5.1';
+  }
 }
 
 function commandForWindowsSandbox(command, binShell) {
@@ -390,21 +406,9 @@ export async function wrapShellCommandForSandbox({
     const rawCommand = String(command || '');
     let resolvedShell = binShell || 'bash';
     if (platform === 'win32') {
-      const { executable, hasLegacy, mayUseStore } = selectWindowsSandboxShell(binShell, config);
+      const { executable, readRoot } = await resolveWindowsSandboxShell(binShell, config, policy, abortSignal);
       resolvedShell = executable;
-      if (mayUseStore) {
-        abortSignal?.throwIfAborted();
-        const prepareStoreShell = testHooks?.prepareWindowsStorePowerShell ?? prepareWindowsStorePowerShell;
-        const installedStoreShell = await prepareStoreShell(policy);
-        abortSignal?.throwIfAborted();
-        if (installedStoreShell) {
-          resolvedShell = installedStoreShell;
-          runtimeConfig.filesystem.allowRead.push(path.win32.dirname(installedStoreShell));
-        }
-      }
-      if (resolvedShell === 'powershell' && !hasLegacy) {
-        throw new Error('No supported PowerShell installation was found for the Windows sandbox.');
-      }
+      if (readRoot) runtimeConfig.filesystem.allowRead.push(readRoot);
     }
     return {
       command: rawCommand,

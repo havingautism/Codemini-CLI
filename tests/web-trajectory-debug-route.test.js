@@ -26,7 +26,9 @@ test("trajectory reuses persisted session system prompt instead of recomposing",
   assert.match(panel, /kindOptions/);
   assert.match(panel, /trajectoryEventCount/);
   assert.match(panel, /trajectoryResetFilters/);
-  assert.match(panel, /<Eye size=\{13\} \/>/);
+  assert.match(panel, /"aria-haspopup": "dialog"/);
+  assert.match(panel, /<DialogContent/);
+  assert.match(panel, /<TrajectoryEventDetail event=\{inspectEvent\}/);
   assert.doesNotMatch(api, /fetchSessionSystemPrompt/);
 });
 

@@ -1,16 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { TASK_DECISION_ASSISTANT_AVAILABLE } from '@core/harness/availability.js';
 import { Download, Eye, MagnifyingGlass, X } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -116,42 +110,38 @@ function downloadJson(filename, payload) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function EventRow({ event, onInspect }) {
+function EventRow({ event, onInspect, showDuration }) {
   const preview = formatTrajectoryRowPreview(event);
   const inspectable = isInspectable(event);
-  const previewClass =
-    "block min-w-0 w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[12px] leading-5 text-(--text-secondary)";
+  const Row = inspectable ? "button" : "div";
   return (
-    <div className="group flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-      {inspectable ? (
-        <button
-          type="button"
-          onClick={onInspect}
-          title={preview || undefined}
-          className={cn(
-            previewClass,
-            "cursor-pointer border-0 bg-transparent p-0 text-left hover:text-(--text-primary)",
-          )}
-        >
-          {preview || "—"}
-        </button>
-      ) : (
-        <div className={previewClass} title={preview || undefined}>
-          {preview || "—"}
-        </div>
+    <Row
+      {...(inspectable ? { type: "button", onClick: onInspect, "aria-haspopup": "dialog" } : {})}
+      className={cn(
+        "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left sm:gap-3",
+        inspectable && "cursor-pointer border-0 bg-transparent hover:bg-(--bg-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--border-strong)",
+        event.loop > 0 && "sm:pl-4",
       )}
-      {inspectable ? (
-        <button
-          type="button"
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded border-0 bg-transparent text-(--text-muted) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--border-strong)"
-          onClick={onInspect}
-          aria-label={t("trajectoryInspect")}
-          title={t("trajectoryInspect")}
-        >
-          <Eye size={13} />
-        </button>
+    >
+      <span className="flex size-4 shrink-0 items-center justify-center text-(--text-muted)" aria-hidden="true">
+        <span className="size-1.5 rounded-full bg-(--text-muted)" />
+      </span>
+      <span className={cn(
+        "codemini-trajectory-kind w-20 shrink-0 truncate rounded px-1.5 py-0.5 text-center font-mono text-[10px] font-semibold tracking-wide sm:w-[7.5rem]",
+        event.status === "error" && event.kind !== "tool" ? KIND_CLASS.error : KIND_CLASS[event.kind] || KIND_CLASS.assistant,
+      )}>
+        {kindLabel(event)}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-mono text-[12px] leading-5 text-(--text-secondary)" title={preview || undefined}>
+        {preview || "—"}
+      </span>
+      {inspectable ? <Eye size={13} aria-hidden="true" className="shrink-0 text-(--text-muted)" /> : null}
+      {showDuration ? (
+        <span className="shrink-0 font-mono text-[11px] leading-5 text-(--text-muted)">
+          {formatTrajectoryDuration(event.durationMs)}
+        </span>
       ) : null}
-    </div>
+    </Row>
   );
 }
 
@@ -232,7 +222,6 @@ function ToolInspectBody({ event }) {
 
 function inspectMetaLine(event) {
   const parts = [
-    kindLabel(event),
     event.status && event.status !== "done" ? event.status : "",
     event.model || "",
     event.sdkProvider || "",
@@ -243,76 +232,62 @@ function inspectMetaLine(event) {
   return parts.join(" · ");
 }
 
-function TrajectoryInspectDialog({ event, onClose }) {
-  if (!event) return null;
+function TrajectoryEventDetail({ event }) {
   const input = event.input || (event.kind !== "tool" ? event.body : "");
   const output = event.output || (event.kind === "tool" ? event.preview : "");
   const summary = event.kind === "tool" || event.kind === "skill" || event.kind === "hook" ? event.preview : "";
   const showIo = event.kind === "skill" || event.kind === "hook" || event.kind === "user";
   const meta = inspectMetaLine(event);
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        closeOnOutsideClick
-        className="flex max-h-[85vh] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] min-w-0 flex-col overflow-hidden sm:max-w-6xl"
-      >
-        <DialogHeader>
-          <DialogTitle>{t("trajectoryInspectTitle")}</DialogTitle>
-          <DialogDescription className="sr-only">
-            {t("trajectoryInspectTitle")}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          {meta ? (
-            <div className="mb-2 font-mono text-[11px] leading-5 text-(--text-muted)">
-              {meta}
-            </div>
+    <div className="min-h-0 min-w-0 overflow-y-auto pt-2">
+      {meta ? (
+        <div className="mb-2 font-mono text-[11px] leading-5 text-(--text-muted)">
+          {meta}
+        </div>
+      ) : null}
+      {event.kind === "tool" ? (
+        <ToolInspectBody event={event} />
+      ) : showIo ? (
+        <div className="flex min-w-0 flex-col gap-3 pb-1">
+          <InspectSection
+            label={
+              event.kind === "user"
+                ? (output ? t("trajectoryKindUser") : undefined)
+                : t("trajectoryInspectArguments")
+            }
+            value={input}
+          />
+          {event.kind === "user" && output ? (
+            <InspectSection
+              label={t("trajectoryInspectModelInput")}
+              value={output}
+            />
           ) : null}
-          {event.kind === "tool" ? (
-            <ToolInspectBody event={event} />
-          ) : showIo ? (
-            <div className="flex min-w-0 flex-col gap-3 pb-1">
-              <InspectSection
-                label={
-                  event.kind === "user"
-                    ? t("trajectoryKindUser")
-                    : t("trajectoryInspectArguments")
-                }
-                value={input}
-              />
-              {event.kind === "user" && output ? (
-                <InspectSection
-                  label={t("trajectoryInspectModelInput")}
-                  value={output}
-                />
-              ) : null}
-              {(event.kind === "skill" || event.kind === "hook") && summary && summary !== output ? (
-                <InspectSection label={t("trajectoryInspectSummary")} value={summary} />
-              ) : null}
-              {event.kind === "skill" || (event.kind === "hook" && output) ? (
-                <InspectSection label={t("trajectoryInspectResult")} value={output} />
-              ) : null}
-              {event.kind === "hook" && event.executionText ? (
-                <InspectSection
-                  label={t("trajectoryInspectReturn")}
-                  value={event.executionText}
-                />
-              ) : null}
-            </div>
-          ) : (
-            <InspectSection value={input || event.body} />
-          )}
-          {event.usage ? (
-            <div className="mt-3">
-              <InspectSection
-                label={t("trajectoryInspectUsage")}
-                value={event.usage}
-              />
-            </div>
+          {(event.kind === "skill" || event.kind === "hook") && summary && summary !== output ? (
+            <InspectSection label={t("trajectoryInspectSummary")} value={summary} />
+          ) : null}
+          {event.kind === "skill" || (event.kind === "hook" && output) ? (
+            <InspectSection label={t("trajectoryInspectResult")} value={output} />
+          ) : null}
+          {event.kind === "hook" && event.executionText ? (
+            <InspectSection
+              label={t("trajectoryInspectReturn")}
+              value={event.executionText}
+            />
           ) : null}
         </div>
-      </DialogContent>
-    </Dialog>
+      ) : (
+        <InspectSection value={input || event.body} />
+      )}
+      {event.usage ? (
+        <div className="mt-3">
+          <InspectSection
+            label={t("trajectoryInspectUsage")}
+            value={event.usage}
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -330,6 +305,7 @@ export function TrajectoryPanel({
   const [query, setQuery] = useState("");
   const [exportError, setExportError] = useState("");
   const [inspectEvent, setInspectEvent] = useState(null);
+  const inspectTriggerRef = useRef(null);
   const [harnessEpisodes, setHarnessEpisodes] = useState([]);
   const [toolReliability, setToolReliability] = useState([]);
 
@@ -668,46 +644,40 @@ export function TrajectoryPanel({
                       )}
                     </div>
                   ) : null}
-                  <div
-                    className={cn(
-                      "-mx-1 flex h-7 min-w-0 items-center gap-3 overflow-hidden rounded-md px-1 transition-colors hover:bg-(--bg-hover) focus-within:bg-(--bg-hover)",
-                      event.loop > 0 && "pl-4",
-                    )}
-                  >
-                    <span
-                      className="size-1.5 shrink-0 rounded-full bg-(--text-muted)"
-                      aria-hidden="true"
-                    />
-                    <span
-                      className={cn(
-                        "codemini-trajectory-kind w-[7.5rem] shrink-0 rounded px-1.5 py-0.5 text-center font-mono text-[10px] font-semibold tracking-wide whitespace-nowrap",
-                        event.status === "error" && event.kind !== "tool"
-                          ? KIND_CLASS.error
-                          : KIND_CLASS[event.kind] || KIND_CLASS.assistant,
-                      )}
-                    >
-                      {kindLabel(event)}
-                    </span>
-                    <EventRow
-                      event={event}
-                      onInspect={() => setInspectEvent(event)}
-                    />
-                    {showDuration ? (
-                      <span className="shrink-0 font-mono text-[11px] leading-5 text-(--text-muted)">
-                        {formatTrajectoryDuration(event.durationMs)}
-                      </span>
-                    ) : null}
-                  </div>
+                  <EventRow
+                    event={event}
+                    onInspect={(click) => {
+                      inspectTriggerRef.current = click.currentTarget;
+                      setInspectEvent(event);
+                    }}
+                    showDuration={showDuration}
+                  />
                 </li>
               );
             })}
           </ol>
         )}
       </div>
-      <TrajectoryInspectDialog
-        event={inspectEvent}
-        onClose={() => setInspectEvent(null)}
-      />
+      <Dialog open={Boolean(inspectEvent)} onOpenChange={(open) => !open && setInspectEvent(null)}>
+        {inspectEvent ? (
+          <DialogContent
+            closeOnOutsideClick
+            className={cn(
+              "flex max-h-[85dvh] min-w-0 flex-col overflow-hidden",
+              inspectEvent.kind === "tool" || inspectEvent.kind === "system" ? "sm:max-w-[880px]" : "sm:max-w-[640px]",
+            )}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              inspectTriggerRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            <DialogHeader className="pb-3">
+              <DialogTitle>{kindLabel(inspectEvent)}</DialogTitle>
+            </DialogHeader>
+            <TrajectoryEventDetail event={inspectEvent} />
+          </DialogContent>
+        ) : null}
+      </Dialog>
     </div>
   );
 }

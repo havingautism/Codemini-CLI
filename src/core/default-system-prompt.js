@@ -83,13 +83,12 @@ function findGitRoot(cwd) {
   }
 }
 
-function getEnvBlock(cwd = process.cwd(), config = {}, platform = process.platform) {
+async function getEnvBlock(cwd, config, context) {
   const isGitRepo = Boolean(findGitRoot(cwd));
-  const context = resolveShellContext(config, { cwd, platform });
-  const powerShellVersion = getPowerShellVersionPrompt(context, config);
+  const powerShellVersion = await getPowerShellVersionPrompt(context, config);
   const osConfine = context.sandbox.backend === 'os';
   const sandboxLabel = osConfine
-    ? `${context.sandbox.mode} (${describeOsSandbox(platform)})`
+    ? `${context.sandbox.mode} (${describeOsSandbox(context.commandPlatform)})`
     : context.sandbox.enabled && context.sandbox.backend === 'none'
       ? `${context.sandbox.mode} (unavailable)`
       : context.sandbox.mode;
@@ -132,7 +131,7 @@ function normalizePromptBlocks(blocks) {
   return [String(blocks)].filter(Boolean);
 }
 
-export function buildDefaultSystemPrompt(config = {}, options = {}) {
+export async function buildDefaultSystemPrompt(config = {}, options = {}) {
   const cwd = resolvePromptCwd(options);
   const platform = options.platform || process.platform;
   const shellContext = resolveShellContext(config, { cwd, platform });
@@ -144,7 +143,7 @@ export function buildDefaultSystemPrompt(config = {}, options = {}) {
     platformGuide,
     getToolCallConventionsBlock(config, cwd, platform),
     getSandboxRuleBlock(config, cwd, platform),
-    getEnvBlock(cwd, config, platform),
+    await getEnvBlock(cwd, config, shellContext),
     ...normalizePromptBlocks(options.extraPrompts)
   ].filter(Boolean).join('\n\n');
 }
