@@ -2,7 +2,6 @@ export const USER_ACTION_COMMAND_NAMES = new Set([
   "dream",
   "compact",
   "capture",
-  "inbox",
   "reflect",
 ]);
 

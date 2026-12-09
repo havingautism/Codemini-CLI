@@ -410,8 +410,7 @@ export const en = {
   runtimeActivityCompactPreview: "Compact preview",
   runtimeActivityMicroCompactDone: "Micro-compact complete",
   runtimeActivityMicroCompactPreview: "Micro-compact preview",
-  runtimeActivityInboxCaptured: "Saved to Inbox",
-  runtimeActivityInboxListed: "Inbox checked",
+  runtimeActivityMemorySaved: "Saved to memory",
   runtimeActivityReflectPending: "Reflect awaiting review",
   runtimeActivityReflectGenerating: "Reflect generating skill draft",
   runtimeActivityReflectError: "Reflect generation failed",
@@ -1636,7 +1635,7 @@ export const en = {
     "Tool calls, plans, and risky actions stay visible before they run.",
   aboutFeatureMemory: "Smarter context",
   aboutFeatureMemoryDesc:
-    "Compact summaries, project index, memory inbox, and dream consolidation keep long work usable.",
+    "Compact summaries, the project index, and background memory review keep long work usable.",
   aboutFeatureConfig: "Bring your model",
   aboutFeatureConfigDesc:
     "Use OpenAI-compatible gateways or internal providers without changing the workflow.",

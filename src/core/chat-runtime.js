@@ -131,9 +131,9 @@ import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
 import { isMemoryEnabled } from './memory-prompt.js';
-import { composeSqliteCoreSnapshot, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, runSqliteDream, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
+import { composeSqliteCoreSnapshot, commitForkMemoryCandidates, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, runSqliteDream, captureExplicitMemory, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
-import { captureToInbox, commitForkMemoryCandidates } from './memory-store.js';
+
 import {
   classifyMemoryRoute,
   isSensitiveMemoryContent,
@@ -6379,7 +6379,8 @@ async function askModelInSession({
       onForkJoin: (candidates) => commitForkMemoryCandidates({
         candidates,
         sessionId: session.id,
-        workspaceRoot
+        workspaceRoot,
+        config
       }),
       changeTracker: changeTracker?.enabled
         ? {
@@ -9426,14 +9427,17 @@ export async function createChatRuntime({
     }), approvalRequestState.current));
     const payload = normalized.payload;
     const handlers = {
-      [CHAT_ACTIONS.CAPTURE]: async () => captureToInbox({
-        summary: String(payload.summary || '').trim(),
-        scope: payload.scope || 'project',
-        type: payload.type || 'note',
-        details: String(payload.details || '').trim(),
-        source: 'chat-action',
-        projectDir: root
-      }),
+      [CHAT_ACTIONS.CAPTURE]: async () => {
+        const saved = captureExplicitMemory({
+          summary: String(payload.summary || '').trim(),
+          details: String(payload.details || '').trim(),
+          scope: payload.scope || '',
+          config,
+          workspaceRoot: root
+        });
+        if (saved.skipped) return { type: 'system', text: 'Memory is off; nothing was saved.' };
+        return { type: 'system', text: `Saved to memory (${saved.scope}): ${String(payload.summary || '').trim()}` };
+      },
       [CHAT_ACTIONS.DREAM]: async () => runSqliteDream({ config, workspaceRoot: root }),
       [CHAT_ACTIONS.SPEC_REJECT]: async () => {
         currentSession.specState = null;

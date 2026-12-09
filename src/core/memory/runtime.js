@@ -9,6 +9,7 @@ import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snaps
 import { buildExtractionMessages, buildReconcileMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
 import { contentHash } from './text.js';
 import { redactSecretValues } from '../memory-policy.js';
+import { classifyScope, placeUserScoped } from './admission.js';
 
 /**
  * Engine for the current workspace with LLM worker hooks bound, so whichever
@@ -187,6 +188,74 @@ export async function runSqliteDream({ config, workspaceRoot, complete } = {}) {
   }
   base.message = `Dream ran ${results.length} job(s): ${base.promotions.length} promoted, ${base.rejections.length} filtered, ${base.archives.length} archived, ${base.maintenance.length} maintained.`;
   return base;
+}
+
+const FORK_CATEGORY = { preference: 'preference', convention: 'decision', decision: 'decision', domain: 'domain',
+  note: 'domain', lesson: 'experience', experience: 'experience' };
+
+/**
+ * Fork branches stage save_memory proposals (candidate_writes) and hand them to
+ * the parent when the forks join. They used to land in the legacy Dream inbox.
+ * Now each proposal becomes a `candidate` fact in the SQLite memory DB, so the
+ * worker's reflect stage verifies it against evidence before it is retrievable.
+ * Proposals are deduplicated by scope + normalized text; reruns are idempotent.
+ */
+export function commitForkMemoryCandidates({ candidates = [], sessionId = '', config, workspaceRoot } = {}) {
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
+  if (!engine) return { joined: 0, stored: 0, entries: [], skipped: 'engine-off' };
+  const projectName = path.basename(path.resolve(workspaceRoot || process.cwd()));
+  const groups = new Map();
+  for (const candidate of Array.isArray(candidates) ? candidates : []) {
+    const content = String(candidate?.content || candidate?.summary || '').trim();
+    if (!content) continue;
+    const hint = candidate.scope === 'project' ? 'project' : candidate.scope === 'user' ? 'user' : '';
+    const category = FORK_CATEGORY[String(candidate.kind || '').toLowerCase()] || 'preference';
+    const placed = placeUserScoped({ content, projectNames: [projectName], category,
+      classified: hint === 'project' ? { scope: 'project', pending: false, reason: 'explicit' } : classifyScope({ content, category, scopeHint: hint }) });
+    const scope = engine.scopes[placed.scope] || engine.scopes.user;
+    if (!scope) continue;
+    const key = `${scope.type}:${contentHash(placed.content.toLowerCase())}`;
+    const group = groups.get(key) || { content: placed.content, scope, category, pending: placed.pending, branches: new Set(), roles: new Set() };
+    if (candidate.sourceBranchId) group.branches.add(String(candidate.sourceBranchId));
+    if (candidate.agentRole) group.roles.add(String(candidate.agentRole));
+    groups.set(key, group);
+  }
+  const entries = [];
+  for (const [key, group] of groups) {
+    try {
+      const saved = engine.writer.save({
+        idempotencyKey: `fork-join:${sessionId}:${contentHash(key).slice(0, 24)}`,
+        scope: group.scope, category: group.category, content: group.content,
+        status: 'candidate', scopePending: group.pending,
+        source: { kind: 'fork', ref: sessionId },
+        evidence: [{ kind: 'fork', ref: sessionId, sourceBranchIds: [...group.branches], agentRoles: [...group.roles] }]
+      });
+      entries.push({ factId: saved.factId, scope: group.scope.type });
+    } catch { /* sensitive or tombstoned: never stored */ }
+  }
+  if (entries.length) kickMemoryWorker(engine);
+  return { joined: groups.size, stored: entries.length, entries };
+}
+
+/**
+ * The explicit Capture action (Web input bar, TUI). It used to write to the
+ * legacy Dream inbox; it now stores an active fact in the SQLite memory DB,
+ * with the same scope rules as save_memory.
+ */
+export function captureExplicitMemory({ summary = '', details = '', scope = '', config, workspaceRoot } = {}) {
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
+  if (!engine) return { skipped: true, reason: 'engine-off' };
+  const text = String(details || '').trim() || String(summary || '').trim();
+  if (!text) throw new Error('Capture needs a summary');
+  const hint = scope === 'project' || scope === 'user' ? scope : '';
+  const placed = placeUserScoped({ content: text, projectNames: [path.basename(path.resolve(workspaceRoot || process.cwd()))],
+    classified: hint ? { scope: hint, pending: false, reason: 'explicit' } : classifyScope({ content: text }) });
+  const target = engine.scopes[placed.scope] || engine.scopes.user;
+  const saved = engine.writer.save({ scope: target, category: 'preference', content: placed.content,
+    summary: String(summary || '').slice(0, 200), status: placed.pending ? 'candidate' : 'active', scopePending: placed.pending,
+    source: { kind: 'user', ref: 'capture' } });
+  kickMemoryWorker(engine);
+  return { factId: saved.factId, scope: target.type, pending_scope: placed.pending };
 }
 
 function llmCaller(config, complete) {

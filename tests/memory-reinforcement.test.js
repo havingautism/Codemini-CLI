@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { rememberMemory, listMemories, replaceMemoryBucket, listInbox } from '../src/core/memory-store.js';
+import { rememberMemory, listMemories, replaceMemoryBucket } from '../src/core/memory-store.js';
 import { recordRetrievedOutcome, confirmRetrievedMemories } from '../src/core/memory-retriever.js';
 import { withMemoryEnv } from './helpers/memory-env.js';
 
@@ -118,26 +118,3 @@ test('content update bumps revision and keeps confirmation count', async () => {
     assert.ok(kept.revision >= 2);
   });
 });
-
-test('fork save_memory writes an inbox candidate instead of durable memory', async () => {
-  await withMemoryEnv(async (dir) => {
-    const { getBuiltinTools } = await import('../src/core/tools.js');
-    const { handlers } = getBuiltinTools({
-      workspaceRoot: dir,
-      config: { memory: { candidate_writes: true, max_items_per_scope: 50 } }
-    });
-    const result = await handlers.save_memory({
-      scope: 'project',
-      kind: 'note',
-      content: 'Branch-only observation about tsx'
-    });
-    assert.equal(result.candidate, true);
-    await assert.rejects(handlers.forget_memory({ id: 'a-stored-fact' }), /parent session/);
-    const durable = await listMemories({ scope: 'project', workspaceRoot: dir });
-    assert.equal(durable.length, 0);
-    const inbox = await listInbox();
-    assert.equal(inbox.length, 1);
-    assert.match(inbox[0].details || inbox[0].summary, /tsx/);
-  });
-});
-

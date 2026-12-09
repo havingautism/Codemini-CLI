@@ -640,18 +640,11 @@ function getRuntimeActivityFromSystemText(text) {
       detail: value.split("\n")[0],
     };
   }
-  if (value.startsWith("Captured to inbox:")) {
+  if (value.startsWith("Saved to memory (")) {
     return {
-      key: "inbox",
+      key: "memory",
       status: "done",
-      label: t("runtimeActivityInboxCaptured"),
-    };
-  }
-  if (value.startsWith("Inbox (") || value === "Inbox is empty.") {
-    return {
-      key: "inbox",
-      status: "done",
-      label: t("runtimeActivityInboxListed"),
+      label: t("runtimeActivityMemorySaved"),
     };
   }
   return null;

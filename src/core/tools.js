@@ -86,10 +86,8 @@ import {
   listMemories,
   rememberMemory,
   searchMemories,
-  captureToInbox,
 } from "./memory-store.js";
 import { getMemoryMetrics } from "./memory-metrics.js";
-import { runDreamConsolidation } from "./dream-consolidate.js";
 import { inferMemoryScope, normalizeMemoryKind } from "./memory-policy.js";
 import { getReplyLanguageName } from "./reply-language.js";
 import { normalizePlanState } from "./plan-state.js";
@@ -5127,24 +5125,6 @@ export function getBuiltinTools({
         },
       },
     },
-    dream_consolidate: {
-      type: "function",
-      function: {
-        name: "dream_consolidate",
-        description:
-          "Consolidate the Dream inbox into durable memories and write an audit report. Use off-hours or when asked. Do not call mid-task instead of save_memory.",
-        parameters: {
-          type: "object",
-          properties: {
-            scope: {
-              type: "string",
-              description: "user, global, or project.",
-            },
-            dry_run: { type: "boolean", description: "Preview only." },
-          },
-        },
-      },
-    },
     list_background_tasks: {
       type: "function",
       function: {
@@ -6534,17 +6514,12 @@ export function getBuiltinTools({
           sourceBranchId: context.branchId || '',
           agentRole: context.agentRole || ''
         };
-        const entry = typeof context.sink === 'function'
-          ? await context.sink(candidate)
-          : await captureToInbox({
-              scope: candidate.scope,
-              type: candidate.kind,
-              family: candidate.family,
-              summary: candidate.summary,
-              details: candidate.content,
-              source: "branch-candidate",
-              projectDir: workspaceRoot,
-            });
+        // Staged for the parent join, which stores it as a candidate fact in the
+        // SQLite memory DB. Without a sink there is nowhere to stage it.
+        if (typeof context.sink !== 'function') {
+          return { ok: false, candidate: true, scope: memoryScope, error: 'No fork branch is collecting memory candidates.' };
+        }
+        const entry = await context.sink(candidate);
         return { ok: true, candidate: true, scope: memoryScope, entry };
       }
       const saved = await rememberMemory({
@@ -6593,15 +6568,6 @@ export function getBuiltinTools({
         workspaceRoot,
       })),
     }),
-    dream_consolidate: async (args = {}) => {
-      return runDreamConsolidation({
-        dryRun: args.dry_run === true,
-        scope: args.scope || null,
-        workspaceRoot,
-        config,
-        writeAudit: true,
-      });
-    },
     skill: async (args = {}) => {
       const indexedSkills = await loadIndexedSkills(workspaceRoot);
       const allSkills = Array.from(indexedSkills.values())

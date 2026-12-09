@@ -17,7 +17,7 @@ import {
   buildDreamPromotionGraphBlock,
   buildMemoryRouteHintBlock
 } from '../src/core/memory-policy.js';
-import { rememberMemory, listMemories, captureToInbox, listInbox } from '../src/core/memory-store.js';
+import { rememberMemory, listMemories } from '../src/core/memory-store.js';
 import { composeMemorySnapshot } from '../src/core/memory-prompt.js';
 import {
   isSessionMemoryCandidateEligible,
@@ -232,31 +232,6 @@ test('rememberMemory reports when pinned items leave no capacity', async () => {
   }
 });
 
-test('listInbox normalizes legacy repo scope to project', async () => {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-inbox-'));
-  const prev = process.env.CODEMINI_GLOBAL_DIR;
-  process.env.CODEMINI_GLOBAL_DIR = tmp;
-  try {
-    // Write through capture with project; also plant a legacy repo-scoped file entry via capture then patch.
-    const entry = await captureToInbox({
-      scope: 'repo',
-      type: 'failure',
-      summary: 'legacy repo capture',
-      details: 'should normalize'
-    });
-    assert.equal(entry.scope, 'project');
-    const byProject = await listInbox({ scope: 'project' });
-    assert.ok(byProject.some((item) => item.id === entry.id));
-    const byRepoAlias = await listInbox({ scope: 'repo' });
-    assert.ok(byRepoAlias.some((item) => item.id === entry.id));
-  } finally {
-    closeSqliteDatabasesForTests(tmp);
-    if (prev === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
-    else process.env.CODEMINI_GLOBAL_DIR = prev;
-    await fs.rm(tmp, { recursive: true, force: true });
-  }
-});
-
 test('composeMemorySnapshot does not duplicate lifecycle sections', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-snapshot-'));
   const prev = process.env.CODEMINI_GLOBAL_DIR;
@@ -323,55 +298,6 @@ test('session reviewer accepts verified durable project conventions', () => {
   }, [{ role: 'user', content: '已经确认本项目使用 npm test，并且测试通过' }]);
   assert.equal(isSessionMemoryCandidateEligible(candidate), true);
   assert.equal(candidate.semanticKey, 'project:test-command');
-});
-
-test('captureToInbox is idempotent for session review keys', async () => {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-inbox-idempotent-'));
-  const prev = process.env.CODEMINI_GLOBAL_DIR;
-  process.env.CODEMINI_GLOBAL_DIR = tmp;
-  try {
-    const args = {
-      scope: 'user',
-      type: 'preference',
-      summary: 'prefers concise replies',
-      details: 'User prefers concise replies',
-      source: 'session-review',
-      idempotencyKey: 'session:test:hash:user:reply-style'
-    };
-    const first = await captureToInbox(args);
-    const second = await captureToInbox(args);
-    assert.equal(first.duplicate, undefined);
-    assert.equal(second.duplicate, true);
-    const items = await listInbox();
-    assert.equal(items.length, 1);
-  } finally {
-    closeSqliteDatabasesForTests(tmp);
-    if (prev === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
-    else process.env.CODEMINI_GLOBAL_DIR = prev;
-    await fs.rm(tmp, { recursive: true, force: true });
-  }
-});
-
-test('concurrent inbox captures do not overwrite each other', async () => {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-inbox-concurrent-'));
-  const prev = process.env.CODEMINI_GLOBAL_DIR;
-  process.env.CODEMINI_GLOBAL_DIR = tmp;
-  try {
-    await Promise.all(Array.from({ length: 20 }, (_, index) => captureToInbox({
-      scope: 'project',
-      type: 'note',
-      summary: `concurrent candidate ${index}`,
-      details: `durable candidate ${index}`,
-      idempotencyKey: `concurrent:${index}`
-    })));
-    const items = await listInbox();
-    assert.equal(items.length, 20);
-  } finally {
-    closeSqliteDatabasesForTests(tmp);
-    if (prev === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
-    else process.env.CODEMINI_GLOBAL_DIR = prev;
-    await fs.rm(tmp, { recursive: true, force: true });
-  }
 });
 
 test('concurrent memory writes preserve every item within capacity', async () => {

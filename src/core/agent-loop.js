@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { trimInline as _trimInline } from './string-utils.js';
-import { listInbox } from './memory-store.js';
 import {
   isRoutineProjectCommand,
   isLowRiskCommandApproval,
@@ -232,17 +231,6 @@ function resolveRunToolFailure(toolName, toolResult) {
     return toolResult.error.trim();
   }
   return buildRunFailureMessage(toolResult);
-}
-
-async function checkAutoDreamThreshold(config) {
-  const threshold = Number(config?.memory?.auto_dream_threshold || 10);
-  if (threshold <= 0) return false;
-  try {
-    const entries = await listInbox();
-    return entries.length >= threshold;
-  } catch {
-    return false;
-  }
 }
 
 // ─── Exported helpers ────────────────────────────────────────────────
@@ -695,8 +683,6 @@ export async function runAgentLoop({
       code: entry && typeof entry === 'object' && entry.code ? String(entry.code) : 'FORK_TOOL_FORBIDDEN',
     });
   }
-  let lastAutoDreamCheckStep = 0;
-
   let stopHookBlockCount = 0;
   async function reviewToolAccess(id, reviewOptions) {
     onEvent?.({ type: 'access:review_start', id });
@@ -724,36 +710,6 @@ export async function runAgentLoop({
       return result;
     }
     return { ...result, denied: false };
-  }
-
-  async function maybeRunAutoDream(stepNumber = 0, { force = false } = {}) {
-    const interval = Math.max(1, Number(config?.memory?.auto_dream_check_interval_steps || 20));
-    const normalizedStep = Math.max(1, Number(stepNumber || 1));
-    if (!force && lastAutoDreamCheckStep > 0 && normalizedStep - lastAutoDreamCheckStep < interval) return;
-    if (force && lastAutoDreamCheckStep === normalizedStep) return;
-    lastAutoDreamCheckStep = normalizedStep;
-    if (!toolRuntime.has('dream_consolidate') || config?.memory?.enabled === false) return;
-    const autoDreamResult = await checkAutoDreamThreshold(config);
-    if (!autoDreamResult) return;
-    if (onEvent) onEvent({ type: 'dream:auto', message: 'inbox threshold reached' });
-    try {
-      const report = await toolRuntime.execute('dream_consolidate', {}, {
-        signal,
-        workspaceRoot,
-        orchestrationId: `auto-dream:${normalizedStep}`,
-      });
-      if (onEvent) {
-        onEvent({ type: 'dream:complete', report });
-      }
-    } catch (error) {
-      if (onEvent) {
-        onEvent({
-          type: 'dream:complete',
-          report: { ok: false, error: String(error?.message || error || 'unknown dream error') }
-        });
-      }
-      // Auto-dream is best-effort; callers must not await this on the turn path.
-    }
   }
 
   let step = 0;
@@ -1050,7 +1006,6 @@ export async function runAgentLoop({
           continue;
         }
       }
-      void maybeRunAutoDream(step, { force: true });
       emitStepEnd('final');
       return { text: finalText, messages, steps: step };
     }
@@ -2020,7 +1975,6 @@ export async function runAgentLoop({
       }
     }
     if (workflowCompleteText) {
-      void maybeRunAutoDream(step, { force: true });
       await fireStopHooks(workflowCompleteText);
       emitStepEnd('workflow');
       return { text: workflowCompleteText, messages, steps: step, workflowComplete: true };
@@ -2066,7 +2020,6 @@ export async function runAgentLoop({
   }
 
   const fallback = lastAssistantText || 'Stopped before final response.';
-  void maybeRunAutoDream(step, { force: true });
   await fireStopHooks(fallback);
   return {
     text: fallback,

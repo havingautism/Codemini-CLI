@@ -403,8 +403,7 @@ export const zh = {
   runtimeActivityCompactPreview: "上下文压缩预览",
   runtimeActivityMicroCompactDone: "微压缩已完成",
   runtimeActivityMicroCompactPreview: "微压缩预览",
-  runtimeActivityInboxCaptured: "已写入 Inbox",
-  runtimeActivityInboxListed: "Inbox 已查看",
+  runtimeActivityMemorySaved: "已写入记忆",
   runtimeActivityReflectPending: "Reflect 等待审阅",
   runtimeActivityReflectGenerating: "Reflect 正在生成技能草稿",
   runtimeActivityReflectError: "Reflect 生成失败",
@@ -1608,7 +1607,7 @@ export const zh = {
     "工具调用、执行计划和高风险操作在执行前都会向你展示，确认后才继续。",
   aboutFeatureMemory: "长对话不失控",
   aboutFeatureMemoryDesc:
-    "上下文自动压缩、项目索引、记忆收件箱与自动整理，让长时间任务也能持续推进。",
+    "上下文自动压缩、项目索引、后台记忆审查，让长时间任务也能持续推进。",
   aboutFeatureConfig: "接入你自己的模型",
   aboutFeatureConfigDesc:
     "支持 OpenAI 兼容接口和Anthropic接口，无需改变现有工作流。",

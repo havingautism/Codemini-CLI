@@ -216,7 +216,7 @@ Useful Web UI flags include `--port`, `--project`, `--session`, `--model`, `--no
 | `/reflect` | Convert a successful workflow into a reviewable skill. |
 | `/compact` | Compress the current conversation context. |
 
-TUI slash commands include `/coding`, `/daily`, `/tools`, `/history`, and `/help`. The Web UI also exposes memory actions (Dream, Compact, Capture, Reflect) in the input bar, and a Memory panel that lists, searches and deletes facts.
+TUI slash commands include `/coding`, `/daily`, `/tools`, `/history`, and `/help`. The Web UI also exposes memory actions (Dream, Compact, Capture, Reflect) in the input bar; Capture saves a fact straight into the SQLite memory, and a Memory panel that lists, searches and deletes facts.
 
 The SQLite memory engine has no inbox: session review writes facts straight to the database. Reflect turns a repeatable workflow into an explicit tool that can be inspected and reused.
 
@@ -440,7 +440,7 @@ Web UI 包含并发会话、文件浏览与预览、Git 变更、真实 PTY 终�
 
 TUI 斜杠命令还包括 `/coding`、`/daily`、`/tools`、`/history` 与 `/help`。Web UI 在输入栏也提供记忆动作（Dream、Compact、Capture、Reflect），并设有可列出、搜索和删除事实的 Memory 面板。
 
-Inbox 被设计为临时区域。Dream 负责晋升有价值的证据；Reflect 将可重复的工作流变成可检查、可复用的明确工具。
+SQLite 记忆引擎没有 Inbox：会话审查会把事实直接写入数据库。Reflect 将可重复的工作流变成可检查、可复用的明确工具。
 
 ### 项目索引与项目图
 

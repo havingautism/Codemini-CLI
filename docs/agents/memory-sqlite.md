@@ -73,8 +73,10 @@ First use of a scope makes `user:local` owner and grants all four purposes once
 - Session review (`memory-session-review.js`): user/tool messages are stored as L2 raw records
   in the project scope, one `extract` job is queued with both scopes offered, and the worker
   drains in the background. Prompts: `memory/prompts.js`. Optional LLM reflection:
-  `memory.sqlite.llm_reflection`. Feishu sessions are still skipped. Legacy inbox capture
-  (compact summaries, prompt capture, plan lessons, and tool-failure tracking) is off under this engine.
+  `memory.sqlite.llm_reflection`. Feishu sessions are still skipped. The legacy Dream inbox is gone: nothing writes
+  to `memory_queue_entries` any more (the table itself is left in existing databases).
+  The explicit Capture action and fork-join proposals write to the SQLite memory DB
+  (Capture as an active fact, fork proposals as `candidate` facts for reflection).
 - Web, desktop, TUI, `codemini run` and `codemini feishu run` all go through these paths.
 
 ## Migration (`memory/migrate-legacy.js`)
@@ -88,5 +90,5 @@ Archived, empty and sensitive rows are skipped. `mem_migrations` makes reruns no
 tombstoned in the new engine is not re-imported; duplicates are linked. Before the first
 write the target file is copied with `VACUUM INTO` and the legacy rows are dumped as JSON
 in `<memory dir>/backups/`. Legacy rows are only read (the legacy JSON-to-SQLite import
-runs first, as legacy startup does). The Dream inbox
-(`memory_queue_entries`) is not migrated.
+runs first, as legacy startup does). The legacy Dream inbox
+(`memory_queue_entries`) is not migrated and is no longer written.

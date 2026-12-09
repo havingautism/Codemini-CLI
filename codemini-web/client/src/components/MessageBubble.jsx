@@ -485,7 +485,7 @@ function getDreamNotice(text) {
     return {
       status: "done",
       title: value,
-      description: "Memory inbox and stale buckets were consolidated.",
+      description: "Memory worker jobs were processed.",
     };
   }
   if (value.startsWith("Dream failed:")) {
@@ -1539,9 +1539,8 @@ function UserText({ text }) {
           >
             <div className="font-semibold mb-1.5">Dream</div>
             <div className="text-(--text-secondary)">
-              Consolidates memory inbox entries and stale memory buckets. It can
-              run from the action palette or automatically when the inbox
-              threshold is reached.
+              Runs the memory worker's Dream stages now: reconcile duplicates and
+              conflicts, and promote or demote facts.
             </div>
           </TooltipContent>
         </Tooltip>

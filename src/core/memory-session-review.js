@@ -4,7 +4,7 @@ import { createChatCompletion } from './provider/index.js';
 import { resolveAuxiliaryModel } from './model-settings.js';
 import { listSessions, loadSession } from './session-store.js';
 import { isFeishuSessionInSqlite } from './session-sqlite-store.js';
-import { listMemories, listInbox } from './memory-store.js';
+import { listMemories } from './memory-store.js';
 import { createDistillationJudge } from './harness/distillation.js';
 import {
   assertSafeMemoryContent,
@@ -40,7 +40,7 @@ Respond with JSON only:
 Use durable_score 0-10. A candidate needs at least 5. Project ideas must be accepted, implemented, verified, or repeated. Global knowledge needs explicit cross-project/environment evidence. If uncertain, return an empty candidates array.
 
 ${buildDreamPromotionGraphBlock()}
-This reviewer only nominates into the Dream inbox leaf — never promote to durable memory here.`;
+This reviewer only nominates candidates — never promote to durable memory here.`;
 
 const TEMPORARY_PATTERN =
   /(?:这次|本次|当前任务|这个任务|这一轮|暂时|先不要|先试|目前|今天|稍后|当前分支|当前\s*pr|for this task|this time|for now|temporarily|current branch|current pr)/i;
@@ -164,8 +164,7 @@ export async function evaluateSessionMemory({ session, messages, config, maxInpu
   loadExisting = async () => {
     const scopes = ['user', 'project', 'global'];
     const groups = await Promise.all(scopes.map((scope) => listMemories({ scope, workspaceRoot: session.projectDir || process.cwd() })));
-    const inbox = await listInbox();
-    return [...groups.flat(), ...inbox.filter((item) => item.scope !== 'project' || item.projectDir === session.projectDir)];
+    return groups.flat();
   },
 }) {
   const preflight = await judge.preflight(messages);
