@@ -252,9 +252,38 @@ export function createMemoryWriter(store, { principal } = {}) {
     if (isSensitiveMemoryContent(`${summary} ${text}`)) throw new Error('Refusing to store sensitive or secret-like memory content');
     return writeTx(store, 'user', ({ tx, at }) => withIdempotency(store, idempotencyKey, 'save', tx, () => {
       requireWrite(scope);
+      const wanted = status === 'candidate' || category === 'candidate' || scopePending ? 'candidate' : 'active';
+      const targetLayer = layerFor(category, layer);
+      // Re-saving identical content in the same scope is idempotent: return the
+      // live fact instead of inserting a duplicate that Dream later invalidates.
+      // Raw L2 session records are evidence, not beliefs, and are never deduped.
+      if (targetLayer !== 'L2' && category !== 'raw') {
+        const existing = sql(store, `SELECT f.fact_id, f.status, f.layer FROM mem_facts f JOIN mem_versions v ON v.fact_id = f.fact_id
+          AND v.tx_to IS NULL AND v.valid_to_ms IS NULL
+          WHERE f.scope_type = :type AND f.scope_id = :id AND f.status IN ('active','candidate') AND f.layer <> 'L2'
+          AND v.content_hash = :hash ORDER BY (f.status = 'active') DESC, f.created_tx LIMIT 1`)
+          .get({ type: scope.type, id: scope.id, hash: contentHash(text) });
+        if (existing) {
+          // Only independent evidence confirms (0012): re-citing a counted ref does not.
+          if (recordConfirmations(store, existing.fact_id, evidence, tx) > 0) {
+            sql(store, 'UPDATE mem_facts SET confirm_count = confirm_count + 1 WHERE fact_id = :id').run({ id: existing.fact_id });
+            appendEvent(store, { kind: 'confirm', factId: existing.fact_id, origin: 'user', tx });
+          }
+          // An explicit (active) save of a staged candidate accepts it; a candidate
+          // proposal never demotes an active fact.
+          let promoted = false;
+          if (wanted === 'active' && existing.status === 'candidate') {
+            sql(store, `UPDATE mem_facts SET status = 'active', scope_pending = 0, revision = revision + 1, updated_tx = :tx
+              WHERE fact_id = :id`).run({ tx, id: existing.fact_id });
+            appendEvent(store, { kind: 'promote', factId: existing.fact_id, origin: 'user', tx });
+            promoted = true;
+          }
+          return { factId: existing.fact_id, duplicate: true, status: promoted ? 'active' : existing.status };
+        }
+      }
       return insertFact(store, { tx, at, actor: principal, origin: 'user', scope, category,
-        layer: layerFor(category, layer),
-        status: status === 'candidate' || category === 'candidate' || scopePending ? 'candidate' : 'active', semanticKey,
+        layer: targetLayer,
+        status: wanted, semanticKey,
         content: text, summary, epistemic, confidence, source, evidence, validFromMs, purposes, scopePending });
     }));
   }

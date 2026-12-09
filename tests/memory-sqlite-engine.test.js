@@ -23,10 +23,18 @@ import {
   syncSkillsFromGit
 } from '../src/core/memory/index.js';
 import { loadConfig, setConfigValue } from '../src/core/config-store.js';
+import { writeTx } from '../src/core/memory/db.js';
+import { insertFact } from '../src/core/memory/writer.js';
 
 const OWNER = 'user:bruce';
 const USER = { type: 'user', id: 'bruce' };
 const PURPOSES = ['retrieval', 'context_injection', 'consolidation', 'cross_session'];
+
+// Inserts a duplicate active fact the way builds before save-time dedupe did.
+function seedDuplicate(store, scope, content) {
+  return writeTx(store, 'user', ({ tx, at }) => insertFact(store, { tx, at, actor: OWNER, origin: 'user', scope,
+    category: 'preference', layer: 'L1', status: 'active', content, summary: '', epistemic: 'fact', confidence: 0.9 }));
+}
 
 async function setup(t, { extractor, reviewer } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-memdb-'));
@@ -263,7 +271,10 @@ test('worker: idempotent jobs, retry with backoff, dead letter, lease recovery',
 
 test('dreaming does not feed back into itself', async (t) => {
   const { writer, worker, store } = await setup(t);
-  for (let i = 0; i < 3; i += 1) writer.save({ scope: USER, content: 'always answer in Chinese' });
+  writer.save({ scope: USER, content: 'always answer in Chinese' });
+  // Re-saving identical content is idempotent now; duplicates left by older
+  // builds are seeded directly so consolidation still has something to merge.
+  for (let i = 0; i < 2; i += 1) seedDuplicate(store, USER, 'always answer in Chinese');
   await worker.drain();
   const dreamJobs = store.db.prepare("SELECT COUNT(*) AS n FROM mem_jobs WHERE kind IN ('consolidate','promote_demote','reflect')").get().n;
   assert.ok(dreamJobs <= 6, `bounded dreaming jobs, got ${dreamJobs}`);
@@ -275,10 +286,11 @@ test('dreaming does not feed back into itself', async (t) => {
 });
 
 test('consolidation merges duplicates and promotion moves confirmed preferences into L0', async (t) => {
-  const { writer, worker, access } = await setup(t);
+  const { writer, worker, access, store } = await setup(t);
   const first = writer.save({ scope: USER, content: 'always answer in Chinese' });
-  writer.save({ scope: USER, content: 'Always answer in  Chinese' });
-  writer.save({ scope: USER, content: 'always answer in chinese' });
+  // Legacy duplicates (pre-dedupe builds): seeded directly, bypassing writer.save.
+  seedDuplicate(store, USER, 'Always answer in  Chinese');
+  seedDuplicate(store, USER, 'always answer in chinese');
   await worker.drain();
   const core = access.listCore();
   assert.deepEqual(ids(core), [first.factId]);
