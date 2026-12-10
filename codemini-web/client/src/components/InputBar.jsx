@@ -37,9 +37,11 @@ import { getLocale, t } from "../../i18n/index.js";
 import { DOCUMENT_ACCEPT } from "../../../shared/document-formats.js";
 import * as api from "@/hooks/use-api";
 import { useAppActions } from "@/context/app-context.jsx";
+import { GoalComposer } from "@/components/GoalComposer.jsx";
 import { WindowsSandboxSetup } from "@/components/settings/WindowsSandboxSetup.jsx";
 import { useComposerDraft } from "@/hooks/use-composer-draft.js";
 import { splitWorkspaceFilePath } from "@/lib/composer-drafts.js";
+import { markdownExcerpt } from "@/lib/markdown-excerpt.js";
 import { ReasoningQuickControl } from "@/components/ReasoningControls.jsx";
 import {
   Popover,
@@ -119,17 +121,6 @@ function compactBytes(bytes = 0) {
   if (value < 1024) return `${Math.round(value)} B`;
   if (value < 1024 * 1024) return `${Math.round(value / 102.4) / 10} KB`;
   return `${Math.round(value / 1024 / 102.4) / 10} MB`;
-}
-
-function getScrapbookPreviewText(entry) {
-  return String(
-    entry?.summary ||
-      entry?.contentText ||
-      entry?.sourceUrl ||
-      t("scrapbookNoContent"),
-  )
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function getScrapbookAskSummary(entry) {
@@ -1164,7 +1155,13 @@ export function InputBar({
     });
   }, [scrapbookEntries, scrapbookQuery]);
   const visibleScrapbookEntries = useMemo(
-    () => filteredScrapbookEntries.slice(0, scrapbookVisibleCount),
+    () => filteredScrapbookEntries.slice(0, scrapbookVisibleCount).map((entry) => ({
+      entry,
+      preview:
+        markdownExcerpt(entry.summary) ||
+        markdownExcerpt(entry.contentText) ||
+        entry.sourceUrl,
+    })),
     [filteredScrapbookEntries, scrapbookVisibleCount],
   );
   const hasMoreScrapbookEntries =
@@ -1225,8 +1222,8 @@ export function InputBar({
   }, [inputLocked, actionSubmitting]);
 
   const submitCurrent = useCallback(
-    async (priority = false) => {
-      const val = value.trim();
+    async (priority = false, goalState = null, onAccepted) => {
+      const val = goalState?.objective || value.trim();
       const hasText = val.length > 0;
       const hasAttachments = attachments.length > 0;
       const hasFileReferences = referencedFiles.length > 0;
@@ -1239,8 +1236,10 @@ export function InputBar({
           !hasScrapbookContext &&
           !hasSkills) ||
         composerLocked
-      )
+      ) {
+        if (goalState) throw new Error(t("goalSessionBusy"));
         return;
+      }
 
       let fallbackText = val;
       if (
@@ -1264,6 +1263,7 @@ export function InputBar({
         const result = await onSubmit(
           {
             text: fallbackText,
+            ...(goalState ? { goalState } : {}),
             skillNames: selectedSkillNames,
             fileReferences: referencedFiles.map(({ path, name, dir }) => ({
               path,
@@ -1279,13 +1279,23 @@ export function InputBar({
               ? { modelText: modelContext }
               : {}),
           },
-          { priority, sessionId },
+          {
+            priority, sessionId,
+            ...(onAccepted ? { onAccepted: () => {
+              draftStore.clearSubmitted(sessionId, draft);
+              onAccepted();
+            } } : {}),
+          },
         );
-        if (result?.sessionBusy || result?.type === "busy" || result?.error) return;
-      } catch {
+        if (result?.sessionBusy || result?.type === "busy" || result?.error) {
+          if (goalState) throw new Error(result.message || t("goalSessionBusy"));
+          return;
+        }
+      } catch (error) {
+        if (goalState) throw error;
         return;
       }
-      draftStore.clearSubmitted(sessionId, draft);
+      if (!onAccepted) draftStore.clearSubmitted(sessionId, draft);
       setPaletteOpen(false);
       setPaletteSlashMode(false);
       setPaletteMentionMode(false);
@@ -2012,7 +2022,7 @@ export function InputBar({
                     </div>
                   ) : (
                     <>
-                      {visibleScrapbookEntries.map((entry) => {
+                      {visibleScrapbookEntries.map(({ entry, preview }) => {
                         const askBlocked = isScrapbookAskBlocked(entry);
                         return (
                           <div
@@ -2058,7 +2068,7 @@ export function InputBar({
                                 ) : null}
                               </div>
                               <div className="min-w-0 w-full truncate text-[12px] leading-5 text-(--text-muted)">
-                                {getScrapbookPreviewText(entry)}
+                                {preview || t("scrapbookNoContent")}
                               </div>
                             </button>
                             <button
@@ -2092,6 +2102,12 @@ export function InputBar({
                 </div>
               </PopoverContent>
             </Popover>
+            <GoalComposer
+              key={sessionId}
+              disabled={composerLocked || busy}
+              initialObjective={value}
+              onSubmit={(goalState, onAccepted) => submitCurrent(false, goalState, onAccepted)}
+            />
             <input
               ref={fileInputRef}
               type="file"

@@ -90,7 +90,7 @@ function buildDeleteCancellationResult(args) {
   };
 }
 
-function buildApprovalBlockedResult(toolName, args = {}, approvalReason = '') {
+function buildApprovalBlockedResult(toolName, args = {}, approvalReason = '', automaticReview = false) {
   const feedback = String(approvalReason || '').trim();
   if (toolName === 'delete') {
     return {
@@ -104,10 +104,10 @@ function buildApprovalBlockedResult(toolName, args = {}, approvalReason = '') {
       blocked: true,
       cancelled: true,
       reason: feedback || 'User declined this run command.',
-      ...(feedback ? { user_feedback: feedback } : {}),
+      ...(feedback ? { [automaticReview ? 'review_feedback' : 'user_feedback']: feedback } : {}),
       ...(command ? { command } : {}),
       guidance: feedback
-        ? 'Follow the user feedback and do not retry the same command unchanged.'
+        ? 'Follow the feedback. Choose an operation with less privilege or narrower side effects. Do not rephrase or retry the same restricted operation.'
         : 'Do not retry this command or similar test/build/dev-server verification commands unless the user explicitly asks. If code edits are already complete, treat the implementation task as done: summarize the changes, set Verified to none or deferred, and hand off verification to the user or a later tester step instead of looping on run.'
     };
   }
@@ -468,6 +468,18 @@ export function resolveDoomLoopPolicy(config = {}) {
 
 const NETWORK_REVIEW_CAPABILITY = 'shell command with network access for this command and its child processes only';
 
+function commandReviewFeedback(evaluation) {
+  return [
+    evaluation?.failed
+      ? `Automatic command review was unavailable (${evaluation.failureReason || 'evaluator_error'}).`
+      : 'The automatic review did not authorize this command.',
+    evaluation?.description,
+    evaluation?.sideEffects,
+    evaluation?.saferAlternative && `Lower-impact option: ${evaluation.saferAlternative}`,
+    'Try an operation with less privilege or narrower side effects, or report the blocker.'
+  ].filter(Boolean).join(' ');
+}
+
 function isAlwaysPermissionDecision(decision) {
   return decision?.always === true || decision?.reply === 'always';
 }
@@ -584,6 +596,7 @@ export async function runAgentLoop({
   persistAlwaysAllow = null,
   forbiddenTools = [],
   requestToolApproval,
+  unattendedCommandReview = false,
   toolResultMaxChars = 12000,
   toolFormatters = {},
   deferredDefinitions = {},
@@ -663,6 +676,13 @@ export async function runAgentLoop({
   let finalText = '';
   let lastAssistantText = '';
   let pendingSummaryNudges = 0;
+  let consecutiveCommandReviews = 0;
+  const deferCommandReviewToAgent = () => {
+    consecutiveCommandReviews += 1;
+    if (unattendedCommandReview || consecutiveCommandReviews < 3) return true;
+    consecutiveCommandReviews = 0;
+    return false;
+  };
   // Doom-loop interventions that could not ask a person (headless / full access).
   let doomLoopBlocks = 0;
   const alwaysAllowSet = new Set([
@@ -1299,8 +1319,19 @@ export async function runAgentLoop({
         });
         if (llmReview.autoApproved) {
           llmApproved = true;
+          if (isShellToolName(toolName)) consecutiveCommandReviews = 0;
         } else if (isShellToolName(toolName)) {
           approvalArgs = { ...approvalArgs, _risk: llmReview.risk, _evaluation: llmReview.evaluation };
+          // Hard requirements still go through their existing approval path.
+          if (deferCommandReviewToAgent()) {
+            approvalResults.set(call.id, {
+              approved: false,
+              args: approvalArgs,
+              reason: commandReviewFeedback(llmReview.evaluation),
+              automaticReview: true
+            });
+            continue;
+          }
         }
       }
       if (needsApproval && !llmApproved) {
@@ -1470,8 +1501,8 @@ export async function runAgentLoop({
       }
 
       if (!approvalState.approved) {
-        if (onEvent) onEvent({ type: 'tool:blocked', name: toolName, displayName, id: call.id, arguments: effectiveArgs });
-        const blockedPayload = buildApprovalBlockedResult(toolName, effectiveArgs, approvalState.reason);
+        const blockedPayload = buildApprovalBlockedResult(toolName, effectiveArgs, approvalState.reason, approvalState.automaticReview);
+        onEvent?.({ type: 'tool:blocked', name: toolName, displayName, id: call.id, arguments: effectiveArgs, summary: blockedPayload.reason });
         return {
           callId: call.id,
           content: JSON.stringify(blockedPayload),
@@ -1667,8 +1698,12 @@ export async function runAgentLoop({
           capability: NETWORK_REVIEW_CAPABILITY,
           signal,
         })).autoApproved) {
+          consecutiveCommandReviews = 0;
           onEvent?.({ type: 'access:review', name: toolName, id: call.id, command: networkLlmReview.command, evaluation: networkLlmReview.evaluation, autoApproved: true, network: true });
           networkDecision = { approved: true };
+        } else if (networkLlmReview && deferCommandReviewToAgent()) {
+          onEvent?.({ type: 'access:review', name: toolName, id: call.id, command: networkLlmReview.command, evaluation: networkLlmReview.evaluation, autoApproved: false, network: true });
+          networkDecision = { approved: false, reason: commandReviewFeedback(networkLlmReview.evaluation) };
         } else if (typeof requestToolApproval === 'function') {
           const decision = await requestToolApproval({
             id: `${call.id}-network`,

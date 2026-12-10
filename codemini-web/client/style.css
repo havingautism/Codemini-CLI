@@ -1164,7 +1164,7 @@ body {
   font-style: normal;
 }
 
-/* Assistant Markdown — refined Apple-leaning reading rhythm (prototype B). */
+/* Assistant Markdown uses a compact documentation type scale. */
 .msg-body.codemini-assistant-markdown {
   font-size: 15px;
   line-height: 1.7;
@@ -1172,44 +1172,44 @@ body {
 }
 
 .msg-body.codemini-assistant-markdown h1 {
-  margin: 1.3em 0 0.45em;
-  font-size: 1.68em;
+  margin: 24px 0 8px;
+  font-size: 1.6em;
   line-height: 1.25;
-  letter-spacing: -0.018em;
+  letter-spacing: -0.03em;
 }
 
 .msg-body.codemini-assistant-markdown h2 {
-  margin: 1.7em 0 0.55em;
-  font-size: 1.23em;
-  line-height: 1.35;
-  letter-spacing: -0.012em;
+  margin: 20px 0 8px;
+  font-size: 1.3em;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
 }
 
 .msg-body.codemini-assistant-markdown h3 {
-  margin: 1.35em 0 0.45em;
-  font-size: 1em;
+  margin: 16px 0 4px;
+  font-size: 1.1em;
   line-height: 1.4;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .msg-body.codemini-assistant-markdown h4 {
-  margin: 1.2em 0 0.4em;
-  font-size: 0.94em;
+  margin: 16px 0 4px;
+  font-size: 1em;
   line-height: 1.45;
   letter-spacing: -0.005em;
 }
 
 .msg-body.codemini-assistant-markdown :where(p) {
-  margin: 0.7em 0;
+  margin: 12px 0;
 }
 
 .msg-body.codemini-assistant-markdown :where(ul, ol) {
-  margin: 0.65em 0;
+  margin: 12px 0;
   padding-left: 1.5em;
 }
 
 .msg-body.codemini-assistant-markdown li {
-  margin: 0.18em 0;
+  margin: 4px 0;
   padding-left: 0.2em;
 }
 

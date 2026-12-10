@@ -1,4 +1,5 @@
 import { ApprovalManager } from './approval-manager.js';
+import { normalizeGoalRequest } from '../../src/core/goal-mode.js';
 import { stripInternalTitleContext } from '../../src/core/session-title.js';
 import { UserInputManager } from './user-input-manager.js';
 import { summarizeToolResult } from '../../src/core/tool-result-store.js';
@@ -363,6 +364,12 @@ export class RuntimeBridge {
   }
 
   #forwardRuntimeEvent(event, submitToken) {
+    if (event?.type === 'goal:state') {
+      if (this.#isSubmitActive(submitToken) || event.goalState.status !== 'active') {
+        this.#updateGoalCard(event.goalState, event.goalMessageId);
+      }
+      return;
+    }
     if (!this.#isSubmitActive(submitToken)) return;
     if (event?.type === 'access:review_start' || event?.type === 'access:review_end') {
       if (event.type === 'access:review_start') this.#activeAccessReviews.add(event.id);
@@ -1485,19 +1492,22 @@ export class RuntimeBridge {
       name,
       status: 'selected'
     }));
+    let goalMessageId;
     if (userMessage) {
-      this.#addUiMessage({
+      const acceptedMessageId = this.#addUiMessage({
         id: userMessage.id,
         role: 'you',
         text: userMessage.text,
         attachments: userMessage.attachments || [],
         fileReferences: normalizeFileReferences(userMessage.fileReferences),
         skillBadges: selectedBadges,
+        ...(userMessage.goalState ? { goalState: userMessage.goalState } : {}),
         timestamp: new Date().toISOString(),
         ...(isVisualFeedbackUserMessage(userMessage)
           ? visualFeedbackUserMessageFields(userMessage.modelText)
           : {}),
       });
+      if (userMessage.goalState) goalMessageId = acceptedMessageId;
     }
     this.#publishLifecycle('running');
     this.#uiPendingSkillBadges = [];
@@ -1506,7 +1516,7 @@ export class RuntimeBridge {
     const operationId = `chat-${Date.now()}-${++this.#operationSequence}`;
     this.#activeStructuredOperationId = operationId;
     const onAgentEvent = (event) => {
-      this.#forwardRuntimeEvent(event, submitToken);
+      this.#forwardRuntimeEvent(goalMessageId && event.type === 'goal:state' ? { ...event, goalMessageId } : event, submitToken);
     };
     const start = () => run(onAgentEvent);
     this.#trackRun(claim === true
@@ -1541,6 +1551,7 @@ export class RuntimeBridge {
       this.#publishLifecycle(result?.aborted || result?.type === 'aborted' ? 'aborted' : 'completed');
     }).catch(async (err) => {
       if (!this.#isSubmitActive(submitToken)) return;
+      if (goalMessageId) this.#updateGoalCard({ ...userMessage.goalState, status: 'failed', reason: err.message }, goalMessageId);
       await this.#recordRunStatus(`Failed: ${err.message}`, {
         status: 'error',
         retryPrompt
@@ -1564,9 +1575,50 @@ export class RuntimeBridge {
     return { accepted: true, operationId };
   }
 
+  #updateGoalCard(goalState, messageId) {
+    const message = messageId
+      ? this.#uiMessages.find((item) => item.id === messageId)
+      : this.#uiMessages.find((item) => item.goalState?.id === goalState.id);
+    if (!message) return;
+    if (goalState.status === 'active' && goalState.iteration !== message.goalState?.iteration) {
+      this.#resetActiveAssistantTarget();
+    }
+    this.#updateUiMessage(message.id, (item) => ({ ...item, goalState }));
+    this.#publish({ type: 'goal:card', messageId: message.id, goalState });
+  }
+
+  handleGoalControl(action, id) {
+    if (action === 'yield') {
+      this.#runtime.yieldGoal?.();
+      return { ok: true };
+    }
+    if (typeof id !== 'string' || !id) return null;
+    this.#ensureUiTranscriptLoaded();
+    if (action === 'resume') {
+      const current = this.#runtime.getGoalState?.();
+      if (current?.id !== id || !['paused', 'exhausted'].includes(current.status)) {
+        return { accepted: false, error: true, code: 'STALE_GOAL', message: 'This goal is no longer available to resume.' };
+      }
+      return this.#handleStructuredRun((onAgentEvent) => this.#runtime.submitMessage({ resumeGoalId: id }, onAgentEvent));
+    }
+    if (!['pause', 'clear'].includes(action)) return null;
+    const goalState = this.#runtime.controlGoal?.(action, id);
+    if (!goalState) return null;
+    this.#updateGoalCard(goalState);
+    return { ok: true };
+  }
+
   handleSubmitMessage(message = {}) {
     if (message.retryMessageId) return this.handleRetryMessage(message.retryMessageId);
-    const text = String(message.text || '');
+    const goalRequest = normalizeGoalRequest(message.goalState);
+    const text = goalRequest?.objective || String(message.text || '');
+    if (message.goalState) {
+      if (!goalRequest) return { accepted: false, error: true, code: 'INVALID_GOAL', message: 'Check the goal text and round limit.' };
+      const current = this.#runtime.getGoalState?.();
+      if (['active', 'paused', 'exhausted'].includes(current?.status)) {
+        return { accepted: false, error: true, code: 'GOAL_ALREADY_SET', message: 'Resume or clear the existing goal before starting another one.' };
+      }
+    }
     return this.#handleStructuredRun(
       (onAgentEvent) => this.#runtime.submitMessage(message, onAgentEvent),
       {
@@ -1575,6 +1627,10 @@ export class RuntimeBridge {
           text,
           attachments: Array.isArray(message.attachments) ? message.attachments : [],
           fileReferences: normalizeFileReferences(message.fileReferences),
+          ...(goalRequest ? { goalState: {
+            objective: goalRequest.objective, criteria: goalRequest.criteria, constraints: goalRequest.constraints,
+            iterationLimit: goalRequest.roundLimit, status: 'starting'
+          } } : {}),
           ...(isVisualFeedbackUserMessage(message)
             ? visualFeedbackUserMessageFields(message.modelText)
             : {}),
@@ -1906,7 +1962,14 @@ export class RuntimeBridge {
     // architecture (one bridge per session).
     if (!requestedSessionId || requestedSessionId === this.getSessionId()) {
       this.#ensureUiTranscriptLoaded();
-      if (this.#uiMessages.length > 0) return this.#uiMessages;
+      if (this.#uiMessages.length > 0) {
+        if (!this.#sessionTurnActive() && this.#uiMessages.some((message) => message.goalState?.status === 'active')) {
+          const current = this.#runtime.getGoalState?.();
+          const recorded = this.#uiMessages.find((message) => message.goalState?.id === current?.id)?.goalState;
+          if (recorded && recorded.status !== current.status) this.#updateGoalCard(current);
+        }
+        return this.#uiMessages;
+      }
     }
     const sessionIdToRead = requestedSessionId || this.getSessionId();
     if (!sessionIdToRead) return [];

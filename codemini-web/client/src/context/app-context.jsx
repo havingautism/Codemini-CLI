@@ -1193,6 +1193,18 @@ export function AppProvider({ children }) {
           return prev;
         }
       }
+      if (newMsg.goalState && prev.currentSessionId) {
+        const sessionId = prev.currentSessionId;
+        const cached = prev.sessionMessagesById?.[sessionId] || prev.messages;
+        return {
+          ...prev,
+          messages,
+          sessionMessagesById: {
+            ...prev.sessionMessagesById,
+            [sessionId]: placeAcceptedUserMessage(cached, newMsg, anchorId),
+          },
+        };
+      }
       return { ...prev, messages };
     });
     return id;
@@ -3273,6 +3285,7 @@ export function AppProvider({ children }) {
           id: userMessageId,
           role: "you",
           text: line,
+          ...(message.goalState ? { goalState: { ...message.goalState, status: "starting" } } : {}),
           skillBadges: selectedSkillBadges,
           fileReferences: Array.isArray(message.fileReferences)
             ? message.fileReferences
@@ -3304,6 +3317,7 @@ export function AppProvider({ children }) {
           const res = await api.submitMessage(sessionId, {
             text: line,
             messageId: userMessageId,
+            ...(message.goalState ? { goalState: message.goalState } : {}),
             ...(options.retryMessageId ? { retryMessageId: options.retryMessageId } : {}),
             skillNames: Array.isArray(message.skillNames) ? message.skillNames : [],
             attachmentIds: Array.isArray(message.attachmentIds)
@@ -3345,6 +3359,7 @@ export function AppProvider({ children }) {
           } else {
             addMessage(youMessage, { anchorId: messageAnchorId });
           }
+          options.onAccepted?.();
           // Sidebar bubbles appear when the conversation starts, not when the
           // empty draft is created/reused.
           setState((prev) => {
@@ -3484,7 +3499,10 @@ export function AppProvider({ children }) {
         // transcript. Enter appends; jump aborts the current turn and drains.
         if (sessionBusy) {
           if (options.retryMessageId) return { type: "busy", sessionBusy: true };
+          if (message.goalState) return { type: "busy", sessionBusy: true };
+          const firstQueued = !pendingQueueRef.current.get(sessionId)?.length;
           enqueueComposer(queued);
+          if (firstQueued) void api.controlGoal(sessionId, "yield").catch(() => {});
           return queued ? { type: "busy", sessionBusy: true } : undefined;
         }
         let skipDrain = false;
@@ -3495,7 +3513,7 @@ export function AppProvider({ children }) {
             () => runSubmitPrompt(input, options),
           );
           if (result?.type === "busy") {
-            enqueueComposer(true);
+            if (!message.goalState) enqueueComposer(true);
             skipDrain = true;
             return result;
           }
@@ -3592,6 +3610,7 @@ export function AppProvider({ children }) {
 
     return {
       submit,
+      controlGoal: (action, id) => api.controlGoal(stateRef.current.currentSessionId, action, id),
       retryMessage: async (messageId) => {
         const messages = stateRef.current.messages;
         if (messageId !== latestRetryableMessageId(messages)) return;

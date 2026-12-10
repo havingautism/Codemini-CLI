@@ -108,7 +108,7 @@ Sandbox: ${sandboxLabel}
 }
 
 export function getMarkdownImageBlock() {
-  return 'This UI renders Markdown images. When you have a public image URL, embed it with `![description](url)`. Never claim you cannot display images. If no direct URL exists, share the page link instead.';
+  return 'This UI renders Markdown images. Embed direct public image URLs in the final reply using ![description](url) as plain Markdown outside backticks and code blocks. Never claim you cannot display images. If no direct URL exists, share the page link instead.';
 }
 
 function getNaturalWritingBlock() {

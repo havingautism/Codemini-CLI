@@ -1071,10 +1071,8 @@ export function createWebRuntimeApi({
   const submitOperation = (sessionId, invoke) => {
     let inner;
     const accepted = pool.submit(sessionId, (bridge) => {
-      inner = typeof bridge.runPooled === "function"
-        ? bridge.runPooled(() => invoke(bridge))
-        : invoke(bridge);
-      return inner;
+      const start = () => (inner = invoke(bridge));
+      return typeof bridge.runPooled === "function" ? bridge.runPooled(start) : start();
     });
     if (accepted?.accepted && inner && typeof inner === "object" && inner.accepted === false) {
       return { ...inner, accepted: false, code: inner.code || "BUSY" };
@@ -1472,6 +1470,7 @@ export function createWebRuntimeApi({
           target.handleSubmitMessage({
             text: body.text,
             messageId: body.messageId,
+            goalState: body.goalState,
             retryMessageId: body.retryMessageId,
             skillNames: body.skillNames,
             attachmentIds: body.attachmentIds,
@@ -1488,6 +1487,27 @@ export function createWebRuntimeApi({
       }
       return true;
 
+  }));
+  runtimeRoutes.post("/api/chat/goal/control", nodeRoute(async (req, res) => {
+    const body = await readBody(req);
+    const bridge = await loadBridge(res, body?.sessionId);
+    if (!bridge) return true;
+    try {
+      if (body.action === "resume") {
+        if (typeof body.id !== "string" || !body.id) {
+          jsonResponse(res, { error: true, message: "This goal is no longer available." }, 400);
+          return true;
+        }
+        const result = submitOperation(body.sessionId, (target) => target.handleGoalControl("resume", body.id));
+        jsonResponse(res, result, result.accepted ? 202 : 409);
+      } else {
+        const result = bridge.handleGoalControl(body.action, body.id);
+        jsonResponse(res, result || { error: true, message: "This goal is no longer available." }, result ? 200 : 400);
+      }
+    } catch (error) {
+      chatErrorResponse(res, error, "GOAL_CONTROL_FAILED");
+    }
+    return true;
   }));
   runtimeRoutes.post("/api/chat/crew-wakes/drain", nodeRoute(async (req, res) => {
       const body = await readBody(req);
@@ -2045,6 +2065,7 @@ export async function handleStructuredChatRequest(req, res, bridge) {
         await bridge.handleSubmitMessage({
           text: body?.text,
           messageId: body?.messageId,
+          goalState: body?.goalState,
           retryMessageId: body?.retryMessageId,
           skillNames: body?.skillNames,
           attachmentIds: body?.attachmentIds,
