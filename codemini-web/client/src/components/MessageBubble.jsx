@@ -4,6 +4,7 @@ import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 import { ToolCard } from "./ToolCard";
 import { PlanToolCardGroup } from "./PlanToolCard.jsx";
 import { CodeOutputPreview } from "@/components/beautiful-ui/CodeBlockFrame.jsx";
+import { GoalMessageCard } from "@/components/GoalComposer.jsx";
 import {
   DisclosureLeading,
   DisclosureRowButton,
@@ -303,6 +304,7 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
             animate={false}
             className="msg-process-thought-body text-[13px] leading-5"
             inlineEmbeds={false}
+            showImages={false}
           />
         </div>
       )}
@@ -2627,10 +2629,20 @@ export const MessageBubble = memo(function MessageBubble({
   );
   const isPlanFlowMessage = !!planStep && role !== "you";
   const planFlowStatus = String(planStep?.status || "").toLowerCase();
+  const goalState = role === "you" ? message.goalState : null;
   const specExecutionDetails =
     role === "you"
       ? message.specExecution || parseSpecExecutionText(youText)
       : null;
+  const hasUserContext = userSkillChips.length > 0 || fileReferences.length > 0 ||
+    (!isVisualFeedbackUserMessage(message) && attachments.length > 0);
+  const userContext = role === "you" && hasUserContext ? (
+    <>
+      {userSkillChips.length > 0 && <UserSkillChips badges={userSkillChips} />}
+      <UserFileReferenceChips references={fileReferences} />
+      {!isVisualFeedbackUserMessage(message) && <UserAttachments attachments={attachments} />}
+    </>
+  ) : null;
 
   return (
     <div
@@ -2644,27 +2656,23 @@ export const MessageBubble = memo(function MessageBubble({
       )}
     >
       {role === "you" ? (
-        <div className="flex w-fit max-w-[85%] flex-col items-end">
-          {specExecutionDetails ? (
+        <div className={cn("flex max-w-[85%] flex-col items-end", goalState ? "w-[29rem]" : "w-fit")}>
+          {goalState ? (
+            <GoalMessageCard goalState={goalState} turnActive={turnActive} onControl={actions.controlGoal}>
+              {userContext}
+            </GoalMessageCard>
+          ) : specExecutionDetails ? (
             <SpecExecutionCard details={specExecutionDetails} />
           ) : (
             <div className="codemini-message-surface codemini-user-bubble w-fit max-w-full rounded-2xl px-4 py-2">
-              {(userSkillChips.length > 0 ||
-                fileReferences.length > 0 ||
-                (!isVisualFeedbackUserMessage(message) && attachments.length > 0)) && (
+              {userContext && (
                 <div
                   className={cn(
                     "flex max-w-full flex-col gap-2",
                     userDisplayText && "mb-3",
                   )}
                 >
-                  {userSkillChips.length > 0 && (
-                    <UserSkillChips badges={userSkillChips} />
-                  )}
-                  <UserFileReferenceChips references={fileReferences} />
-                  {!isVisualFeedbackUserMessage(message) && (
-                    <UserAttachments attachments={attachments} />
-                  )}
+                  {userContext}
                 </div>
               )}
               {userDisplayText && (

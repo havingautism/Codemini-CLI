@@ -83,7 +83,7 @@ const sh = (command, extra = {}) => ({ args: { command, ...extra } });
 test('model access review ends before human approval even when evaluation fails', async () => {
   const order = [];
   await drive({
-    calls: [sh('npm install lodash')],
+    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`npm install ${name}`)),
     evaluate: async () => { order.push('evaluate'); throw new Error('review unavailable'); },
     approver: async () => { order.push('approve'); return { approved: false }; },
     onEvent: ({ type, id }) => {
@@ -91,9 +91,9 @@ test('model access review ends before human approval even when evaluation fails'
     },
   });
   assert.deepEqual(order, [
-    ['access:review_start', 'call-1-0'],
-    'evaluate',
-    ['access:review_end', 'call-1-0'],
+    ...[1, 2, 3].flatMap((round) => [
+      ['access:review_start', `call-${round}-0`], 'evaluate', ['access:review_end', `call-${round}-0`],
+    ]),
     'approve',
   ]);
 });
@@ -162,14 +162,14 @@ test('3) low and medium risk run without asking, also headless', async () => {
   }
 });
 
-test('3) high risk asks with the LLM risk and reason; once and always both work', async () => {
+test('3) the third high-risk review asks with the LLM reason; once and always both work', async () => {
   const once = await drive({
-    calls: [sh('npm install lodash'), sh('npm install lodash')],
+    calls: ['lodash', 'chalk', 'zod', 'vite', 'vitest', 'eslint'].map((name) => sh(`npm install ${name}`)),
     evaluate: verdict('high'),
     approver: async () => ({ approved: true, reply: 'once' }),
   });
   assert.equal(once.approvals.length, 2, 'once does not remember');
-  assert.equal(once.evaluations.length, 2);
+  assert.equal(once.evaluations.length, 6);
   assert.equal(once.executed.length, 2);
   const details = once.approvals[0].approvalDetails;
   assert.equal(details.risk, 'high');
@@ -178,35 +178,40 @@ test('3) high risk asks with the LLM risk and reason; once and always both work'
   assert.deepEqual(details.permission.saves, ['npm install *']);
 
   const always = await drive({
-    calls: [sh('npm install lodash'), sh('npm install chalk')],
+    calls: ['lodash', 'chalk', 'zod', 'vite'].map((name) => sh(`npm install ${name}`)),
     evaluate: verdict('high'),
     approver: async () => ({ approved: true, always: true, reply: 'always' }),
   });
   assert.equal(always.approvals.length, 1, 'always remembers the prefix');
-  assert.equal(always.evaluations.length, 1, 'remembered prefix skips the LLM');
+  assert.equal(always.evaluations.length, 3, 'remembered prefix skips the LLM');
   assert.equal(always.executed.length, 2);
 
   const rejected = await drive({
-    calls: [sh('npm install lodash')],
+    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`npm install ${name}`)),
     evaluate: verdict('medium', 'deny'),
     approver: async () => ({ approved: false, reply: 'reject' }),
   });
-  assert.equal(rejected.approvals.length, 1, 'a deny recommendation goes to a person');
+  assert.equal(rejected.approvals.length, 1, 'three deny recommendations go to a person');
   assert.equal(rejected.executed.length, 0);
 });
 
 test('3) high risk and LLM failures are denied headless', async () => {
-  for (const evaluate of [verdict('high'), async () => { throw new Error('timeout'); }, async () => ({ failed: true, failureReason: 'timeout', risk: 'high', recommendation: 'deny' })]) {
+  const cases = [
+    [verdict('high'), /automatic review did not authorize/],
+    [async () => { throw new Error('timeout'); }, /review was unavailable/],
+    [async () => ({ failed: true, failureReason: 'timeout', risk: 'high', recommendation: 'deny' }), /review was unavailable/],
+  ];
+  for (const [evaluate, reason] of cases) {
     const state = await drive({ calls: [sh('npm install lodash')], evaluate });
     assert.equal(state.evaluations.length, 1);
     assert.equal(state.executed.length, 0);
-    assert.ok(state.toolMessages.some((text) => /needs approval, and nobody is present/.test(text)), state.toolMessages.join('\n'));
+    assert.ok(state.toolMessages.some((text) => reason.test(text)), state.toolMessages.join('\n'));
   }
 });
 
-test('3) LLM failure falls back to a person with the failure shown', async () => {
+test('3) three LLM failures fall back to a person with the failure shown', async () => {
   const state = await drive({
-    calls: [sh('npm install lodash')],
+    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`npm install ${name}`)),
     evaluate: async () => { throw new Error('provider down'); },
     approver: async () => ({ approved: true }),
   });

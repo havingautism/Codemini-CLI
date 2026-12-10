@@ -759,8 +759,10 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
   const cases = [
     { name: 'unknown command is approved by a low-risk LLM verdict', evaluation: low, executed: 1, approvals: 0, evaluations: 1 },
     { name: 'medium risk is approved too', evaluation: { risk: 'medium', recommendation: 'allow' }, executed: 1, approvals: 0, evaluations: 1 },
-    { name: 'recommendation deny goes to a person', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 1, evaluations: 1 },
-    { name: 'high risk goes to a person', evaluation: { risk: 'high', recommendation: 'allow' }, executed: 0, approvals: 1, evaluations: 1 },
+    { name: 'recommendation deny goes back to the agent', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 0, evaluations: 1 },
+    { name: 'high risk goes back to the agent', evaluation: { risk: 'high', recommendation: 'allow' }, executed: 0, approvals: 0, evaluations: 1 },
+    { name: 'a third consecutive rejection requests manual review', attempts: 3, evaluation: { risk: 'medium', recommendation: 'deny', saferAlternative: 'Inspect local metadata only.' }, executed: 0, approvals: 1, evaluations: 3 },
+    { name: 'an unattended goal keeps rejected commands blocked', attempts: 4, goal: true, evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 0, evaluations: 4 },
     { name: 'known safe command is allowed without the evaluator', command: 'git status', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
     { name: 'review still asks for unknown commands in read-only mode', command: 'custom-inspect', mode: 'review', sandboxMode: 'read-only', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
     { name: 'full access runs without review', command: 'git status', mode: 'full_access', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
@@ -774,18 +776,19 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
       let executed = 0;
       let approvals = 0;
       let evaluations = 0;
+      const reviewFeedback = [];
       await runAgentLoop({
         systemPrompt: 'test',
         userPrompt: 'inspect a non-Git workspace',
         model: 'test-model',
         workspaceRoot: process.cwd(),
-        requestCompletion: async () => ++completions === 1
+        requestCompletion: async () => ++completions <= (sample.attempts || 1)
           ? {
               text: '',
               toolCalls: [{
-                id: 'confined-review',
+                id: `confined-review-${completions}`,
                 name: 'Powershell',
-                arguments: JSON.stringify({ command: sample.command || 'custom-inspect' }),
+                arguments: JSON.stringify({ command: sample.command || `custom-inspect --scope ${completions}` }),
                 argumentsComplete: true,
               }],
             }
@@ -799,7 +802,11 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
           },
         },
         toolGuard: sample.toolGuard,
+        onEvent(event) {
+          if (event.type === 'tool:blocked') reviewFeedback.push(event.summary || '');
+        },
         requestToolApproval: async () => { approvals++; return { approved: false }; },
+        unattendedCommandReview: sample.goal === true,
         approvalMode: sample.mode || 'auto',
         alwaysAllowTools: ['run'],
         projectIsGit: false,
@@ -814,11 +821,14 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
       assert.deepEqual({ executed, approvals, evaluations }, {
         executed: sample.executed, approvals: sample.approvals, evaluations: sample.evaluations,
       });
+      if (sample.evaluation.saferAlternative) {
+        assert.equal(reviewFeedback.filter((summary) => summary.includes(sample.evaluation.saferAlternative)).length, 2);
+      }
     });
   }
 });
 
-test('an LLM review failure falls back to a person with the failure attached', async () => {
+test('three LLM review failures fall back to a person with the last failure attached', async () => {
   let completionIndex = 0;
   let approvalRequest = null;
   const config = {
@@ -843,13 +853,13 @@ test('an LLM review failure falls back to a person with the failure attached', a
     workspaceRoot: process.cwd(),
     requestCompletion: async () => {
       completionIndex += 1;
-      return completionIndex === 1
+      return completionIndex <= 3
         ? {
             text: '',
             toolCalls: [{
-              id: 'failed-review-run',
+              id: `failed-review-run-${completionIndex}`,
               name: 'Powershell',
-              arguments: JSON.stringify({ command: 'custom-inspect' }),
+              arguments: JSON.stringify({ command: `custom-inspect --scope ${completionIndex}` }),
               argumentsComplete: true,
             }],
           }
@@ -871,7 +881,7 @@ test('an LLM review failure falls back to a person with the failure attached', a
   });
 
   assert.ok(approvalRequest);
-  assert.equal(approvalRequest.arguments?.command, 'custom-inspect');
+  assert.equal(approvalRequest.arguments?.command, 'custom-inspect --scope 3');
   assert.equal(approvalRequest.approvalDetails?.permission?.effect, 'ask');
   assert.equal(approvalRequest.arguments?._evaluation?.failed, true);
   assert.equal(approvalRequest.approvalDetails?.evaluation?.failureReason, 'evaluator_error');

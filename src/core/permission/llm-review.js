@@ -1,9 +1,9 @@
 /**
  * approval_mode=auto: an `ask` that the rules could not settle goes to the
  * LLM command evaluator before a person. Low / medium risk with an "allow"
- * recommendation runs; anything else (high risk, deny, evaluator failure or
- * timeout) falls back to the normal ask, which headless callers turn into a
- * denial. Rule denies and rule allows (session "always allow", user config)
+ * recommendation can run. The caller handles rejected or unavailable reviews
+ * using the applicable retry and human approval policy. Rule denies and rule
+ * allows (session "always allow", user config)
  * never reach the model, so they cost no tokens.
  */
 import { isSandboxCommandApproval } from '../command-risk.js';

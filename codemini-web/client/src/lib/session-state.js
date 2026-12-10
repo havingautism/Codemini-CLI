@@ -472,6 +472,17 @@ export function reduceSessionTranscriptEvent(state, event) {
       },
     };
   }
+  if (event.type === "goal:card") {
+    return {
+      ...state,
+      sessionMessagesById: {
+        ...sessionMessagesById,
+        [sessionId]: messages.map((message) => message.id === event.messageId
+          ? { ...message, goalState: event.goalState }
+          : message),
+      },
+    };
+  }
   if (event.type === "ui:message") {
     const incoming = event.message;
     if (!incoming || incoming.role !== "you") return state;

@@ -172,6 +172,13 @@ function createGlobalSchema(db, currentVersion = 0) {
       PRIMARY KEY(session_id, ordinal)
     ) STRICT;
 
+    CREATE TABLE IF NOT EXISTS session_goal_states (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      payload_json TEXT NOT NULL
+    ) STRICT;
+
     CREATE TABLE IF NOT EXISTS ui_messages (
       session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       ordinal INTEGER NOT NULL,

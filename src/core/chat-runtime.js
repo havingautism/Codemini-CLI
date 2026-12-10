@@ -45,6 +45,7 @@ import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
 import { modelSupportsVision, omitModelImages } from './model-vision.js';
 import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningEffort } from './model-settings.js';
+import { beginGoalState, controlGoalState, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
 import fs from 'node:fs/promises';
@@ -4574,6 +4575,8 @@ async function askModelInSession({
   onAgentEvent,
   requestToolApproval,
   persistSession = true,
+  goalIteration = false,
+  unattendedCommandReview = false,
   executionMode,
   alwaysAllowTools,
   sessionAllows = [],
@@ -4799,7 +4802,10 @@ async function askModelInSession({
       : {};
     const memoryExtra = memoryInject && typeof memoryInject === 'object' ? { memoryInject } : {};
     if (!alreadyInserted) {
-      const userMessage = stampedMessage('user', text, { ...modelExtra, ...imageExtra, ...selectedSkillExtra, ...memoryExtra });
+      const userMessage = stampedMessage('user', text, {
+        ...modelExtra, ...imageExtra, ...selectedSkillExtra, ...memoryExtra,
+        ...(goalIteration ? { model_context: true, model_context_source: 'goal' } : {})
+      });
       session.messages.push(userMessage);
       if (compacted) {
         compacted.push({ ...userMessage, compact_source_index: session.messages.length - 1 });
@@ -6351,6 +6357,7 @@ async function askModelInSession({
       onEvent: wrappedAgentEvent,
       executionMode: normalizedExecutionMode,
       approvalMode: config.execution?.approval_mode || 'auto',
+      unattendedCommandReview,
       projectIsGit: resolveApprovalProjectIsGit({
         projectIsGit,
         changeTrackerEnabled: changeTracker?.mode === 'git-oplog',
@@ -7848,7 +7855,22 @@ export async function createChatRuntime({
   const withScopedPermissions = (task) => (scopedAllows
     ? (...args) => scopedRuntimePermissions.run({ sessionAllows, persistAlwaysAllow }, () => task(...args))
     : task);
+  let goalAbortController = null;
+  let yieldGoalForUser = false;
   const activeRequestToolApproval = async (request) => {
+    if (goalAbortController && (config.execution?.approval_mode || 'auto') === 'auto') {
+      const evaluation = request.approvalDetails?.evaluation;
+      return {
+        approved: false,
+        reason: [
+          'This operation needs human approval.',
+          evaluation?.description,
+          evaluation?.sideEffects,
+          evaluation?.saferAlternative && `Lower-impact option: ${evaluation.saferAlternative}`,
+          'Use a less privileged operation that independently passes the same checks, or report the blocker.'
+        ].filter(Boolean).join(' ')
+      };
+    }
     let resolveStructuredApproval;
     const structuredDecision = new Promise((resolve) => {
       resolveStructuredApproval = resolve;
@@ -8778,7 +8800,9 @@ export async function createChatRuntime({
     // 每次提交创建新的 AbortController，替代旧的
     activeAbortController = new AbortController();
     turnAbortController = activeAbortController;
-    const { signal } = activeAbortController;
+    const signal = options.abortSignal
+      ? AbortSignal.any([activeAbortController.signal, options.abortSignal])
+      : activeAbortController.signal;
     if (pendingAbortReason) {
       const reason = pendingAbortReason;
       pendingAbortReason = null;
@@ -9229,6 +9253,8 @@ export async function createChatRuntime({
       text: expandedText,
       ...(optionModelText ? { modelText: optionModelText } : {}),
       modelImages: Array.isArray(options?.modelImages) ? options.modelImages : [],
+      goalIteration: options.goalIteration === true,
+      unattendedCommandReview: Boolean(goalAbortController) && (config.execution?.approval_mode || 'auto') === 'auto',
       session: currentSession,
       config,
       model,
@@ -9280,7 +9306,7 @@ export async function createChatRuntime({
       if (isMemoryEnabled(config) && config?.memory?.background_review?.after_turn !== false) {
         scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
       }
-      if (!crewWakeExternalSubmit) {
+      if (!crewWakeExternalSubmit && !goalAbortController) {
         void crewCoordinator.drainPendingWakes();
       }
     }
@@ -9358,9 +9384,18 @@ export async function createChatRuntime({
     try {
     let normalized = normalizeChatSubmission(submission);
     const displayText = normalized.text;
+    const goalCommand = submission?.resumeGoalId
+      ? { action: 'resume', id: submission.resumeGoalId }
+      : normalizeGoalRequest(submission?.goalState);
+    if (submission?.goalState && !goalCommand) throw new Error('Check the goal text and round limit.');
+    if (goalCommand) {
+      if (goalAbortController || activeTurnCount > 0) {
+        throw new Error('A request is already in progress.');
+      }
+    }
     await reloadCommandsAndSkills();
     const invocation = parseSlashCommandInvocation(normalized.text);
-    const invoked = invocation ? commands.get(invocation.name) : null;
+    const invoked = invocation && !goalCommand ? commands.get(invocation.name) : null;
     if (invoked?.metadata?.type === 'skill') {
       if (!isUserInvocableSkill(invoked) || !isSkillEnabled(config, invoked.name, invoked, executionMode)) {
         throw new Error(`Skill is disabled or unavailable: ${invocation.name}`);
@@ -9397,14 +9432,63 @@ export async function createChatRuntime({
         });
       }
     }
-    const result = await executeSubmission(displayText || composed.text, onAgentEvent, {
+    const executionOptions = {
       modelText: appendAttachmentContext(composed.modelText, submission?.modelText),
       modelImages: Array.isArray(submission?.modelImages) ? submission.modelImages : [],
       abortSignal: submission?.abortSignal,
       attachmentIds: normalized.attachmentIds,
       dismissedAlwaysSkills: normalized.dismissedAlwaysSkills,
       selectedSkillNames: composed.skillNames
-    });
+    };
+    if (goalCommand) {
+      await saveSession(currentSession);
+      if (goalAbortController || activeTurnCount > 0) throw new Error('A request is already in progress.');
+      const { goalState, error } = beginGoalState(currentSession.id, goalCommand);
+      if (error) throw new Error(error);
+      const controller = new AbortController();
+      goalAbortController = controller;
+      yieldGoalForUser = false;
+      const signal = submission?.abortSignal
+        ? AbortSignal.any([controller.signal, submission.abortSignal])
+        : controller.signal;
+      if (pendingAbortReason) controller.abort();
+      let firstIteration = true;
+      try {
+        return await withTokenUsageSession(currentSession.id, () => runGoalState({
+          session: currentSession,
+          goalState,
+          config,
+          signal,
+          onState: (state) => onAgentEvent?.({ type: 'goal:state', goalState: state }),
+          shouldYield: () => yieldGoalForUser || crewCoordinator.pendingWakeCount > 0,
+          execute: (state, feedback) => {
+            const first = firstIteration;
+            firstIteration = false;
+            const prompt = [
+              'Work toward the active session objective. Gather actual verification evidence before claiming completion.',
+              `Objective: ${state.objective}`,
+              state.criteria && `Acceptance criteria: ${state.criteria}`,
+              state.constraints && `Constraints: ${state.constraints}`,
+              feedback && `Previous acceptance check: ${feedback}`,
+              first && executionOptions.modelText
+            ].filter(Boolean).join('\n\n');
+            const isGoalFollowUp = !first || goalCommand.action === 'resume';
+            return executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, onAgentEvent, {
+              ...executionOptions,
+              modelText: prompt,
+              modelImages: first ? executionOptions.modelImages : [],
+              attachmentIds: first ? executionOptions.attachmentIds : [],
+              abortSignal: signal,
+              goalIteration: isGoalFollowUp
+            });
+          }
+        }));
+      } finally {
+        goalAbortController = null;
+        if (!crewWakeExternalSubmit) void crewCoordinator.drainPendingWakes();
+      }
+    }
+    const result = await executeSubmission(displayText || composed.text, onAgentEvent, executionOptions);
     if (result?.type === 'assistant' && isMemoryEnabled(config) && config?.memory?.background_review?.after_turn !== false) {
       scheduleSessionMemoryReview({ sessionId: currentSession.id, config });
     }
@@ -9489,6 +9573,11 @@ export async function createChatRuntime({
   return {
     submit: trackSubmission(withScopedPermissions(submit)),
     submitMessage: trackSubmission(withScopedPermissions(submitMessage)),
+    getGoalState: () => publicGoalState(readGoalState(currentSession.id)),
+    controlGoal: (action, id) => controlGoalState(currentSession.id, action, id),
+    yieldGoal: () => {
+      if (goalAbortController) yieldGoalForUser = true;
+    },
     retryMessage: trackSubmission(withScopedPermissions(async ({ userTurnIndex }, onAgentEvent) => {
       if (activeTurnCount > 0) throw new Error('A request is already in progress');
       const retry = prepareRetryTurn(currentSession.messages, userTurnIndex);
@@ -9524,6 +9613,7 @@ export async function createChatRuntime({
     dispatchAction,
     getSession: () => currentSession,
     abort: (options = {}) => {
+      goalAbortController?.abort();
       if (activeAbortController && !activeAbortController.signal.aborted) {
         if (options?.continueInPlace === true) {
           activeAbortController.abort({ continueInPlace: true });

@@ -154,12 +154,17 @@ function PersistentMarkdownTable({
   );
 }
 
+function MarkdownImageAlt({ alt }) {
+  return alt || null;
+}
+
 function MarkdownStreamdown({
   content,
   mode,
   streaming,
   useGallery,
   sourceChips,
+  showImages,
   inlineImageStartIndex = 0,
 }) {
   const inlineImageCounterRef = useRef(0);
@@ -167,7 +172,7 @@ function MarkdownStreamdown({
 
   const components = useMemo(
     () => ({
-      img: (props) => {
+      img: showImages ? (props) => {
         const galleryIndex = inlineImageStartIndex + inlineImageCounterRef.current;
         inlineImageCounterRef.current += 1;
         return (
@@ -176,12 +181,12 @@ function MarkdownStreamdown({
             galleryIndex={useGallery ? galleryIndex : undefined}
           />
         );
-      },
+      } : MarkdownImageAlt,
       table: PersistentMarkdownTable,
       pre: CodeBlockFrame,
       ...(sourceChips ? { a: MarkdownSourceLink } : {}),
     }),
-    [inlineImageStartIndex, useGallery, sourceChips],
+    [inlineImageStartIndex, useGallery, sourceChips, showImages],
   );
   return (
     <Streamdown
@@ -242,6 +247,7 @@ function StreamdownRendererBody({
   inlineEmbeds,
   useGallery,
   sourceChips,
+  showImages,
 }) {
   const wantsMotion = streaming && animate;
   const reduceMotion = useSyncExternalStore(
@@ -249,7 +255,7 @@ function StreamdownRendererBody({
     getReduceStreamingMotion,
   );
   const mode = streaming ? 'streaming' : 'static';
-  const parts = streaming
+  const parts = streaming || !showImages
     ? [{ type: 'markdown', text: content }]
     : splitMarkdownForEmbeds(content, { includeLinks: inlineEmbeds });
   const groupedParts = groupGalleryParts(parts);
@@ -266,6 +272,7 @@ function StreamdownRendererBody({
             streaming={streaming}
             useGallery={useGallery}
             sourceChips={sourceChips}
+            showImages={showImages}
           />
         </div>
       </StreamdownErrorBoundary>
@@ -304,6 +311,7 @@ function StreamdownRendererBody({
               streaming={false}
               useGallery={useGallery}
               sourceChips={sourceChips}
+              showImages={showImages}
               inlineImageStartIndex={inlineStartIndex}
             />
           </StreamdownErrorBoundary>
@@ -313,13 +321,13 @@ function StreamdownRendererBody({
   );
 }
 
-export function StreamdownRenderer({ text, streaming, animate = true, className, inlineEmbeds = true, sourceChips = false }) {
+export function StreamdownRenderer({ text, streaming, animate = true, className, inlineEmbeds = true, sourceChips = false, showImages = true }) {
   const rawContent = typeof text === 'string' ? text : String(text || '');
-  const content = normalizeMarkdownForDisplay(rawContent, {
+  const content = showImages ? normalizeMarkdownForDisplay(rawContent, {
     linkFallback: t('markdownLinkFallback'),
     imageFallback: t('markdownImageFallback'),
-  });
-  const galleryContent = streaming ? '' : content;
+  }) : rawContent;
+  const galleryContent = streaming || !showImages ? '' : content;
   const messageImages = useMemo(
     () => galleryContent ? collectMessageImages(galleryContent, { includeLinks: inlineEmbeds }) : [],
     [galleryContent, inlineEmbeds],
@@ -347,6 +355,7 @@ export function StreamdownRenderer({ text, streaming, animate = true, className,
       inlineEmbeds={inlineEmbeds}
       useGallery={useGallery}
       sourceChips={sourceChips}
+      showImages={showImages}
     />
   );
 

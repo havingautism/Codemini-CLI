@@ -56,7 +56,7 @@ function ModelPanel({ model }) {
           <h3 className="text-[12px] font-semibold text-(--text-primary)">
             {t("contextPanelTitle")}
           </h3>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-(--bg-primary)">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-white shadow-[inset_0_0_0_1px_var(--border-default)] dark:shadow-none">
             <span
               className={`block h-full ${contextBarClass(model.context.pct)}`}
               style={{ width: `${model.context.pct}%` }}

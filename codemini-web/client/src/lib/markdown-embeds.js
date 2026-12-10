@@ -1,7 +1,13 @@
+import { fromMarkdown } from 'mdast-util-from-markdown';
+
 // Stop before whitespace, markdown delimiters, backticks, and common closers
 // (ASCII + fullwidth) so inline `http://127.0.0.1:3002`) +` does not swallow junk.
 const STANDALONE_URL_RE = /^https?:\/\/[^\s<>)\]"'`｀）】』」》]+$/i;
 const INLINE_URL_RE = /https?:\/\/[^\s<>)\]"'`｀）】』」》]+/gi;
+const INLINE_CODE_OR_URL_RE = new RegExp(
+  /(?<![\\`])(`+)(?!`)[^\r\n]*?(?<!`)\1(?!`)/.source + '|' + INLINE_URL_RE.source,
+  'gi',
+);
 const MARKDOWN_LINK_RE = /(?<!!)\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/gi;
 const MARKDOWN_IMAGE_RE = /!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/gi;
 const STANDALONE_MARKDOWN_IMAGE_RE = /^!\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)$/i;
@@ -11,6 +17,34 @@ const IMAGE_PATH_EXT_RE = /\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i;
 /** HN-style list meta: "— 40 points · 7 comments domain · 1h ago" */
 const LIST_ITEM_META_RE =
   /^(\s*(?:\d+\.|[-*+])\s+.+?)( — \d[\d,]*\s+points?\s+·\s+\d[\d,]*\s+comments?\b.*)$/gim;
+
+function* codeBlocks(node) {
+  if (node.type === 'code') yield node.position;
+  for (const child of node.children || []) yield* codeBlocks(child);
+}
+
+function* markdownRegions(source) {
+  let offset = 0;
+  if (/```|~~~|^(?: {4}|\t)/m.test(source)) {
+    for (const { start, end } of codeBlocks(fromMarkdown(source))) {
+      const first = source.lastIndexOf('\n', start.offset - 1) + 1;
+      const nextLine = source.indexOf('\n', end.offset);
+      const after = nextLine === -1 ? source.length : nextLine + 1;
+      if (first > offset) yield { text: source.slice(offset, first), offset, code: false };
+      yield { text: source.slice(first, after), offset: first, code: true };
+      offset = after;
+    }
+  }
+  if (offset < source.length) yield { text: source.slice(offset), offset, code: false };
+}
+
+function rewriteMarkdownProse(source, rewrite) {
+  let result = '';
+  for (const { text, code } of markdownRegions(source)) {
+    result += code ? text : rewrite(text);
+  }
+  return result;
+}
 
 function trimUrlTrailingPunctuation(url) {
   return String(url || '').replace(/[.,;:!?)'"`｀）】』」》]+$/gu, '');
@@ -94,12 +128,12 @@ export function splitInlineUrls(text) {
 
   const parts = [];
   let lastIndex = 0;
-  let match = INLINE_URL_RE.exec(source);
-
-  while (match) {
-    const rawUrl = match[0];
-    const start = match.index;
-    if (!isMarkdownLinkedUrl(source, start)) {
+  for (const region of markdownRegions(source)) {
+    if (region.code) continue;
+    for (const match of region.text.matchAll(INLINE_URL_RE)) {
+      const start = region.offset + match.index;
+      if (isMarkdownLinkedUrl(source, start)) continue;
+      const rawUrl = match[0];
       const url = trimUrlTrailingPunctuation(rawUrl);
       if (start > lastIndex) {
         parts.push({ type: 'markdown', text: source.slice(lastIndex, start) });
@@ -111,10 +145,7 @@ export function splitInlineUrls(text) {
       }
       lastIndex = start + rawUrl.length;
     }
-    match = INLINE_URL_RE.exec(source);
   }
-
-  INLINE_URL_RE.lastIndex = 0;
 
   if (lastIndex < source.length) {
     parts.push({ type: 'markdown', text: source.slice(lastIndex) });
@@ -141,18 +172,32 @@ export function splitMarkdownForEmbeds(text, { includeLinks = true } = {}) {
   const source = typeof text === 'string' ? text : String(text || '');
   if (!source.trim()) return [];
 
-  const lines = source.split('\n');
   const parts = [];
   let buffer = [];
 
   const flushMarkdown = () => {
     if (!buffer.length) return;
-    const chunk = buffer.join('\n');
+    const chunk = buffer.join('');
     buffer = [];
     if (chunk.trim()) parts.push({ type: 'markdown', text: chunk });
   };
 
-  for (const line of lines) {
+  function* markdownLines() {
+    for (const region of markdownRegions(source)) {
+      if (region.code) yield region;
+      else {
+        for (const match of region.text.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+          yield { text: match[0], code: false };
+        }
+      }
+    }
+  }
+
+  for (const { text: line, code } of markdownLines()) {
+    if (code) {
+      buffer.push(line);
+      continue;
+    }
     const trimmed = line.trim();
     if (isStandaloneUrl(trimmed)) {
       const url = trimUrlTrailingPunctuation(trimmed);
@@ -305,13 +350,15 @@ export function extractInlineImagesFromMarkdown(text) {
   if (!source.trim()) return [];
 
   const images = [];
-  for (const match of source.matchAll(MARKDOWN_IMAGE_RE)) {
-    images.push({
-      url: trimUrlTrailingPunctuation(match[2]),
-      alt: match[1] || '',
-    });
+  for (const { text, code } of markdownRegions(source)) {
+    if (code) continue;
+    for (const match of text.matchAll(MARKDOWN_IMAGE_RE)) {
+      images.push({
+        url: trimUrlTrailingPunctuation(match[2]),
+        alt: match[1] || '',
+      });
+    }
   }
-  MARKDOWN_IMAGE_RE.lastIndex = 0;
   return images;
 }
 
@@ -427,19 +474,14 @@ function promoteImageUrlInTableCell(cell) {
 /** Turn whole-cell bare image URLs inside markdown tables into `![](url)`. */
 export function promoteTableCellImageUrls(text) {
   const source = typeof text === 'string' ? text : String(text || '');
-  if (!source.includes('|')) return source;
+  return rewriteMarkdownProse(source, promoteTableCellImagesInProse);
+}
 
-  const lines = source.split('\n');
-  let inFence = false;
-
-  return lines
+function promoteTableCellImagesInProse(text) {
+  if (!text.includes('|')) return text;
+  return text.split('\n')
     .map((line) => {
-      const trimmed = line.trim();
-      if (/^```/.test(trimmed)) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence || !looksLikeTableRow(line) || isTableSeparatorRow(line)) {
+      if (!looksLikeTableRow(line) || isTableSeparatorRow(line)) {
         return line;
       }
       return line
@@ -457,29 +499,18 @@ export function promoteTableCellImageUrls(text) {
  */
 export function promoteBareImageUrls(text) {
   const source = typeof text === 'string' ? text : String(text || '');
-  if (!source.trim()) return source;
+  return rewriteMarkdownProse(source, promoteBareImagesInProse);
+}
 
-  const lines = source.split('\n');
-  let inFence = false;
-
-  return lines
-    .map((line) => {
-      const trimmed = line.trim();
-      if (/^```/.test(trimmed)) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence) return line;
-
-      INLINE_URL_RE.lastIndex = 0;
-      return line.replace(INLINE_URL_RE, (raw, offset) => {
-        if (isMarkdownLinkedUrl(line, offset)) return raw;
-        const url = trimUrlTrailingPunctuation(raw);
-        if (!isImageUrl(url)) return raw;
-        const trailing = raw.slice(url.length);
-        return `![](${url})${trailing}`;
-      });
-    })
+function promoteBareImagesInProse(text) {
+  return text.split('\n')
+    .map((line) => line.replace(INLINE_CODE_OR_URL_RE, (raw, codeDelimiter, offset) => {
+      if (codeDelimiter || isMarkdownLinkedUrl(line, offset)) return raw;
+      const url = trimUrlTrailingPunctuation(raw);
+      if (!isImageUrl(url)) return raw;
+      const trailing = raw.slice(url.length);
+      return `![](${url})${trailing}`;
+    }))
     .join('\n');
 }
 
@@ -487,7 +518,11 @@ export function normalizeMarkdownForDisplay(text, { linkFallback = 'Link', image
   const source = typeof text === 'string' ? text : String(text || '');
   if (!source.trim()) return '';
 
-  let normalized = promoteBareImageUrls(promoteTableCellImageUrls(source));
+  return rewriteMarkdownProse(source, (prose) => normalizeMarkdownProse(prose, linkFallback, imageFallback));
+}
+
+function normalizeMarkdownProse(prose, linkFallback, imageFallback) {
+  let normalized = promoteBareImagesInProse(promoteTableCellImagesInProse(prose));
   normalized = softenListItemMeta(normalized);
 
   // Prefer inline images when a markdown link points at an image file.

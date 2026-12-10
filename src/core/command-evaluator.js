@@ -43,7 +43,7 @@ function buildSystemPrompt(config = {}, workspaceRoot = '') {
   const replyLanguage = getReplyLanguageName(config);
   const crewNote = crewCommandReviewNote(workspaceRoot);
   return `You evaluate tool operations for a coding assistant. Respond with valid JSON only, no markdown fences:
-{"risk":"low|medium|high","description":"what this command does in one sentence","sideEffects":"potential side effects in one sentence, or none","recommendation":"allow|deny"}
+{"risk":"low|medium|high","description":"what this command does in one sentence","sideEffects":"potential side effects in one sentence, or none","recommendation":"allow|deny","saferAlternative":"a lower-impact action that helps the task, or empty"}
 
 Rules:
 - Read-only command tokens are low risk and allow when used without write/network side effects: ${readOnlyTokens}.
@@ -56,6 +56,7 @@ Rules:
 - Consider the workspace context: the command runs in the project directory.
 - Use the supplied effective sandbox settings. When enabled is false, do not claim filesystem or network confinement; the command runs on the host. Review requested escalations under their requested permissions.
 - Write description and sideEffects in ${replyLanguage}. Keep risk and recommendation enum values in English exactly as specified.
+- For a denied operation, explain the risk and suggest a genuinely less privileged or narrower action where feasible, in ${replyLanguage}. Do not suggest obfuscation or alternate syntax for the same restricted effect.
 - Be concise. Maximum 1 sentence per field.${crewNote ? `\n- ${crewNote}` : ''}`;
 }
 
@@ -80,6 +81,9 @@ export function parseEvaluation(text) {
       risk: ['low', 'medium', 'high'].includes(risk) ? risk : 'high',
       description: String(json?.description || '').slice(0, 200),
       sideEffects: String(json?.sideEffects || '').slice(0, 200),
+      ...(typeof json?.saferAlternative === 'string'
+        ? { saferAlternative: json.saferAlternative.trim().slice(0, 300) }
+        : {}),
       recommendation: recommendation === 'allow' ? 'allow' : 'deny',
       failed: false
     };

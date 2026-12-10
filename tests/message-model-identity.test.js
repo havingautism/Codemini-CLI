@@ -101,8 +101,8 @@ test('model identity hover uses the same tooltip chrome as token usage', async (
   assert.match(model, /t\("fastModel"\)/);
   assert.match(
     model,
-    /rounded-full bg-\(--bg-primary\)/,
-    "context remainder track should stay white on the gray tooltip",
+    /rounded-full bg-white\b/,
+    "context remainder track should stay white in both themes",
   );
   assert.doesNotMatch(
     model,

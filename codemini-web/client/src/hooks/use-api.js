@@ -211,6 +211,14 @@ export async function closeVisualFeedback(sessionId, options = {}) {
   }));
 }
 
+export async function controlGoal(sessionId, action, id) {
+  return readJsonOrThrow(await api('/api/chat/goal/control', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ sessionId, action, id }),
+  }));
+}
+
 export async function drainCrewPendingWakes(sessionId) {
   const res = await api('/api/chat/crew-wakes/drain', {
     method: 'POST',

@@ -1,4 +1,5 @@
 import {
+  collectMessageImages,
   extractLinksFromMarkdownText,
   isImageUrl,
   isPublicHttpUrl,
@@ -52,6 +53,42 @@ describe('isImageUrl', () => {
 });
 
 describe('splitMarkdownForEmbeds standalone image urls', () => {
+  it('keeps a fenced list of original URLs together with the text that follows it', () => {
+    const input = [
+      '原图链接',
+      '',
+      '```text',
+      'https://cdn.example.com/original.jpg',
+      'https://cdn.example.com/image?id=123',
+      'https://cdn.example.com/second.png',
+      '```',
+      '',
+      '还有 **更多配图**。',
+    ].join('\n');
+
+    for (const includeLinks of [false, true]) {
+      assert.deepEqual(splitMarkdownForEmbeds(input, { includeLinks }), [
+        { type: 'markdown', text: input },
+      ]);
+    }
+  });
+
+  it('keeps nested fenced examples out of the gallery and preserves real images', () => {
+    const code = [
+      '> ~~~~md',
+      '> [demo](https://cdn.example.com/link.jpg)',
+      '> ![demo](https://cdn.example.com/example.png)',
+      '> ~~~',
+      '> https://cdn.example.com/quoted.jpg',
+      '> ~~~~',
+    ].join('\n');
+    const actual = 'https://cdn.example.com/actual.png';
+    const normalized = normalizeMarkdownForDisplay(`${code}\n\n${actual}`);
+
+    assert.equal(normalized, `${code}\n\n![Image](${actual})`);
+    assert.deepEqual(collectMessageImages(normalized), [{ url: actual, alt: 'Image' }]);
+  });
+
   it('turns whole-line image urls into image parts', () => {
     const parts = splitMarkdownForEmbeds(
       [
@@ -147,6 +184,15 @@ describe('promoteBareImageUrls', () => {
       '[cover](https://cdn.example.com/b.jpg)',
     ].join('\n');
     assert.equal(promoteBareImageUrls(input), input);
+  });
+
+  it('preserves image URLs quoted as inline code in an assistant reply', () => {
+    const quoted = '- Photo: `https://cdn.example.com/original.jpg`';
+    const bare = '- Preview: https://cdn.example.com/preview.jpg';
+    assert.equal(
+      normalizeMarkdownForDisplay([quoted, bare].join('\n')),
+      [quoted, '- Preview: ![Image](https://cdn.example.com/preview.jpg)'].join('\n'),
+    );
   });
 });
 
