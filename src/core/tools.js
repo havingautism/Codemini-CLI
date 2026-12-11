@@ -2087,7 +2087,7 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
     throw new Error("Command blocked by policy");
   }
 
-  const check = evaluateCommandPolicy(command, config, root);
+  const check = evaluateCommandPolicy(command, config, root, process.platform, { approvalMode: context.approvalMode });
   if (!check.allowed && !hasRunCommandSafeModeApproval(args)) {
     throw new Error(
       `Command blocked by safe mode: ${check.reason}${check.suggestion ? ` | ${check.suggestion}` : ""}`,
@@ -2110,7 +2110,7 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
       shell: { ...(config?.shell || {}), default: executionShell },
     }, Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(args)), {
       sandbox_mode: sandboxMode,
-    }), sessionId);
+    }), sessionId, context.approvalMode);
   }
 
   const result = await runShellCommand({
@@ -2312,7 +2312,7 @@ function queueBackgroundTaskOutputWrite(task, chunk) {
     .catch(() => {});
 }
 
-async function startBackgroundTask(root, config, args, sessionId) {
+async function startBackgroundTask(root, config, args, sessionId, approvalMode) {
   const command = String(args?.command || args?.cmd || "").trim();
   if (!command) throw new Error("shell command is required");
   if (
@@ -2321,7 +2321,7 @@ async function startBackgroundTask(root, config, args, sessionId) {
   ) {
     throw new Error("Command blocked by policy");
   }
-  const check = evaluateCommandPolicy(command, config, root);
+  const check = evaluateCommandPolicy(command, config, root, process.platform, { approvalMode });
   if (!check.allowed && !hasRunCommandSafeModeApproval(args)) {
     throw new Error(
       `Command blocked by safe mode: ${check.reason}${check.suggestion ? ` | ${check.suggestion}` : ""}`,

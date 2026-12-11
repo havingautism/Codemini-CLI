@@ -422,7 +422,7 @@ export function resolveShellApprovalStrategy({
   platform = process.platform,
   projectIsGit = false,
 } = {}) {
-  const policyCheck = evaluateCommandPolicy(command, config, workspaceRoot, platform);
+  const policyCheck = evaluateCommandPolicy(command, config, workspaceRoot, platform, { approvalMode });
   const policyHardGate = !policyCheck.allowed && /^(?:absolute path outside|relative path escapes|cd escapes|blocked protected system path|blocked command:)/i.test(policyCheck.reason || '');
   const deterministicGate = policyHardGate || requiresDeterministicCommandApproval(command);
   const modelReviewRequired = requiresCommandModelReview(command);
@@ -1211,6 +1211,7 @@ export async function runAgentLoop({
             config,
             workspaceRoot,
             process.platform,
+            { approvalMode: normalizedApprovalMode },
           )
         : { allowed: true };
       if (isPolicyHardGate(policyCheck)) {
@@ -1569,6 +1570,7 @@ export async function runAgentLoop({
                 config,
                 workspaceRoot,
                 process.platform,
+                { approvalMode: normalizedApprovalMode },
               )
             : { allowed: true };
           if (isPolicyHardGate(updatedPolicyCheck)) {

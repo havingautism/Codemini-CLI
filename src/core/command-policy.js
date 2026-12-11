@@ -3,7 +3,7 @@ import path from 'node:path';
 import { getEffectivePolicy, getShellProfile, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getSkillsDir } from './paths.js';
 import { inspectShellCommandPaths } from './shell-path-policy.js';
-import { isOsSandbox } from './sandbox-policy.js';
+import { isOsSandbox, normalizeSandboxMode } from './sandbox-policy.js';
 
 const SHELL_KEYWORDS = new Set([
   'if',
@@ -298,7 +298,22 @@ function validateCdSegment(command) {
   return { allowed: true };
 }
 
-export function evaluateCommandPolicy(command, config, workspaceRoot = process.cwd(), platform = process.platform) {
+/**
+ * Safe-mode path/command gates are a soft stand-in for a sandbox. They stand
+ * down once the user has opted out of confinement: sandbox off (host) together
+ * with no-review approval, or an explicit "danger-full-access" sandbox mode.
+ * Review/auto with a plain sandbox-off config keep the gates.
+ */
+export function isUnconfinedByUserChoice(config, { workspaceRoot = process.cwd(), platform = process.platform, approvalMode } = {}) {
+  if (resolveShellContext(config, { cwd: workspaceRoot, platform }).sandbox.enabled) return false;
+  const approval = String(approvalMode || config?.execution?.approval_mode || '').trim().toLowerCase();
+  if (approval === 'full_access') return true;
+  const enabledRaw = config?.sandbox?.enabled;
+  const explicitlyOff = enabledRaw === false || ['false', 'off', 'never'].includes(String(enabledRaw).toLowerCase());
+  return !explicitlyOff && normalizeSandboxMode(config?.sandbox?.mode) === 'danger-full-access';
+}
+
+export function evaluateCommandPolicy(command, config, workspaceRoot = process.cwd(), platform = process.platform, options = {}) {
   const policy = getEffectivePolicy(config, { cwd: workspaceRoot, platform });
   const cmd = String(command || '').trim();
   const lower = cmd.toLowerCase();
@@ -311,6 +326,10 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
   }
 
   if (!policy.safe_mode) {
+    return { allowed: true };
+  }
+
+  if (isUnconfinedByUserChoice(config, { workspaceRoot, platform, approvalMode: options?.approvalMode })) {
     return { allowed: true };
   }
 

@@ -55,14 +55,22 @@ function unwrapAssignedPath(value = '') {
   return equals >= 0 ? text.slice(equals + 1) : text;
 }
 
+/** A PATH-style list ("C:\a\bin;D:\b;") is several entries, not one path with a trailing separator. */
+function splitPathList(value, separator) {
+  const text = String(value || '');
+  if (!text.includes(separator)) return [text];
+  const entries = text.split(separator).map((entry) => entry.trim()).filter(Boolean);
+  return entries.length ? entries : [''];
+}
+
 function collectPowerShellCandidates(command) {
   const tokens = splitPowerShellTokens(command);
-  return tokens.map((value, index) => ({
-    value: unwrapAssignedPath(value),
-    role: POWERSHELL_LITERAL_PREDECESSORS.has(String(tokens[index - 1] || '').toLowerCase())
+  return tokens.flatMap((value, index) => {
+    const role = POWERSHELL_LITERAL_PREDECESSORS.has(String(tokens[index - 1] || '').toLowerCase())
       ? 'literal'
-      : 'argument'
-  }));
+      : 'argument';
+    return splitPathList(unwrapAssignedPath(value), ';').map((entry) => ({ value: entry, role }));
+  });
 }
 
 function collectBashCandidates(command) {
@@ -76,10 +84,11 @@ function collectBashCandidates(command) {
       continue;
     }
     if (typeof item !== 'string') continue;
-    candidates.push({
-      value: unwrapAssignedPath(item),
-      role: REDIRECT_OPERATORS.has(previousOperator) ? 'redirect' : 'argument',
-    });
+    const role = REDIRECT_OPERATORS.has(previousOperator) ? 'redirect' : 'argument';
+    const assignedPathList = /^(?:[A-Za-z_][A-Za-z0-9_]*)?PATH=/.test(item);
+    for (const entry of assignedPathList ? splitPathList(unwrapAssignedPath(item), ':') : [unwrapAssignedPath(item)]) {
+      candidates.push({ value: entry, role });
+    }
     previousOperator = '';
   }
   return candidates;
