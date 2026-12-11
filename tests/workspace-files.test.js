@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   listWorkspaceChildren,
+  normalizeWorkspaceRelativePath,
   previewWorkspaceFile,
   resolveWorkspacePath,
   WORKSPACE_PREVIEW_MAX_BYTES,
@@ -88,5 +89,30 @@ test('previewWorkspaceFile returns image kind for common image extensions', asyn
     const preview = await previewWorkspaceFile(root, 'shot.jpg');
     assert.equal(preview.kind, 'image');
     assert.equal(preview.path, 'shot.jpg');
+  });
+});
+
+test('workspace paths with Windows separators resolve to the same file (D:\\lmt-batch\\src\\index.js style)', async () => {
+  assert.equal(normalizeWorkspaceRelativePath('src\\index.js'), 'src/index.js');
+  assert.equal(normalizeWorkspaceRelativePath('.\\src\\index.js'), 'src/index.js');
+  assert.equal(normalizeWorkspaceRelativePath('src\\nested\\'), 'src/nested');
+  assert.equal(normalizeWorkspaceRelativePath('D:\\lmt-batch\\src\\index.js'), 'D:/lmt-batch/src/index.js');
+  await withTempDir(async (root) => {
+    await fs.mkdir(path.join(root, 'src', 'nested'), { recursive: true });
+    await fs.writeFile(path.join(root, 'src', 'nested', 'index.js'), 'console.log(1);\n');
+    const listed = await listWorkspaceChildren(root, 'src\\nested');
+    assert.deepEqual(listed.entries.map((entry) => entry.path), ['src/nested/index.js']);
+    // The tree hands out POSIX ids on every platform; the preview route accepts them
+    // and also tolerates backslash input.
+    const viaId = await previewWorkspaceFile(root, listed.entries[0].path);
+    const viaBackslash = await previewWorkspaceFile(root, 'src\\nested\\index.js');
+    assert.equal(viaId.kind, 'text');
+    assert.equal(viaId.path, 'src/nested/index.js');
+    assert.equal(viaBackslash.path, 'src/nested/index.js');
+    assert.equal(viaBackslash.content, 'console.log(1);\n');
+    await assert.rejects(
+      () => previewWorkspaceFile(root, 'src\\..\\..\\outside.js'),
+      /outside the current project/i,
+    );
   });
 });
