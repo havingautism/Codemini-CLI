@@ -3,6 +3,7 @@ export const WEB_CONFIG_INTEGER_LIMITS = Object.freeze({
   'execution.max_steps': Object.freeze({ min: 1, max: 1000 }),
   'execution.incomplete_retries': Object.freeze({ min: 0, max: 10 }),
   'harness.distillation.max_candidates': Object.freeze({ min: 1, max: 16 }),
+  'model.fast_timeout_ms': Object.freeze({ min: 1000, max: 1800000 }),
 });
 
 export const MODEL_CONNECTION_KEYS = Object.freeze([

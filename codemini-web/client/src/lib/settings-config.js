@@ -60,6 +60,16 @@ export function buildSettingsFields() {
     },
     {
       tab: "model",
+      path: "model.fast_timeout_ms",
+      control: "number",
+      min: 1000,
+      max: 1800000,
+      placeholder: "60000",
+      label: t("liteTimeout"),
+      help: t("liteTimeoutHelp"),
+    },
+    {
+      tab: "model",
       path: "model.fast_reasoning_send_disabled",
       control: "switch",
       label: t("sendThinkingOff"),

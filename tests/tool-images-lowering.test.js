@@ -90,5 +90,5 @@ test('the main and Lite profiles independently control reasoning fields on the w
   assert.equal(lite.reasoningEffort, 'medium');
   assert.deepEqual(wire(lite.model, lite.reasoningEffort), { enable_thinking: true });
   config.model.fast_enabled = false;
-  assert.deepEqual(resolveAuxiliaryModel(config), { model: config.model.name, reasoningEffort: 'auto' });
+  assert.deepEqual(resolveAuxiliaryModel(config), { model: config.model.name, reasoningEffort: 'auto', timeoutMs: 60000 });
 });

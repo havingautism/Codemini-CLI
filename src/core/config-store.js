@@ -41,6 +41,7 @@ const DEFAULT_CONFIG = {
     fast_reasoning_auto: true,
     fast_reasoning_effort: 'low',
     fast_reasoning_send_disabled: false,
+    fast_timeout_ms: 60000,
     vision: true,
     reasoning_enabled: true,
     reasoning_auto: false,
@@ -415,6 +416,7 @@ function normalizePolicyLists(config) {
   next.model.fast_reasoning_auto = normalizeReasoningAuto(next.model.fast_reasoning_auto);
   next.model.fast_reasoning_effort = normalizeReasoningEffort(next.model.fast_reasoning_effort);
   next.model.fast_reasoning_send_disabled = next.model.fast_reasoning_send_disabled === true || next.model.fast_reasoning_send_disabled === 'true';
+  next.model.fast_timeout_ms = normalizedNumber(next.model.fast_timeout_ms, 60000, 1000, { integer: true });
   next.model.reasoning_send_disabled = next.model.reasoning_send_disabled !== false && next.model.reasoning_send_disabled !== 'false';
   const legacyReasoningOff = String(next.model.reasoning_effort || '').trim().toLowerCase() === 'off';
   next.model.reasoning_enabled = legacyReasoningOff

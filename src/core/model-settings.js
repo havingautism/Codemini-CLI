@@ -24,10 +24,23 @@ export function resolveModelReasoningEffort(config, useFastModel = config?.runti
   });
 }
 
+// Lite (auxiliary) requests: titles, command review, compaction summaries,
+// goal judging and memory extraction. They get their own request timeout so a
+// thinking Lite model is not cut off by the short per-caller limits.
+export const DEFAULT_LITE_TIMEOUT_MS = 60000;
+export const MIN_LITE_TIMEOUT_MS = 1000;
+
+export function resolveLiteTimeoutMs(config) {
+  const parsed = Number(config?.model?.fast_timeout_ms);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_LITE_TIMEOUT_MS;
+  return Math.max(MIN_LITE_TIMEOUT_MS, Math.floor(parsed));
+}
+
 export function resolveAuxiliaryModel(config) {
   const fastModel = getEnabledFastModel(config);
   return {
     model: fastModel || String(config?.model?.name || '').trim(),
     reasoningEffort: resolveModelReasoningEffort(config, Boolean(fastModel)),
+    timeoutMs: resolveLiteTimeoutMs(config),
   };
 }

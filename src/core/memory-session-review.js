@@ -172,11 +172,12 @@ export async function evaluateSessionMemory({ session, messages, config, maxInpu
   const systemPrompt = appendStructuredOutputLanguageRule(REVIEW_SYSTEM_PROMPT, config, {
     fields: 'content, summary, and reason'
   });
+  const auxiliary = resolveAuxiliaryModel(config);
   const result = await complete({
     sdkProvider: config?.sdk?.provider,
     baseUrl: config?.gateway?.base_url,
     apiKey: config?.gateway?.api_key,
-    ...resolveAuxiliaryModel(config),
+    ...auxiliary,
     messages: [
       { role: 'system', content: systemPrompt },
       {
@@ -185,7 +186,7 @@ export async function evaluateSessionMemory({ session, messages, config, maxInpu
       }
     ],
     temperature: 0,
-    timeoutMs: 30000
+    timeoutMs: auxiliary.timeoutMs
   });
   const parsed = parseCandidates(result?.text || '');
   if (!parsed) throw new Error('Session memory reviewer returned invalid JSON');

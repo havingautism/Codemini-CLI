@@ -4134,7 +4134,7 @@ export async function generateSessionTitle({ userText, assistantText = '', confi
       temperature: 0.1,
       maxTokens: TITLE_MAX_OUTPUT_TOKENS,
       payloadExtras: { max_tokens: TITLE_MAX_OUTPUT_TOKENS },
-      timeoutMs: Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 30000),
+      timeoutMs: modelOptions.timeoutMs,
       maxRetries: 0,
       signal
     }), { retries: 1, signal });
@@ -4276,7 +4276,7 @@ function createCompactSummaryGenerator(config, signal) {
           tools: [],
           maxTokens: outputBudget,
           payloadExtras: { max_tokens: outputBudget },
-          timeoutMs: Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 60000),
+          timeoutMs: modelOptions.timeoutMs,
           maxRetries: 0,
           signal,
         });

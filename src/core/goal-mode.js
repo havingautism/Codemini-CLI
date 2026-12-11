@@ -133,11 +133,12 @@ function collectMachineEvidence(messages, startIndex) {
 }
 
 async function judgeGoalState(goalState, report, config, signal) {
+  const auxiliary = resolveAuxiliaryModel(config);
   const result = await createChatCompletion({
     sdkProvider: config.sdk?.provider,
     baseUrl: config.gateway?.base_url,
     apiKey: config.gateway?.api_key,
-    ...resolveAuxiliaryModel(config),
+    ...auxiliary,
     tools: [],
     messages: [
       {
@@ -155,7 +156,7 @@ async function judgeGoalState(goalState, report, config, signal) {
     temperature: 0,
     maxTokens: 1024,
     maxRetries: 0,
-    timeoutMs: Math.min(config.gateway?.timeout_ms || 30000, 30000),
+    timeoutMs: auxiliary.timeoutMs,
     signal
   });
   const verdict = parseModelJsonObject(result?.text);

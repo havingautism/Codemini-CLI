@@ -34,7 +34,6 @@ async function effectiveShellFacts(config, workspaceRoot) {
 
 export { crewCommandReviewNote };
 
-const EVAL_TIMEOUT_MS = 15000;
 export const EVAL_MAX_TOKENS = 256;
 const EVAL_AUTO_MAX_TOKENS = 1024;
 
@@ -127,7 +126,7 @@ export async function evaluateCommandWithLLM({ command, config, workspaceRoot, c
       maxTokens: modelOptions.reasoningEffort === 'auto' ? EVAL_AUTO_MAX_TOKENS : EVAL_MAX_TOKENS,
       maxRetries: 1,
       signal,
-      timeoutMs: EVAL_TIMEOUT_MS
+      timeoutMs: modelOptions.timeoutMs
     });
 
     const text = result?.text || '';

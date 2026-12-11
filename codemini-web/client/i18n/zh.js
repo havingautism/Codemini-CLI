@@ -898,6 +898,8 @@ export const zh = {
   enableLiteModelHelp: "给会话标题、模型审阅等轻量请求配置独立模型。",
   liteModelId: "Lite 模型 ID",
   liteModelIdRequired: "启用 Lite 模型前，请填写模型 ID。",
+  liteTimeout: "Lite 模型超时 (ms)",
+  liteTimeoutHelp: "Lite 模型单次请求的最长等待时间，用于自动审阅、会话标题、上下文压缩摘要、Goal 判定和记忆抽取（默认 60000）。开启思考的模型建议调大。",
   sendThinkingOff: "发送关闭思考参数",
   sendThinkingOffHelp: "关闭此项会省略 enable_thinking 等参数，由网关使用其默认行为。",
   maxContextTokens: "最大上下文 Tokens",

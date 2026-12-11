@@ -903,6 +903,8 @@ export const en = {
   enableLiteModelHelp: "Use a separate model for titles, reviews, and other lightweight requests.",
   liteModelId: "Lite model ID",
   liteModelIdRequired: "Enter a model ID to enable the Lite model.",
+  liteTimeout: "Lite model timeout (ms)",
+  liteTimeoutHelp: "Longest wait for one Lite model request: automatic review, session titles, compaction summaries, goal judging and memory extraction (default 60000). Raise it for thinking models.",
   sendThinkingOff: "Send an explicit thinking-off parameter",
   sendThinkingOffHelp: "Turn this off to omit parameters such as enable_thinking and let the gateway use its default.",
   maxContextTokens: "Max Context Tokens",
