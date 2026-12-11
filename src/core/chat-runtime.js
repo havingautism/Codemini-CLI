@@ -7792,6 +7792,16 @@ function bindRuntimePermissions(workspaceRoot, sessionAllows, persistAlwaysAllow
   runtimePermissionState.set(path.resolve(workspaceRoot || process.cwd()), { sessionAllows, persistAlwaysAllow });
 }
 
+/** Keep live runtimes of a project in step with grants edited from settings. */
+export function updateRuntimeSavedPermission(workspaceRoot, rule, present) {
+  const bound = runtimePermissionState.get(path.resolve(workspaceRoot || process.cwd()));
+  if (!bound || !Array.isArray(bound.sessionAllows)) return false;
+  const index = bound.sessionAllows.findIndex((item) => item.action === rule.action && item.resource === rule.resource);
+  if (present && index < 0) bound.sessionAllows.push({ action: rule.action, resource: rule.resource, effect: 'allow' });
+  if (!present && index >= 0) bound.sessionAllows.splice(index, 1);
+  return true;
+}
+
 function unbindRuntimePermissions(workspaceRoot) {
   runtimePermissionState.delete(path.resolve(workspaceRoot || process.cwd()));
 }

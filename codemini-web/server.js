@@ -3363,6 +3363,64 @@ async function main() {
       jsonResponse(res, { error: true, code: error.code, message: error.message }, status);
     }
   }));
+  routes.get("/api/permissions/external-directories", nodeRoute(async (req, res) => {
+    try {
+      const { listExternalDirectoryGrants } = await import("../src/core/permission/saved.js");
+      const config = await loadConfig();
+      const { fromConfig } = await import("../src/core/permission/evaluate.js");
+      const configured = fromConfig(config.permission)
+        .filter((rule) => rule.action === "external_directory" && rule.effect === "allow")
+        .map((rule) => ({ resource: rule.resource, scope: "global" }));
+      jsonResponse(res, {
+        projectDir: currentProjectDir,
+        ...(await listExternalDirectoryGrants(currentProjectDir)),
+        configured,
+      });
+    } catch (err) {
+      jsonResponse(res, { error: true, message: err.message }, 500);
+    }
+  }));
+  routes.post("/api/permissions/external-directories", nodeRoute(async (req, res) => {
+    const body = await readBody(req);
+    const target = String(body?.path || "").trim();
+    const absolute = path.posix.isAbsolute(target) || path.win32.isAbsolute(target);
+    if (!target || !absolute || target.includes("\0")) {
+      jsonResponse(res, { error: true, message: "Enter an absolute path." }, 400);
+      return;
+    }
+    try {
+      const { appendSavedPermissions, externalDirectoryGrantRules, listExternalDirectoryGrants } = await import("../src/core/permission/saved.js");
+      const { updateRuntimeSavedPermission } = await import("../src/core/chat-runtime.js");
+      const rules = externalDirectoryGrantRules(target);
+      await appendSavedPermissions(currentProjectDir, rules);
+      for (const rule of rules) updateRuntimeSavedPermission(currentProjectDir, rule, true);
+      jsonResponse(res, { ok: true, ...(await listExternalDirectoryGrants(currentProjectDir)) });
+    } catch (err) {
+      jsonResponse(res, { error: true, message: err.message }, 500);
+    }
+  }));
+  routes.delete("/api/permissions/external-directories", nodeRoute(async (req, res) => {
+    const body = await readBody(req);
+    const target = String(body?.path || "").trim();
+    if (!target) {
+      jsonResponse(res, { error: true, message: "Missing path" }, 400);
+      return;
+    }
+    try {
+      const { listExternalDirectoryGrants, removeSavedPermission } = await import("../src/core/permission/saved.js");
+      const { updateRuntimeSavedPermission } = await import("../src/core/chat-runtime.js");
+      const before = await listExternalDirectoryGrants(currentProjectDir);
+      const group = before.paths.find((item) => item.path === target);
+      for (const resource of group?.resources || [target]) {
+        const rule = { action: "external_directory", resource };
+        await removeSavedPermission(currentProjectDir, rule);
+        updateRuntimeSavedPermission(currentProjectDir, rule, false);
+      }
+      jsonResponse(res, { ok: true, removed: Boolean(group), ...(await listExternalDirectoryGrants(currentProjectDir)) });
+    } catch (err) {
+      jsonResponse(res, { error: true, message: err.message }, 500);
+    }
+  }));
   routes.get("/api/config/status", nodeRoute(async (req, res, url) => {
       const config = await loadConfig();
       jsonResponse(res, {

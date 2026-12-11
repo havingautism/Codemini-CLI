@@ -43,6 +43,7 @@ import { SettingsChoiceList } from "@/components/settings/SettingsChoiceList.jsx
 import { SettingsProviderCards } from "@/components/settings/SettingsProviderCards.jsx";
 import { SettingsPercentField } from "@/components/settings/SettingsPercentField.jsx";
 import { SettingsStorage } from "@/components/settings/SettingsStorage.jsx";
+import { SettingsExternalPaths } from "@/components/settings/SettingsExternalPaths.jsx";
 import { ConfirmDialog } from "@/components/ConfirmDialog.jsx";
 import { SettingsAppearance } from "@/components/settings/SettingsAppearance.jsx";
 import { findGatewayPreset, GatewayModelField, GatewayPresetField } from "@/components/settings/GatewayPresetField.jsx";
@@ -658,6 +659,7 @@ export function ConfigDialog({
         )}
         {fields.map(renderField)}
         {tabId === "shell" && <WindowsSandboxSetup availability={availability} disabled={saving} />}
+        {tabId === "policy" && <SettingsExternalPaths active={activeTab === "policy"} />}
 
       </SettingsSection>
     );

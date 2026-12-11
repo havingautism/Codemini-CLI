@@ -416,6 +416,29 @@ export async function fetchStorageInfo() {
   return readJsonResponse(res);
 }
 
+export async function fetchExternalDirectoryGrants() {
+  const res = await api('/api/permissions/external-directories');
+  return readJsonResponse(res);
+}
+
+export async function addExternalDirectoryGrant(target) {
+  const res = await api('/api/permissions/external-directories', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ path: target }),
+  });
+  return readJsonResponse(res);
+}
+
+export async function deleteExternalDirectoryGrant(target) {
+  const res = await api('/api/permissions/external-directories', {
+    method: 'DELETE',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ path: target }),
+  });
+  return readJsonResponse(res);
+}
+
 export async function openStorageFolder(target) {
   const res = await api('/api/storage/open', {
     method: 'POST',
