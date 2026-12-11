@@ -383,13 +383,16 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
       : `absolute path outside workspace or allowed paths: ${outside.value}`;
     // Without an OS sandbox the path gate is only a trust boundary, so a person
     // (or the auto reviewer) may approve it. Under an OS sandbox the fence is
-    // the sandbox's job and the model has to ask for wider sandbox permissions.
+    // the sandbox's job: the command can only reach the path by running once
+    // outside the sandbox (`escalatable`), unless it already runs escalated.
     const sandbox = resolveShellContext(config, { cwd: workspaceRoot, platform }).sandbox;
-    if (isOsSandbox(sandbox)) {
+    if (isOsSandbox(sandbox) && options?.escalatedToHost !== true) {
       return {
         allowed: false,
         reason,
         suggestion: `${suggestionForToken(token, config)} To reach a path outside the sandbox, request sandbox_permissions with a justification so the user can approve it.`,
+        escalatable: true,
+        outsidePaths: [...new Set(pathInspection.outside.map((item) => String(item.resolved || item.value)))],
       };
     }
     const outsidePaths = [...new Set(pathInspection.outside.map((item) => String(item.resolved || item.value)))];

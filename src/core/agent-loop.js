@@ -491,12 +491,14 @@ function isApprovedPermissionDecision(decision) {
 
 const isPolicyHardGate = isHardPolicyBlock;
 
-function describeOutsideWorkspaceAccess(policyCheck, config) {
+function describeOutsideWorkspaceAccess(policyCheck, config, area = 'workspace') {
   const paths = Array.isArray(policyCheck?.outsidePaths) ? policyCheck.outsidePaths : [];
   const list = paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` (+${paths.length - 3})` : '');
   const english = getReplyLanguageName(config) === 'English';
   return {
-    reason: english ? `Accesses a path outside the workspace: ${list}` : `访问工作区外路径: ${list}`,
+    reason: area === 'sandbox'
+      ? (english ? `Needs a path outside the sandbox: ${list}. Runs once without the sandbox if approved.` : `访问沙箱外路径: ${list}。批准后仅本条命令在沙箱外执行。`)
+      : (english ? `Accesses a path outside the workspace: ${list}` : `访问工作区外路径: ${list}`),
     paths,
   };
 }
@@ -1190,7 +1192,7 @@ export async function runAgentLoop({
         });
         continue;
       }
-      const isSandboxEscalation = Boolean(sandboxEscalation);
+      let isSandboxEscalation = Boolean(sandboxEscalation);
       if (skipReview && sandboxPolicy.hostFallback && isShellToolName(toolName)) {
         approvalResults.set(call.id, {
           approved: false,
@@ -1211,15 +1213,35 @@ export async function runAgentLoop({
         });
         continue;
       }
-      const policyCheck = isShellToolName(toolName)
+      const evaluatePolicy = (escalatedToHost) => (isShellToolName(toolName)
         ? evaluateCommandPolicy(
             String(approvalArgs?.command || args?.command || ''),
             config,
             workspaceRoot,
             process.platform,
-            { approvalMode: normalizedApprovalMode },
+            { approvalMode: normalizedApprovalMode, escalatedToHost },
           )
-        : { allowed: true };
+        : { allowed: true });
+      let policyCheck = evaluatePolicy(Boolean(sandboxEscalation && !sandboxEscalation.policy.enabled));
+      // A path outside an OS sandbox: instead of dead-ending, run this one
+      // command escalated if the reviewer (auto) or the user (review) agrees.
+      let implicitEscalation = false;
+      if (policyCheck.escalatable === true && !skipReview && !isSandboxEscalation) {
+        const access = describeOutsideWorkspaceAccess(policyCheck, config, 'sandbox');
+        approvalArgs = {
+          ...approvalArgs,
+          sandbox_permissions: 'danger-full-access',
+          justification: `Needs access to a path outside the sandbox: ${access.paths.slice(0, 3).join(', ')}`,
+        };
+        try {
+          sandboxEscalation = validateSandboxEscalationArgs(approvalArgs, { config, cwd: workspaceRoot, platform: process.platform });
+          isSandboxEscalation = Boolean(sandboxEscalation);
+          implicitEscalation = isSandboxEscalation;
+        } catch {
+          sandboxEscalation = null;
+        }
+        if (implicitEscalation) policyCheck = evaluatePolicy(true);
+      }
       if (isPolicyHardGate(policyCheck)) {
         approvalResults.set(call.id, {
           approved: false,
@@ -1234,7 +1256,7 @@ export async function runAgentLoop({
       // Path escapes without an OS sandbox are approved like any other risky
       // command: the permission ruleset asks (or the auto reviewer judges).
       const outsideShellAccess = policyCheck.approvable === true && !skipReview
-        ? describeOutsideWorkspaceAccess(policyCheck, config)
+        ? describeOutsideWorkspaceAccess(policyCheck, config, implicitEscalation ? 'sandbox' : 'workspace')
         : null;
       if (outsideShellAccess) {
         approvalArgs = { ...approvalArgs, _policyBlock: { reason: outsideShellAccess.reason, paths: outsideShellAccess.paths } };
@@ -1309,6 +1331,7 @@ export async function runAgentLoop({
         approvalMode: normalizedApprovalMode,
         decision: permissionDecision,
         isSandboxEscalation,
+        reviewableEscalation: implicitEscalation,
         outsideWorkspace: Boolean(outsideWorkspaceApproval) || deleteTarget?.workspaceLocal === false,
       }) && !preflightErrorContent) {
         const evaluateFn = typeof evaluateCommand === 'function'
@@ -1322,6 +1345,7 @@ export async function runAgentLoop({
           config: shellReviewConfig,
           workspaceRoot,
           ...(llmReviewCoversNetwork ? { capability: NETWORK_REVIEW_CAPABILITY } : {}),
+          ...(implicitEscalation ? { capability: `${outsideShellAccess?.reason || 'shell command that needs a path outside the sandbox'} (approving runs only this command without the sandbox)` } : {}),
           deleteTarget,
           signal,
         });
@@ -1335,6 +1359,7 @@ export async function runAgentLoop({
         });
         if (llmReview.autoApproved) {
           llmApproved = true;
+          if (implicitEscalation) approvalArgs = markSandboxEscalationApproved(approvalArgs);
           if (isShellToolName(toolName)) consecutiveCommandReviews = 0;
         } else if (isShellToolName(toolName)) {
           approvalArgs = { ...approvalArgs, _risk: llmReview.risk, _evaluation: llmReview.evaluation };

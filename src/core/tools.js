@@ -2087,7 +2087,8 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
     throw new Error("Command blocked by policy");
   }
 
-  const check = evaluateCommandPolicy(command, config, root, process.platform, { approvalMode: context.approvalMode });
+  const escalatedToHost = Boolean(escalation && !escalation.policy.enabled);
+  const check = evaluateCommandPolicy(command, config, root, process.platform, { approvalMode: context.approvalMode, escalatedToHost });
   if (!check.allowed && !hasRunCommandSafeModeApproval(args)) {
     throw new Error(
       `Command blocked by safe mode: ${check.reason}${check.suggestion ? ` | ${check.suggestion}` : ""}`,
@@ -2110,7 +2111,7 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
       shell: { ...(config?.shell || {}), default: executionShell },
     }, Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(args)), {
       sandbox_mode: sandboxMode,
-    }), sessionId, context.approvalMode);
+    }), sessionId, { approvalMode: context.approvalMode, escalatedToHost });
   }
 
   const result = await runShellCommand({
@@ -2131,7 +2132,7 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
     ...result,
     command,
     shell: executionShell,
-    ...(hostPowerShellEscalation
+    ...(hostPowerShellEscalation || escalatedToHost
       ? {
           sandbox: {
             wrapped: false,
@@ -2312,7 +2313,7 @@ function queueBackgroundTaskOutputWrite(task, chunk) {
     .catch(() => {});
 }
 
-async function startBackgroundTask(root, config, args, sessionId, approvalMode) {
+async function startBackgroundTask(root, config, args, sessionId, policyOptions = {}) {
   const command = String(args?.command || args?.cmd || "").trim();
   if (!command) throw new Error("shell command is required");
   if (
@@ -2321,7 +2322,7 @@ async function startBackgroundTask(root, config, args, sessionId, approvalMode) 
   ) {
     throw new Error("Command blocked by policy");
   }
-  const check = evaluateCommandPolicy(command, config, root, process.platform, { approvalMode });
+  const check = evaluateCommandPolicy(command, config, root, process.platform, policyOptions);
   if (!check.allowed && !hasRunCommandSafeModeApproval(args)) {
     throw new Error(
       `Command blocked by safe mode: ${check.reason}${check.suggestion ? ` | ${check.suggestion}` : ""}`,
@@ -7204,7 +7205,9 @@ export function getBuiltinTools({
     run(result) {
       if (result?.error && result.code === undefined && !result.stdout && !result.stderr) return `Error: ${result.error}`;
       if (!result || typeof result !== "object") return String(result);
-      const execution = result?.sandbox?.wrapped
+      const execution = result?.sandbox?.escalated
+        ? `[shell: ${result.shell || shellContext.shell} | sandbox: escalated (${result.sandbox.mode || "danger-full-access"}, this command only) | cwd: ${workspaceRoot}]`
+        : result?.sandbox?.wrapped
         ? `[shell: ${result.shell || shellContext.shell} | sandbox: ${result.sandbox.mode || sandboxPolicy.mode} | cwd: ${workspaceRoot}]`
         : `[shell: ${result.shell || shellContext.shell} | sandbox: off | cwd: ${workspaceRoot}]`;
       if (result.background) {

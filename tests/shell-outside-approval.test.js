@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/core/agent-loop.js';
-import { getBuiltinTools, hasRunCommandSafeModeApproval, markRunCommandSafeModeApproved } from '../src/core/tools.js';
+import { getBuiltinTools, hasRunCommandSafeModeApproval, markRunCommandSafeModeApproved, markSandboxEscalationApproved } from '../src/core/tools.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 
 const POSIX_ONLY = { skip: process.platform === 'win32' };
@@ -154,4 +154,138 @@ test('run tool: an unapproved outside path is still refused, an approved one run
   assert.equal(hasRunCommandSafeModeApproval(markRunCommandSafeModeApproved(args)), true);
   const out = await run(markRunCommandSafeModeApproved(args), { approvalMode: 'review' });
   assert.match(JSON.stringify(out), /marker\.txt/);
+});
+
+// --- OS sandbox ON: out-of-sandbox paths escalate one command ---------------
+import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
+import { hasSandboxEscalationApproval } from '../src/core/tools.js';
+
+async function sandboxed(t) {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  t.after(() => __setSandboxProbeTestHooks(null));
+  const ctx = await fixture(t);
+  ctx.config.sandbox = { enabled: true, mode: 'workspace-write', backend: 'os', network: 'none' };
+  ctx.config.execution = { approval_mode: 'review' };
+  const seen = [];
+  const sandboxTools = getBuiltinTools({ workspaceRoot: ctx.project, config: ctx.config, sessionId: 'outside-shell-sandbox' });
+  t.after(() => sandboxTools.dispose?.());
+  ctx.handlers = { Bash: Object.assign(async (args, context) => {
+    seen.push({
+      command: args.command,
+      sandbox_permissions: args.sandbox_permissions,
+      approved: hasSandboxEscalationApproval(args),
+      reason: args._policyBlock?.reason,
+    });
+    return { ok: true };
+  }, { prepareApproval: sandboxTools.handlers.Bash.prepareApproval }) };
+  ctx.seen = seen;
+  return ctx;
+}
+
+const sandboxLoop = (ctx, commands, options) => loop({ ...ctx, tools: { handlers: ctx.handlers } }, commands, options);
+
+test('sandbox on + review: an out-of-sandbox path shows the approval card; approve escalates this one command', POSIX_ONLY, async (t) => {
+  const ctx = await sandboxed(t);
+  const requests = [];
+  const { result } = sandboxLoop(ctx, [`ls ${ctx.outside}`], {
+    approvalMode: 'review',
+    requestToolApproval: async (request) => { requests.push(request); return { approved: true }; },
+  });
+  await result;
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].approvalDetails.policyBlock.reason, /沙箱外路径/);
+  assert.equal(requests[0].approvalDetails.permission.effect, 'ask');
+  assert.deepEqual(ctx.seen.map((item) => [item.sandbox_permissions, item.approved]), [['danger-full-access', true]]);
+});
+
+test('sandbox on + review: deny gives the model feedback and nothing runs', POSIX_ONLY, async (t) => {
+  const ctx = await sandboxed(t);
+  const { result } = sandboxLoop(ctx, [`ls ${ctx.outside}`], {
+    approvalMode: 'review',
+    requestToolApproval: async () => ({ approved: false, reason: 'keep it in the sandbox' }),
+  });
+  const done = await result;
+  assert.equal(ctx.seen.length, 0);
+  assert.match(toolMessages(done).join('\n'), /keep it in the sandbox/);
+});
+
+test('sandbox on + auto: the Lite reviewer approves, the single command runs escalated without a prompt', POSIX_ONLY, async (t) => {
+  const ctx = await sandboxed(t);
+  ctx.config.execution = { approval_mode: 'auto' };
+  const reviewed = [];
+  const { result } = sandboxLoop(ctx, [`ls ${ctx.outside}`], {
+    approvalMode: 'auto',
+    evaluateCommand: async (input) => { reviewed.push(input); return { risk: 'low', recommendation: 'allow', failed: false }; },
+    requestToolApproval: async () => assert.fail('an approving reviewer needs no prompt'),
+  });
+  await result;
+  assert.equal(reviewed.length, 1);
+  assert.match(String(reviewed[0].capability || ''), /outside the sandbox|沙箱外/);
+  assert.deepEqual(ctx.seen.map((item) => [item.sandbox_permissions, item.approved]), [['danger-full-access', true]]);
+});
+
+test('sandbox on + auto: reviewer deny falls back to the prompt; unattended gets feedback instead', POSIX_ONLY, async (t) => {
+  const ctx = await sandboxed(t);
+  ctx.config.execution = { approval_mode: 'auto' };
+  const deny = async () => ({ risk: 'high', recommendation: 'deny', failed: false, description: 'writes outside the sandbox' });
+  let prompts = 0;
+  const interactive = sandboxLoop(ctx, [`ls ${ctx.outside}`], {
+    approvalMode: 'auto',
+    evaluateCommand: deny,
+    requestToolApproval: async () => { prompts += 1; return { approved: false, reason: 'no' }; },
+  });
+  await Promise.resolve(interactive.result);
+  assert.equal(ctx.seen.length, 0);
+
+  const unattended = sandboxLoop(ctx, [`ls ${ctx.outside}`], {
+    approvalMode: 'auto',
+    unattendedCommandReview: true,
+    evaluateCommand: deny,
+    requestToolApproval: async () => assert.fail('unattended review must not prompt'),
+  });
+  const done = await unattended.result;
+  assert.equal(ctx.seen.length, 0);
+  assert.match(toolMessages(done).join('\n'), /writes outside the sandbox|review/i);
+  assert.ok(prompts <= 1);
+});
+
+test('sandbox on: protected system paths are never reviewed or escalated', POSIX_ONLY, async (t) => {
+  const ctx = await sandboxed(t);
+  ctx.config.execution = { approval_mode: 'auto' };
+  const { result } = sandboxLoop(ctx, ['cat /etc/passwd'], {
+    approvalMode: 'auto',
+    evaluateCommand: async () => assert.fail('protected paths must not reach the reviewer'),
+    requestToolApproval: async () => assert.fail('protected paths must not prompt'),
+  });
+  const done = await result;
+  assert.equal(ctx.seen.length, 0);
+  assert.match(toolMessages(done).join('\n'), /blocked protected system path/);
+});
+
+test('sandbox on + no-review stays hard-blocked with a hint (escalation is a settings choice there)', POSIX_ONLY, async (t) => {
+  const ctx = await sandboxed(t);
+  ctx.config.execution = { approval_mode: 'full_access' };
+  const { result } = sandboxLoop(ctx, [`ls ${ctx.outside}`], { approvalMode: 'full_access' });
+  const done = await result;
+  assert.equal(ctx.seen.length, 0);
+  assert.match(toolMessages(done).join('\n'), /absolute path outside workspace/);
+});
+
+test('escalated run reports itself in the tool header', POSIX_ONLY, async (t) => {
+  const ctx = await fixture(t);
+  ctx.config.sandbox = { enabled: false };
+  const text = ctx.tools.formatters.Bash({ shell: 'bash', code: 0, stdout: 'ok', stderr: '', sandbox: { wrapped: false, mode: 'danger-full-access', backend: 'host', escalated: true } });
+  assert.match(text, /sandbox: escalated \(danger-full-access, this command only\)/);
+});
+
+test('sandbox on: an approved escalation really runs the one command on the host and says so', POSIX_ONLY, async (t) => {
+  const ctx = await sandboxed(t);
+  const sandboxTools = getBuiltinTools({ workspaceRoot: ctx.project, config: ctx.config, sessionId: 'outside-shell-real' });
+  t.after(() => sandboxTools.dispose?.());
+  const base = { command: `ls ${ctx.outside}`, sandbox_permissions: 'danger-full-access', justification: 'needs a path outside the sandbox' };
+  await assert.rejects(() => sandboxTools.handlers.Bash(markSandboxEscalationApproved(base), { approvalMode: 'review' }), /blocked by safe mode/);
+  const result = await sandboxTools.handlers.Bash(markSandboxEscalationApproved(markRunCommandSafeModeApproved(base)), { approvalMode: 'review' });
+  assert.equal(result.sandbox.escalated, true);
+  assert.match(result.stdout, /marker\.txt/);
+  assert.match(sandboxTools.formatters.Bash(result), /sandbox: escalated/);
 });

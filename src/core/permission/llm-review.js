@@ -14,13 +14,16 @@ export function shouldLlmReviewAsk({
   approvalMode,
   decision,
   isSandboxEscalation = false,
+  reviewableEscalation = false,
   outsideWorkspace = false,
 } = {}) {
   if (approvalMode !== 'auto') return false;
   if (decision?.effect !== 'ask') return false;
   if (!LLM_REVIEW_ACTIONS.has(decision.action)) return false;
-  // Leaving the sandbox or the workspace stays a human decision.
-  if (isSandboxEscalation || decision.reason === 'sandbox_escalation') return false;
+  // Leaving the sandbox or the workspace stays a human decision, except for an
+  // escalation the runtime derived from a path escape: the reviewer judges that
+  // one single command.
+  if ((isSandboxEscalation || decision.reason === 'sandbox_escalation') && !reviewableEscalation) return false;
   if (outsideWorkspace) return false;
   return true;
 }
