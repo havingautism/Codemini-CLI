@@ -166,6 +166,7 @@ export function resolveToolPermission({
   alwaysAllowTools = [],
   shellName,
   outsideWorkspace = false,
+  externalPaths: shellExternalPaths = [],
   isDoomLoop = false,
   isSandboxEscalation = false,
 } = {}) {
@@ -212,8 +213,13 @@ export function resolveToolPermission({
       };
     }
     const shellDecision = evaluateShell(rules, parsed, { platform });
-    const externalPaths = [];
-    if (outsideWorkspace) externalPaths.push('*');
+    // Shell commands that touch paths outside the workspace ask under
+    // `external_directory`; "always allow" saves the path and its subtree.
+    const explicitExternal = (Array.isArray(shellExternalPaths) ? shellExternalPaths : [])
+      .map((item) => String(item || '').trim()).filter(Boolean);
+    const externalPaths = explicitExternal.length ? [...explicitExternal] : [];
+    if (!explicitExternal.length && outsideWorkspace) externalPaths.push('*');
+    const externalSaves = explicitExternal.flatMap((item) => [item, `${item.replace(/[\\/]+$/, '')}/*`]);
     const external = externalPaths.length
       ? evaluateAll(rules, 'external_directory', externalPaths, { platform })
       : 'allow';
@@ -227,6 +233,7 @@ export function resolveToolPermission({
       effect,
       resources: shellDecision.resources,
       saves: shellDecision.saves,
+      ...(externalSaves.length ? { externalSaves } : {}),
       denyRule: shellDecision.denyRule,
       rules,
       parsed,

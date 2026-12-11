@@ -8,7 +8,7 @@ import {
   requiresApprovalEvaluation,
   requiresDeterministicCommandApproval,
 } from './command-risk.js';
-import { evaluateCommandPolicy } from './command-policy.js';
+import { evaluateCommandPolicy, isHardPolicyBlock } from './command-policy.js';
 import { evaluateCrewParentCommand } from './crew-shell.js';
 import { buildRunFailureMessage, getToolOutputSanitizeOptions, sanitizeTextForModel } from './tool-output.js';
 import { createToolRuntime, buildInvalidToolArgumentsResult, buildDoomLoopResult, toolCallSignature } from './tool-runtime.js';
@@ -39,6 +39,7 @@ import {
   resolveToolPermission,
 } from './permission/index.js';
 import { reviewAskWithLlm, shouldLlmReviewAsk } from './permission/llm-review.js';
+import { getReplyLanguageName } from './reply-language.js';
 import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
 import {
   inspectOutsideWorkspaceMutation,
@@ -423,7 +424,7 @@ export function resolveShellApprovalStrategy({
   projectIsGit = false,
 } = {}) {
   const policyCheck = evaluateCommandPolicy(command, config, workspaceRoot, platform, { approvalMode });
-  const policyHardGate = !policyCheck.allowed && /^(?:absolute path outside|relative path escapes|cd escapes|blocked protected system path|blocked command:)/i.test(policyCheck.reason || '');
+  const policyHardGate = isHardPolicyBlock(policyCheck);
   const deterministicGate = policyHardGate || requiresDeterministicCommandApproval(command);
   const modelReviewRequired = requiresCommandModelReview(command);
   const shell = resolveShellContext(config, { cwd: workspaceRoot, platform }).shell;
@@ -488,11 +489,16 @@ function isApprovedPermissionDecision(decision) {
   return Boolean(decision?.approved) || isAlwaysPermissionDecision(decision);
 }
 
-function isPolicyHardGate(policyCheck = {}) {
-  if (policyCheck.allowed !== false) return false;
-  const reason = String(policyCheck.reason || '');
-  return reason === 'blocked by dangerous command pattern'
-    || /^(?:absolute path outside|relative path escapes|cd escapes|blocked protected system path|blocked command:)/i.test(reason);
+const isPolicyHardGate = isHardPolicyBlock;
+
+function describeOutsideWorkspaceAccess(policyCheck, config) {
+  const paths = Array.isArray(policyCheck?.outsidePaths) ? policyCheck.outsidePaths : [];
+  const list = paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` (+${paths.length - 3})` : '');
+  const english = getReplyLanguageName(config) === 'English';
+  return {
+    reason: english ? `Accesses a path outside the workspace: ${list}` : `访问工作区外路径: ${list}`,
+    paths,
+  };
 }
 
 async function rememberAlwaysAllows(sessionAllowRules, persistAlwaysAllow, action, saves) {
@@ -1225,6 +1231,14 @@ export async function runAgentLoop({
         });
         continue;
       }
+      // Path escapes without an OS sandbox are approved like any other risky
+      // command: the permission ruleset asks (or the auto reviewer judges).
+      const outsideShellAccess = policyCheck.approvable === true && !skipReview
+        ? describeOutsideWorkspaceAccess(policyCheck, config)
+        : null;
+      if (outsideShellAccess) {
+        approvalArgs = { ...approvalArgs, _policyBlock: { reason: outsideShellAccess.reason, paths: outsideShellAccess.paths } };
+      }
       try {
         // OS sandbox already fences outside writes; skip the soft outside-dir review.
         if (!skipReview && !osSandboxConfining) {
@@ -1250,6 +1264,7 @@ export async function runAgentLoop({
         executionMode,
         approvalMode: normalizedApprovalMode,
         outsideWorkspace: Boolean(outsideWorkspaceApproval),
+        externalPaths: outsideShellAccess?.paths || [],
         isSandboxEscalation,
       });
       if (preflightErrorContent) {
@@ -1386,6 +1401,14 @@ export async function runAgentLoop({
               permissionDecision.action,
               permissionDecision.saves,
             );
+            if (permissionDecision.externalSaves?.length) {
+              await rememberAlwaysAllows(
+                sessionAllowRules,
+                persistAlwaysAllow,
+                'external_directory',
+                permissionDecision.externalSaves,
+              );
+            }
           }
           if (approved && outsideWorkspaceApproval) {
             approvalArgs = markOutsideWorkspaceMutationApproved(

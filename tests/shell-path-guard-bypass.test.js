@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateCommandPolicy } from '../src/core/command-policy.js';
+import { evaluateCommandPolicy, isHardPolicyBlock } from '../src/core/command-policy.js';
 import { resolveShellApprovalStrategy } from '../src/core/agent-loop.js';
 import { inspectShellCommandPaths } from '../src/core/shell-path-policy.js';
 
@@ -50,11 +50,25 @@ test('explicit danger-full-access sandbox mode lifts the guard, plain sandbox-of
   }
 });
 
-test('confined sandbox keeps the guard even with no-review', () => {
-  const config = winConfig({ approval: 'full_access', sandbox: { enabled: true, mode: 'workspace-write' } });
+test('sandbox-off path escapes are approvable; protected paths and blocked commands stay hard', () => {
+  const result = evaluate(MVN_COMMAND, winConfig({ approval: 'review' }));
+  assert.equal(result.allowed, false);
+  assert.equal(result.approvable, true);
+  assert.deepEqual(result.outsidePaths, ['D:\\apache-maven-3.8.3\\bin\\mvn.cmd']);
+  assert.equal(isHardPolicyBlock(result), false);
+  assert.equal(isHardPolicyBlock({ allowed: false, reason: 'blocked protected system path' }), true);
+  assert.equal(isHardPolicyBlock({ allowed: false, reason: 'blocked command: remove-item' }), true);
+  assert.equal(isHardPolicyBlock({ allowed: false, reason: 'blocked by dangerous command pattern' }), true);
+  assert.equal(isHardPolicyBlock({ allowed: true }), false);
+});
+
+test('confined sandbox keeps the guard hard even with no-review and points at sandbox escalation', () => {
+  const config = winConfig({ approval: 'full_access', sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' } });
   const result = evaluate(MVN_COMMAND, config);
   assert.equal(result.allowed, false);
   assert.match(result.reason, /^absolute path outside workspace/);
+  assert.equal(isHardPolicyBlock(result), true);
+  assert.match(result.suggestion, /sandbox_permissions/);
 });
 
 test('dangerous command patterns still block under no-review', () => {
@@ -72,7 +86,8 @@ test('resolveShellApprovalStrategy honours the approval mode for the path gate',
   const review = resolveShellApprovalStrategy({
     command: MVN_COMMAND, config: winConfig({ approval: 'review' }), workspaceRoot: PS_ROOT, approvalMode: 'review', platform: 'win32',
   });
-  assert.equal(review.deterministicGate, true);
+  assert.equal(review.deterministicGate, false, 'sandbox-off path escapes are approvable, not a hard gate');
+  assert.equal(review.policyCheck.approvable, true);
 });
 
 test('PATH-style lists are split into entries instead of one path with a trailing separator', () => {

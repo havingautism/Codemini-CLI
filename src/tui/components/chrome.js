@@ -249,9 +249,11 @@ export class ApprovalDialog {
     );
     const question = detail || this.copy.approvalQuestion;
     const review = approvalReviewLine(this.request, this.copy, Math.max(20, innerWidth - 4));
+    const policyReason = String(this.request?.approvalDetails?.policyBlock?.reason || this.request?.arguments?._policyBlock?.reason || '').trim();
     return modalFrame([
       fill(`${title}${tool ? `  ${color.muted(tool)}` : ''}`, innerWidth, color.overlayBg),
       fill(color.text(question), innerWidth, color.overlayBg),
+      ...(policyReason ? [fill(color.warning(oneLine(policyReason, Math.max(20, innerWidth - 4))), innerWidth, color.overlayBg)] : []),
       ...(review ? [fill(review, innerWidth, color.overlayBg)] : []),
       color.overlayBg(' '.repeat(innerWidth)),
       ...this.list.render(innerWidth).map((line) => fill(line, innerWidth, color.overlayBg, 0))

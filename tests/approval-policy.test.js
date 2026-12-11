@@ -376,11 +376,16 @@ test('Windows auto mode skips LLM review only for explicit routine project comma
     assert.equal(opaque.needsLlmReview, true, command);
   }
 
-  for (const command of ['npm test -- ..\\outside', 'Get-Content C:\\Windows\\win.ini']) {
-    const escaping = resolveShellApprovalStrategy({ command, config, approvalMode: 'auto', platform: 'win32' });
-    assert.equal(escaping.deterministicGate, true, command);
-    assert.equal(escaping.needsLlmReview, false, command);
-  }
+  // A path escape without an OS sandbox is reviewable: the auto reviewer judges it.
+  const escaping = resolveShellApprovalStrategy({ command: 'npm test -- ..\\outside', config, approvalMode: 'auto', platform: 'win32' });
+  assert.equal(escaping.deterministicGate, false);
+  assert.equal(escaping.policyCheck.approvable, true);
+  assert.equal(escaping.needsLlmReview, true);
+
+  // Protected system paths stay a hard gate.
+  const protectedPath = resolveShellApprovalStrategy({ command: 'Get-Content C:\\Windows\\win.ini', config, approvalMode: 'auto', platform: 'win32' });
+  assert.equal(protectedPath.deterministicGate, true);
+  assert.equal(protectedPath.needsLlmReview, false);
 });
 
 test('Windows auto mode skips review for a simple PowerShell command in a confined non-Git workspace', () => {

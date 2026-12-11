@@ -381,7 +381,19 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
     const reason = outside.kind === 'relative-escape'
       ? `relative path escapes workspace or allowed paths: ${outside.value}`
       : `absolute path outside workspace or allowed paths: ${outside.value}`;
-    return { allowed: false, reason, suggestion: suggestionForToken(token, config) };
+    // Without an OS sandbox the path gate is only a trust boundary, so a person
+    // (or the auto reviewer) may approve it. Under an OS sandbox the fence is
+    // the sandbox's job and the model has to ask for wider sandbox permissions.
+    const sandbox = resolveShellContext(config, { cwd: workspaceRoot, platform }).sandbox;
+    if (isOsSandbox(sandbox)) {
+      return {
+        allowed: false,
+        reason,
+        suggestion: `${suggestionForToken(token, config)} To reach a path outside the sandbox, request sandbox_permissions with a justification so the user can approve it.`,
+      };
+    }
+    const outsidePaths = [...new Set(pathInspection.outside.map((item) => String(item.resolved || item.value)))];
+    return { allowed: false, reason, suggestion: suggestionForToken(token, config), approvable: true, outsidePaths };
   }
 
   // Explicit command/path restrictions take precedence over model-reviewable
@@ -399,6 +411,20 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
   }
 
   return { allowed: true };
+}
+
+const HARD_POLICY_REASON = /^(?:absolute path outside|relative path escapes|cd escapes|blocked protected system path|blocked command:)/i;
+
+/**
+ * Hard blocks cannot be approved: dangerous patterns, protected system paths,
+ * blocked commands, and path escapes under an OS sandbox. Path escapes without
+ * a sandbox are `approvable` and go through the normal approval flow instead.
+ */
+export function isHardPolicyBlock(policyCheck = {}) {
+  if (policyCheck.allowed !== false) return false;
+  const reason = String(policyCheck.reason || '');
+  if (reason === 'blocked by dangerous command pattern') return true;
+  return HARD_POLICY_REASON.test(reason) && policyCheck.approvable !== true;
 }
 
 export { collectCommandTokens, firstToken };
