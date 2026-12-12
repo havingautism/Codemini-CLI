@@ -13,6 +13,23 @@ test('task decisions require the selected external provider to be configured', (
   assert.equal(getDecisionProviderStatus({ provider: 'laya', baseUrl: 'file:///tmp/decide' }).reason, 'invalid_url');
 });
 
+test('Web shell policy accepts only a boolean and single-line command patterns', () => {
+  const toggle = 'policy.no_review_allow_all_commands';
+  const rules = 'policy.shell_denies';
+  for (const key of [toggle, rules]) {
+    assert.doesNotThrow(() => assertWebConfigWritable(key));
+    assert.throws(() => assertWebConfigWritable(key + '.value'));
+  }
+  assert.doesNotThrow(() => validateWebConfigValue(toggle, true));
+  assert.throws(() => validateWebConfigValue(toggle, 'true'));
+  for (const value of [[], ['git push *', 'npm publish *']]) {
+    assert.doesNotThrow(() => validateWebConfigValue(rules, value));
+  }
+  for (const value of ['git push *', [null], [' '], ['one\ntwo'], [{}]]) {
+    assert.throws(() => validateWebConfigValue(rules, value));
+  }
+});
+
 test('execution limits are editable only at exact keys with bounded integer values', () => {
   for (const [key, min, max] of [['execution.max_steps', 1, 1000], ['execution.incomplete_retries', 0, 10]]) {
     assert.equal(isWebConfigReadOnly(key), false);
@@ -59,6 +76,11 @@ test('settings show new limits and security status with matching defaults and ra
   for (const locale of ['zh', 'en']) {
     setLocale(locale);
     const fields = buildSettingsFields();
+    const projectInstructions = fields.find(f => f.path === 'context.project_instructions_enabled');
+    assert.equal(projectInstructions?.tab, 'context');
+    assert.equal(projectInstructions?.control, 'switch');
+    assert.match(projectInstructions?.help, /AGENTS\.md.*CLAUDE\.md/);
+    assert.equal(isWebConfigReadOnly(projectInstructions.path), false);
     assert.ok(fields.every(({ path }) => !path.startsWith('feishu.')));
     const steps = fields.find(f => f.path === 'execution.max_steps');
     assert.equal(steps.tab, 'execution'); assert.equal(steps.min, 1); assert.equal(steps.max, 1000); assert.equal(steps.placeholder, '500');
@@ -68,7 +90,11 @@ test('settings show new limits and security status with matching defaults and ra
       assert.equal(fields.some(f => f.path === key), false, key);
     }
     assert.equal(fields.some(f => f.path === 'policy.allow_dangerous_commands'), false);
-    for (const key of ['sandbox.network', 'webui.terminal_enabled', 'policy.safe_mode']) {
+    const denies = fields.find(f => f.path === 'policy.shell_denies');
+    assert.equal(denies.tab, 'policy');
+    assert.equal(denies.control, 'textarea');
+    assert.match(denies.help, /git push \*/);
+    for (const key of ['sandbox.network', 'webui.terminal_enabled', 'policy.safe_mode', 'policy.no_review_allow_all_commands']) {
       const field = fields.find(f => f.path === key);
       assert.equal(field.control, 'switch');
       assert.equal(isWebConfigReadOnly(key), false);

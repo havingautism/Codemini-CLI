@@ -137,14 +137,16 @@ test('sandbox escalation opens approval only in review and auto modes', () => {
   }
 });
 
-test('sandbox escalation still asks even when the command itself would be allowed', async () => {
+test('Auto Review can approve a scoped escalation even for an otherwise allowed command', async (t) => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  t.after(() => __setSandboxProbeTestHooks(null));
   let completionIndex = 0;
   let approvalRequests = 0;
   let evaluatorCalls = 0;
   let handlerArgs = null;
   const config = {
     memory: { enabled: false },
-    sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
+    sandbox: { enabled: true, mode: 'read-only', backend: 'os' },
   };
 
   const result = await runAgentLoop({
@@ -162,8 +164,8 @@ test('sandbox escalation still asks even when the command itself would be allowe
               name: 'Bash',
               arguments: JSON.stringify({
                 command: 'npm test',
-                sandbox_permissions: 'danger-full-access',
-                justification: 'The Linux guest cannot load Windows native dependencies.',
+                sandbox_permissions: 'workspace-write',
+                justification: 'The tests write temporary workspace fixtures.',
               }),
               argumentsComplete: true,
             }],
@@ -174,8 +176,8 @@ test('sandbox escalation still asks even when the command itself would be allowe
       evaluatorCalls += 1;
       return {
         risk: 'medium',
-        description: 'Runs project tests on the Windows host.',
-        recommendation: 'review',
+        description: 'Runs project tests in the writable sandbox.',
+        recommendation: 'allow',
       };
     },
     toolHandlers: {
@@ -196,8 +198,8 @@ test('sandbox escalation still asks even when the command itself would be allowe
   });
 
   assert.equal(result.text, 'done');
-  assert.equal(approvalRequests, 1);
-  assert.equal(evaluatorCalls, 0);
+  assert.equal(approvalRequests, 0);
+  assert.equal(evaluatorCalls, 1);
   assert.equal(hasSandboxEscalationApproval(handlerArgs), true);
 });
 
@@ -212,7 +214,7 @@ test('deterministic command gates do not open review in full access', () => {
   }
 });
 
-test('full access executes commands without review and does not widen active sandbox settings', async () => {
+test('no review runs ordinary asks but blocks mandatory and sandbox grants', async () => {
   __setSandboxProbeTestHooks({ osConfineReady: () => true });
   let completionCount = 0;
   const executed = [];
@@ -233,6 +235,7 @@ test('full access executes commands without review and does not widen active san
       if (completionCount++) return { text: 'done' };
       const calls = [
         { command: 'npm install' },
+        { command: 'custom-inspect' },
         { command: 'git status', network_access: true },
         { command: 'npm test', sandbox_permissions: 'danger-full-access', justification: 'Run on the host.' },
       ];
@@ -249,14 +252,14 @@ test('full access executes commands without review and does not widen active san
     toolHandlers: { Bash: async ({ command }) => { executed.push(command); return { ok: true }; } },
   });
   assert.equal(result.text, 'done');
-  assert.deepEqual(executed, ['npm install']);
+  assert.deepEqual(executed, ['custom-inspect']);
   } finally {
     __setSandboxProbeTestHooks(null);
   }
 });
 
-test('auto sends non-routine host commands to the LLM review with and without Windows sandbox fallback', async () => {
-  for (const enabled of process.platform === 'win32' ? [false, 'auto'] : [false]) {
+test('Auto Review can approve host commands only when the sandbox was explicitly disabled', async () => {
+  for (const enabled of [false, 'auto']) {
     let completionCount = 0;
     let review;
     let executionCount = 0;
@@ -290,8 +293,8 @@ test('auto sends non-routine host commands to the LLM review with and without Wi
         requestToolApproval: async () => assert.fail('a low-risk verdict needs no prompt'),
         toolHandlers: { Powershell: async () => { executionCount++; return { ok: true }; } },
       });
-      assert.ok(review, 'the LLM reviewed the command');
-      assert.equal(executionCount, 1);
+      assert.equal(Boolean(review), enabled === false);
+      assert.equal(executionCount, enabled === false ? 1 : 0);
     } finally {
       __setSandboxProbeTestHooks(null);
     }
@@ -376,11 +379,15 @@ test('Windows auto mode skips LLM review only for explicit routine project comma
     assert.equal(opaque.needsLlmReview, true, command);
   }
 
-  for (const command of ['npm test -- ..\\outside', 'Get-Content C:\\Windows\\win.ini']) {
-    const escaping = resolveShellApprovalStrategy({ command, config, approvalMode: 'auto', platform: 'win32' });
-    assert.equal(escaping.deterministicGate, true, command);
-    assert.equal(escaping.needsLlmReview, false, command);
-  }
+  const crossProject = resolveShellApprovalStrategy({
+    command: 'npm test -- ..\\outside', config, approvalMode: 'auto', platform: 'win32',
+  });
+  assert.equal(crossProject.deterministicGate, false);
+  const protectedPath = resolveShellApprovalStrategy({
+    command: 'Get-Content C:\\Windows\\win.ini', config, approvalMode: 'auto', platform: 'win32',
+  });
+  assert.equal(protectedPath.deterministicGate, true);
+  assert.equal(protectedPath.needsLlmReview, false);
 });
 
 test('Windows auto mode skips review for a simple PowerShell command in a confined non-Git workspace', () => {
@@ -761,7 +768,7 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
     { name: 'medium risk is approved too', evaluation: { risk: 'medium', recommendation: 'allow' }, executed: 1, approvals: 0, evaluations: 1 },
     { name: 'recommendation deny goes back to the agent', evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 0, evaluations: 1 },
     { name: 'high risk goes back to the agent', evaluation: { risk: 'high', recommendation: 'allow' }, executed: 0, approvals: 0, evaluations: 1 },
-    { name: 'a third consecutive rejection requests manual review', attempts: 3, evaluation: { risk: 'medium', recommendation: 'deny', saferAlternative: 'Inspect local metadata only.' }, executed: 0, approvals: 1, evaluations: 3 },
+    { name: 'repeated model refusals stay blocked', attempts: 3, evaluation: { risk: 'medium', recommendation: 'deny', saferAlternative: 'Inspect local metadata only.' }, executed: 0, approvals: 0, evaluations: 3 },
     { name: 'an unattended goal keeps rejected commands blocked', attempts: 4, goal: true, evaluation: { risk: 'medium', recommendation: 'deny' }, executed: 0, approvals: 0, evaluations: 4 },
     { name: 'known safe command is allowed without the evaluator', command: 'git status', evaluation: low, executed: 1, approvals: 0, evaluations: 0 },
     { name: 'review still asks for unknown commands in read-only mode', command: 'custom-inspect', mode: 'review', sandboxMode: 'read-only', evaluation: low, executed: 0, approvals: 1, evaluations: 0 },
@@ -822,13 +829,13 @@ test('sandbox shell approval follows the selected mode in a non-Git workspace', 
         executed: sample.executed, approvals: sample.approvals, evaluations: sample.evaluations,
       });
       if (sample.evaluation.saferAlternative) {
-        assert.equal(reviewFeedback.filter((summary) => summary.includes(sample.evaluation.saferAlternative)).length, 2);
+        assert.equal(reviewFeedback.filter((summary) => summary.includes(sample.evaluation.saferAlternative)).length, sample.attempts);
       }
     });
   }
 });
 
-test('three LLM review failures fall back to a person with the last failure attached', async () => {
+test('a failed LLM review falls back to a person with the failure attached', async () => {
   let completionIndex = 0;
   let approvalRequest = null;
   const config = {
@@ -883,7 +890,7 @@ test('three LLM review failures fall back to a person with the last failure atta
   assert.ok(approvalRequest);
   assert.equal(approvalRequest.arguments?.command, 'custom-inspect --scope 3');
   assert.equal(approvalRequest.approvalDetails?.permission?.effect, 'ask');
-  assert.equal(approvalRequest.arguments?._evaluation?.failed, true);
+  assert.equal(approvalRequest.approvalDetails?.evaluation?.failed, true);
   assert.equal(approvalRequest.approvalDetails?.evaluation?.failureReason, 'evaluator_error');
 });
 

@@ -15,7 +15,7 @@ const makeConfig = () => ({
   sandbox: { enabled: true, mode: 'workspace-write', backend: 'os', network: 'none' },
 });
 
-test('Git auto review auto-allows the screenshot command unless it requests host escalation', async () => {
+test('Auto Review checks the shell configuration and explicit host and network access', async () => {
   __setSandboxProbeTestHooks({ osConfineReady: () => true });
   try {
   for (const escalate of [false, true]) {
@@ -32,7 +32,7 @@ test('Git auto review auto-allows the screenshot command unless it requests host
       requestCompletion: async () => ++completions === 1 ? {
         toolCalls: [{ id: 'screenshot-command', name: 'Bash', arguments: JSON.stringify({
           command,
-          ...(escalate ? { sandbox_permissions: 'danger-full-access', justification: 'Run tests on the host.' } : {}),
+          ...(escalate ? { sandbox_permissions: 'danger-full-access', justification: 'Run tests on the host.', network_access: true } : {}),
         }) }],
       } : { text: 'done' },
       evaluateCommand: async ({ config: reviewed, capability }) => {
@@ -42,17 +42,15 @@ test('Git auto review auto-allows the screenshot command unless it requests host
         assert.equal(reviewed.sandbox.network, escalate ? 'allow-all' : 'none');
         // The shell the command will really run under (pwsh may be installed on Linux).
         assert.equal(reviewed.shell.default, resolveShellContext(config, { cwd: process.cwd() }).shell);
-        if (escalate) assert.match(capability, /Sandbox escalation.*Run tests on the host/);
+        if (escalate) assert.match(capability, /danger-full-access and network access/);
         return low;
       },
       requestToolApproval: async () => { prompts++; return { approved: false }; },
       toolHandlers: { Bash: async () => { executions++; return { ok: true }; } },
     });
-    // Auto: the ordinary call is not in the allow list, so the LLM reviews it
-    // and a low-risk verdict runs it. Host escalation stays a human decision.
-    assert.equal(prompts, escalate ? 1 : 0);
-    assert.equal(executions, escalate ? 0 : 1);
-    assert.equal(reviews, escalate ? 0 : 1);
+    assert.equal(prompts, 0);
+    assert.equal(executions, 1);
+    assert.equal(reviews, 1);
     assert.equal(config.sandbox.mode, 'workspace-write');
     assert.equal(config.sandbox.network, 'none');
     assert.equal(config.shell.default, escalate ? 'bash' : 'powershell');
@@ -62,7 +60,9 @@ test('Git auto review auto-allows the screenshot command unless it requests host
   }
 });
 
-test('read-only to workspace-write escalation keeps network confinement in risk advice', async () => {
+test('read-only to workspace-write escalation keeps network confinement in risk advice', async (t) => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  t.after(() => __setSandboxProbeTestHooks(null));
   const config = makeConfig();
   config.sandbox.mode = 'read-only';
   let completions = 0;
@@ -75,9 +75,11 @@ test('read-only to workspace-write escalation keeps network confinement in risk 
         command: 'npm test', sandbox_permissions: 'workspace-write', justification: 'Create test fixtures.',
       }) }],
     } : { text: 'done' },
-    evaluateCommand: async () => {
+    evaluateCommand: async ({ config: scoped }) => {
       reviewed = true;
-      return low;
+      assert.equal(scoped.sandbox.mode, 'workspace-write');
+      assert.equal(scoped.sandbox.network, 'none');
+      return { ...low, recommendation: 'deny' };
     },
     requestToolApproval: async (request) => {
       assert.equal(request.approvalDetails?.permission?.effect, 'ask');
@@ -85,7 +87,7 @@ test('read-only to workspace-write escalation keeps network confinement in risk 
     },
     toolHandlers: { Bash: async () => assert.fail('denied escalation executed') },
   });
-  assert.equal(reviewed, false);
+  assert.equal(reviewed, true);
   assert.equal(config.sandbox.mode, 'read-only');
 });
 

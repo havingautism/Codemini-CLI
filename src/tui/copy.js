@@ -19,6 +19,8 @@ const EN = {
   settingLocation: 'Location',
   settingReasoning: 'Reasoning effort',
   settingApproval: 'Approval mode',
+  approvalAutoReview: 'Auto Review',
+  approvalNoReviewHint: 'No review keeps access limits and reports blocked operations.',
   settingSandbox: 'Sandbox access',
   sandboxUnavailableHint: 'No sandbox is available. Read-only and workspace-write cannot run. On Windows run `npx @anthropic-ai/sandbox-runtime windows-install` once, or switch to full system access to run on the host.',
   sandboxHostFallbackHint: 'Sandbox unavailable. Host PowerShell uses the current approval mode.',
@@ -30,7 +32,7 @@ const EN = {
   settingSoul: 'Persona',
   settingValues: {
     coding: 'Coding', daily: 'Daily', crew: 'Crew', workspace: 'Default workspace', cwd: 'Current directory', off: 'Off', auto: 'Auto', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
-    review: 'Review', full_access: 'No review', 'read-only': 'Read only', 'workspace-write': 'Workspace write', 'danger-full-access': 'Full system access',
+    review: 'Review', full_access: 'No review', 'read-only': 'Read only', 'workspace-write': 'Workspace write', 'danger-full-access': 'Off',
     on: 'On'
   },
   modelLabel: 'MODEL',
@@ -56,6 +58,7 @@ const EN = {
   approve: 'Approve once',
   approveDescription: 'Allow this action once',
   approveAlways: 'Always allow',
+  approvalNetwork: 'Network access once',
   approveAlwaysDescription: 'Remember this pattern for the rest of the project',
   reject: 'Reject',
   rejectDescription: 'Do not run this action',
@@ -159,6 +162,8 @@ const ZH = {
   settingLocation: '工作位置',
   settingReasoning: '思考强度',
   settingApproval: '审批模式',
+  approvalAutoReview: 'Auto Review',
+  approvalNoReviewHint: '无审阅不会扩大访问范围，操作受阻时任务会说明原因。',
   settingSandbox: '沙箱权限',
   sandboxUnavailableHint: '没有可用沙箱。只读和工作区写入无法执行。Windows 上请先运行一次 `npx @anthropic-ai/sandbox-runtime windows-install`，或改成完整系统权限，在本机裸跑。',
   sandboxHostFallbackHint: '沙箱不可用。当前使用本机 PowerShell，并按所选审批模式审阅。',
@@ -170,7 +175,7 @@ const ZH = {
   settingSoul: '人格',
   settingValues: {
     coding: '编码', daily: '日常', crew: '协作组', workspace: '默认 Workspace', cwd: '当前目录', off: '关闭', auto: '自动', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
-    review: '审阅', full_access: '无审阅', 'read-only': '只读', 'workspace-write': '工作区写入', 'danger-full-access': '完整系统权限',
+    review: '审阅', full_access: '无审阅', 'read-only': '只读', 'workspace-write': '工作区写入', 'danger-full-access': '关闭',
     on: '开启'
   },
   modelLabel: '模型',
@@ -196,6 +201,7 @@ const ZH = {
   approve: '仅本次允许',
   approveDescription: '只允许执行这一次',
   approveAlways: '始终允许',
+  approvalNetwork: '仅本次联网',
   approveAlwaysDescription: '记住这个模式，对本项目后续同样操作生效',
   reject: '拒绝',
   rejectDescription: '不执行这项操作',

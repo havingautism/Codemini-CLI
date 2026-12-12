@@ -283,10 +283,10 @@ function llmCaller(config, complete) {
       sdkProvider: config?.sdk?.provider,
       baseUrl: config?.gateway?.base_url,
       apiKey: config?.gateway?.api_key,
+      timeoutMs: 30000,
       ...resolveAuxiliaryModel(config),
       messages,
       temperature: 0,
-      timeoutMs: 30000,
       ...(maxTokens ? { maxTokens } : {})
     });
     const { parseModelJsonObject } = await import('../model-json.js');

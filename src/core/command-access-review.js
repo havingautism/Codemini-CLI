@@ -10,11 +10,10 @@ export async function reviewCommandAccess({ command, config, workspaceRoot, capa
 }) {
   signal?.throwIfAborted();
   const policy = evaluateCommandPolicy(command, config, workspaceRoot);
-  if (!policy.allowed && policy.reason === 'blocked by dangerous command pattern') {
+  if (policy.hardDeny) {
     return { approved: false, reason: policy.reason, source: 'policy' };
   }
-  const humanRequired = forceHuman || requiresDeterministicCommandApproval(command)
-    || !policy.allowed && /^(absolute path outside|relative path escapes|cd escapes|blocked protected system path|blocked command:)/i.test(policy.reason || '');
+  const humanRequired = forceHuman || requiresDeterministicCommandApproval(command) || policy.outsideSandbox;
   let evaluation;
   try {
     const evaluator = typeof evaluate === 'function' ? evaluate : evaluateCommandWithLLM;

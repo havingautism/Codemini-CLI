@@ -1,3 +1,5 @@
+import { DEFAULT_GOAL_ROUND_LIMIT, isGoalRoundLimit } from '../../../../src/core/goal-rounds.js';
+
 const ATTENTION = new Set(['failed', 'needs_attention', 'interrupted']);
 // The Research library palette, bound to task IDs so sorting never changes a card's color.
 const TONES = ['#5B8DEF', '#3D9B8F', '#C27A4A', '#8B6BC9', '#4A9B6E', '#B85C7A'];
@@ -65,14 +67,33 @@ function localDateTime(instant) {
 
 export function createScheduledTaskForm(task, projectDir = '', now = Date.now()) {
   const at = localDateTime(task?.schedule.at || now + 3600000);
+  const options = task?.goalOptions;
+  const limit = options?.roundLimit;
+  const custom = limit != null && limit !== DEFAULT_GOAL_ROUND_LIMIT;
   return {
     name: task?.name || '', prompt: task?.prompt || '', projectDir: task?.projectDir || projectDir,
+    goalEnabled: Boolean(options), criteria: options?.criteria || '', constraints: options?.constraints || '',
+    roundMode: limit === null ? 'unlimited' : custom ? 'custom' : 'default',
+    customRounds: custom ? String(limit) : '',
     approvalMode: task?.approvalMode || 'auto',
-    mode: task?.mode || 'normal', type: task?.schedule.type || 'daily', at,
+    mode: task?.mode === 'code' ? 'plan' : task?.mode || 'normal', type: task?.schedule.type || 'daily', at,
     minutes: String(task?.schedule.minutes || 60), time: task?.schedule.time || '09:00',
     timeZone: task?.schedule.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
     days: [...(task?.schedule.days || [1, 2, 3, 4, 5])],
   };
+}
+
+function scheduledGoalRoundLimit(form) {
+  if (form.roundMode === 'unlimited') return null;
+  if (form.roundMode === 'custom') return /^\d+$/.test(form.customRounds) ? Number(form.customRounds) : NaN;
+  return DEFAULT_GOAL_ROUND_LIMIT;
+}
+
+export function scheduledGoalError(form) {
+  if (!form.goalEnabled) return '';
+  if (form.prompt.trim().length > 4000) return 'scheduledGoalTooLong';
+  if (!isGoalRoundLimit(scheduledGoalRoundLimit(form))) return 'scheduledGoalInvalidRounds';
+  return '';
 }
 
 export function scheduledTaskFormPayload(form, task) {
@@ -82,10 +103,21 @@ export function scheduledTaskFormPayload(form, task) {
   const schedule = form.type === 'once' ? { type: 'once', at: originalInstant || new Date(form.at).toISOString() }
     : form.type === 'interval' ? { type: 'interval', minutes: Number(form.minutes) }
     : { type: form.type, time: form.time, timeZone: form.timeZone, ...(form.type === 'weekly' ? { days: [...form.days].sort((a, b) => a - b) } : {}) };
-  return { ...(task && form.prompt.trim() === task.prompt ? { name: task.name } : {}), prompt: form.prompt.trim(), projectDir: form.projectDir.trim(), mode: form.mode, approvalMode: form.approvalMode || 'auto', schedule, enabled: task?.enabled ?? true };
+  const error = scheduledGoalError(form);
+  if (error) throw new Error(error);
+  const goalOptions = form.goalEnabled ? {
+    criteria: form.criteria.trim(), constraints: form.constraints.trim(), roundLimit: scheduledGoalRoundLimit(form),
+  } : null;
+  return { ...(task && form.prompt.trim() === task.prompt ? { name: task.name } : {}), prompt: form.prompt.trim(), goalOptions,
+    projectDir: form.projectDir.trim(), mode: form.mode, approvalMode: form.approvalMode || 'auto', schedule, enabled: task?.enabled ?? true };
 }
 
-export function scheduledAttentionKey(error = '') {
+export function scheduledAttentionKey(error = '', goalOptions = null) {
+  if (goalOptions) {
+    if (error === 'Goal round limit reached.') return 'scheduledGoalExhausted';
+    if (/your input/i.test(error)) return 'scheduledGoalInputNeeded';
+    return 'scheduledGoalPaused';
+  }
   return /tool approval/i.test(error) ? 'scheduledApprovalNeeded'
     : /your input/i.test(error) ? 'scheduledInputNeeded'
       : /draft|checkpoint/i.test(error) ? 'scheduledReviewNeeded' : 'scheduledAttentionHint';

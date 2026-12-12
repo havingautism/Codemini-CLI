@@ -97,7 +97,7 @@ function classifyCandidate(candidate, { shell, workspaceRoot, allowedRoots }) {
   if (/[$%]/.test(value)) return { ...candidate, kind: 'dynamic' };
 
   const absolute = api.isAbsolute(value);
-  const relativeEscape = /^(?:\.\.[\\/])+/i.test(value);
+  const relativeEscape = /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(value);
   if (!absolute && !relativeEscape) return { ...candidate, kind: candidate.role === 'glob' ? 'glob' : 'relative' };
 
   const resolved = api.resolve(workspaceRoot, value);

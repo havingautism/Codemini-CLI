@@ -176,6 +176,7 @@ export async function evaluateSessionMemory({ session, messages, config, maxInpu
     sdkProvider: config?.sdk?.provider,
     baseUrl: config?.gateway?.base_url,
     apiKey: config?.gateway?.api_key,
+    timeoutMs: 30000,
     ...resolveAuxiliaryModel(config),
     messages: [
       { role: 'system', content: systemPrompt },
@@ -184,8 +185,7 @@ export async function evaluateSessionMemory({ session, messages, config, maxInpu
         content: `Review session ${session.id}. Project: ${session.projectDir || ''}\n\n${compactConversation(messages, maxInputChars)}`
       }
     ],
-    temperature: 0,
-    timeoutMs: 30000
+    temperature: 0
   });
   const parsed = parseCandidates(result?.text || '');
   if (!parsed) throw new Error('Session memory reviewer returned invalid JSON');

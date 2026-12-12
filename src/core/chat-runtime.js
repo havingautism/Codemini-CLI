@@ -38,13 +38,13 @@ import {
   packageProfileArmEntry,
 } from './hook-profiles.js';
 import { runAgentLoop } from './agent-loop.js';
-import { appendSavedPermissions, loadSavedPermissions } from './permission/saved.js';
+import { appendSavedPermissions, loadSavedPermissions, savedPermissionWorkspaceKey } from './permission/saved.js';
 import { withTokenUsageSession, getTokenUsageSession } from './token-usage-context.js';
 import { resolveJevReviewConnection } from './jev-command-review.js';
 import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
 import { modelSupportsVision, omitModelImages } from './model-vision.js';
-import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningEffort } from './model-settings.js';
+import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningEffort, resolveModelTimeoutMs } from './model-settings.js';
 import { beginGoalState, controlGoalState, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
@@ -3257,7 +3257,7 @@ async function buildAutoPlanFinalSummary({
           content: buildAutoPlanFinalSummaryUserPrompt({ goal, autoPlan, runItems, planningError })
         }
       ],
-      timeoutMs: config.gateway.timeout_ms || 1800000,
+      timeoutMs: resolveModelTimeoutMs(config),
       maxRetries: config.gateway.max_retries ?? 2
     });
     return trimInline(result.text || '', 600) || fallbackSummary;
@@ -3567,7 +3567,7 @@ async function buildSpecWithModel({
     ],
     tools: [renderSpecTool],
     toolChoice: { type: 'function', function: { name: 'render_spec' } },
-    timeoutMs: config.gateway.timeout_ms || 1800000,
+    timeoutMs: resolveModelTimeoutMs(config),
     maxRetries: config.gateway.max_retries ?? 2
   });
   const structured = structuredSpecFromToolCalls(result.toolCalls) || parseModelJsonObject(result.text);
@@ -3645,7 +3645,7 @@ async function buildPlanFromSpecWithModel({
         content: `Spec path: ${specPath || '(inline)'}\n\nProject implementation constraints:\n${projectConstraints}\n\n${specText}`
       }
     ],
-    timeoutMs: config.gateway.timeout_ms || 1800000,
+    timeoutMs: resolveModelTimeoutMs(config),
     maxRetries: config.gateway.max_retries ?? 2
   });
   const parsed = parseModelJsonObject(result.text || '');
@@ -4134,7 +4134,7 @@ export async function generateSessionTitle({ userText, assistantText = '', confi
       temperature: 0.1,
       maxTokens: TITLE_MAX_OUTPUT_TOKENS,
       payloadExtras: { max_tokens: TITLE_MAX_OUTPUT_TOKENS },
-      timeoutMs: Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 30000),
+      timeoutMs: modelOptions.timeoutMs ?? Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 30000),
       maxRetries: 0,
       signal
     }), { retries: 1, signal });
@@ -4276,7 +4276,7 @@ function createCompactSummaryGenerator(config, signal) {
           tools: [],
           maxTokens: outputBudget,
           payloadExtras: { max_tokens: outputBudget },
-          timeoutMs: Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 60000),
+          timeoutMs: modelOptions.timeoutMs ?? Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 60000),
           maxRetries: 0,
           signal,
         });
@@ -4576,7 +4576,7 @@ async function askModelInSession({
   requestToolApproval,
   persistSession = true,
   goalIteration = false,
-  unattendedCommandReview = false,
+  unattendedCommandReview = scopedRuntimePermissions.getStore()?.unattended === true,
   executionMode,
   alwaysAllowTools,
   sessionAllows = [],
@@ -5996,6 +5996,7 @@ async function askModelInSession({
 
   let activeAssistantIndex = -1;
   const pendingToolMeta = new Map();
+  const pendingPermissionDecisions = new Map();
   const normalizeFileChange = (change) => {
     if (!change || typeof change !== 'object') return null;
     const path = String(change.path || '').trim();
@@ -6185,15 +6186,21 @@ async function askModelInSession({
         pendingToolMeta.set(toolId, meta);
         if (attachToolMetaToSessionCall(toolId, meta) && persistSession) scheduleSessionSave();
       }
+    } else if (event?.type === 'permission:decision') {
+      pendingPermissionDecisions.set(event.id, {
+        source: event.source, reason: event.reason, executed: event.executed,
+      });
     } else if (event?.type === 'tool:result') {
       const toolId = String(event.id || '');
       const meta = pendingToolMeta.get(toolId) || {};
+      const permission = pendingPermissionDecisions.get(toolId);
       session.messages.push(
         stampedMessage('tool', event.content || '', {
           tool_call_id: toolId,
           ...(Number.isFinite(Number(meta.durationMs)) ? { tool_duration_ms: Number(meta.durationMs) } : {}),
           ...(meta.summary ? { tool_summary: meta.summary } : {}),
           ...(meta.status ? { tool_status: meta.status } : {}),
+          ...(permission ? { tool_permission: permission } : {}),
           ...(meta.resultMeta ? { tool_result_meta: meta.resultMeta } : {}),
           ...(meta.fileChange ? { tool_file_change: meta.fileChange } : {}),
           ...(Array.isArray(meta.fileChanges) && meta.fileChanges.length ? { tool_file_changes: meta.fileChanges } : {}),
@@ -6201,6 +6208,7 @@ async function askModelInSession({
         })
       );
       pendingToolMeta.delete(toolId);
+      pendingPermissionDecisions.delete(toolId);
       if (persistSession) scheduleSessionSave();
     } else if (event?.type === 'model:context' && event.message?.role === 'user') {
       session.messages.push(stampedMessage('user', event.message.content || '', {
@@ -6351,6 +6359,7 @@ async function askModelInSession({
     loopResult = await runAgentLoop({
       systemPrompt: skipSystemPromptInsert ? '' : effectiveSystemPrompt,
       userPrompt: loopUserPrompt,
+      reviewRequest: text,
       model: model || config.model.name,
       toolRuntime,
       initialMessages: initialMessagesForModel,
@@ -6437,7 +6446,7 @@ async function askModelInSession({
             messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
             tools,
             reasoningEffort: resolveModelReasoningEffort(config),
-            timeoutMs: config.gateway.timeout_ms || 1800000,
+            timeoutMs: resolveModelTimeoutMs(config),
             maxRetries: config.gateway.max_retries ?? 2,
             onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
               const { audit, snapshot } = buildPromptRequestAudit(
@@ -7512,7 +7521,7 @@ async function buildAutoPlanArtifact({
             .join('\n')
         }
       ],
-      timeoutMs: config.gateway.timeout_ms || 1800000,
+      timeoutMs: resolveModelTimeoutMs(config),
       maxRetries: config.gateway.max_retries ?? 2
     });
     const parsed = parseModelJsonObject(planning.text || '');
@@ -7690,7 +7699,7 @@ async function revisePendingPlanWithModel({
         ].join('\n')
       }
     ],
-    timeoutMs: config.gateway.timeout_ms || 1800000,
+    timeoutMs: resolveModelTimeoutMs(config),
     maxRetries: config.gateway.max_retries ?? 2
   });
   const parsed = parseModelJsonObject(result.text || '');
@@ -7783,17 +7792,38 @@ function formatHistoryList({ currentSession, sessions }) {
 }
 
 const runtimePermissionState = new Map();
-// Runtimes that keep "always allow" to themselves (sessionAllowStore) can share
-// a project root with other runtimes, so the per-root binding below would mix
-// their grants. Their turns read permissions from this context instead.
+// Each turn uses its own binding. Only project-backed runtimes receive
+// settings edits; caller-owned stores (e.g. Feishu) remain isolated.
 const scopedRuntimePermissions = new AsyncLocalStorage();
 
-function bindRuntimePermissions(workspaceRoot, sessionAllows, persistAlwaysAllow) {
-  runtimePermissionState.set(path.resolve(workspaceRoot || process.cwd()), { sessionAllows, persistAlwaysAllow });
+function bindRuntimePermissions(workspaceRoot, binding) {
+  const key = savedPermissionWorkspaceKey(workspaceRoot);
+  if (!runtimePermissionState.has(key)) runtimePermissionState.set(key, new Set());
+  runtimePermissionState.get(key).add(binding);
 }
 
-function unbindRuntimePermissions(workspaceRoot) {
-  runtimePermissionState.delete(path.resolve(workspaceRoot || process.cwd()));
+function unbindRuntimePermissions(workspaceRoot, binding) {
+  const key = savedPermissionWorkspaceKey(workspaceRoot);
+  const bindings = runtimePermissionState.get(key);
+  bindings?.delete(binding);
+  if (bindings?.size === 0) runtimePermissionState.delete(key);
+}
+
+/** Apply changes to project grants to every live project-bound runtime. */
+export function updateRuntimeSavedPermission(workspaceRoot, rule, present) {
+  const bindings = runtimePermissionState.get(savedPermissionWorkspaceKey(workspaceRoot));
+  if (!bindings?.size) return false;
+  for (const { sessionAllows } of bindings) {
+    const matches = (item) => item.action === rule.action && item.resource === rule.resource;
+    if (present && !sessionAllows.some(matches)) {
+      sessionAllows.push({ action: rule.action, resource: rule.resource, effect: 'allow' });
+    } else if (!present) {
+      for (let index = sessionAllows.length - 1; index >= 0; index -= 1) {
+        if (matches(sessionAllows[index])) sessionAllows.splice(index, 1);
+      }
+    }
+  }
+  return true;
 }
 
 function getRuntimePermissions(workspaceRoot, sessionAllows = [], persistAlwaysAllow = null) {
@@ -7802,7 +7832,7 @@ function getRuntimePermissions(workspaceRoot, sessionAllows = [], persistAlwaysA
   }
   const scoped = scopedRuntimePermissions.getStore();
   if (scoped) return scoped;
-  const bound = runtimePermissionState.get(path.resolve(workspaceRoot || process.cwd()));
+  const bound = [...(runtimePermissionState.get(savedPermissionWorkspaceKey(workspaceRoot)) || [])].at(-1);
   return {
     sessionAllows: bound?.sessionAllows || (Array.isArray(sessionAllows) ? sessionAllows : []),
     persistAlwaysAllow: persistAlwaysAllow || bound?.persistAlwaysAllow || null,
@@ -7814,6 +7844,7 @@ export async function createChatRuntime({
   config: initialConfig,
   model,
   preferFastModel = false,
+  scheduledWorker = false,
   systemPrompt,
   systemPromptFactory,
   requestToolApproval,
@@ -7846,30 +7877,25 @@ export async function createChatRuntime({
     }
     if (!scopedAllows) await appendSavedPermissions(root, additions).catch(() => {});
   };
+  const permissionBinding = {
+    sessionAllows, persistAlwaysAllow,
+    get unattended() {
+      return scheduledWorker || Boolean(goalAbortController && config.execution?.approval_mode !== 'review');
+    },
+  };
   await savedPermissionsReady;
   if (scopedAllows) {
     for (const rule of scopedAllows) addAllow(sessionAllows, rule);
   } else {
-    bindRuntimePermissions(root, sessionAllows, persistAlwaysAllow);
+    bindRuntimePermissions(root, permissionBinding);
   }
-  const withScopedPermissions = (task) => (scopedAllows
-    ? (...args) => scopedRuntimePermissions.run({ sessionAllows, persistAlwaysAllow }, () => task(...args))
-    : task);
+  const withScopedPermissions = (task) => (...args) =>
+    scopedRuntimePermissions.run(permissionBinding, () => task(...args));
   let goalAbortController = null;
   let yieldGoalForUser = false;
   const activeRequestToolApproval = async (request) => {
-    if (goalAbortController && (config.execution?.approval_mode || 'auto') === 'auto') {
-      const evaluation = request.approvalDetails?.evaluation;
-      return {
-        approved: false,
-        reason: [
-          'This operation needs human approval.',
-          evaluation?.description,
-          evaluation?.sideEffects,
-          evaluation?.saferAlternative && `Lower-impact option: ${evaluation.saferAlternative}`,
-          'Use a less privileged operation that independently passes the same checks, or report the blocker.'
-        ].filter(Boolean).join(' ')
-      };
+    if (config.execution?.approval_mode === 'full_access' || permissionBinding.unattended) {
+      return { approved: false, reason: 'This operation requires human approval. Use an operation within the current permissions or report the blocker.' };
     }
     let resolveStructuredApproval;
     const structuredDecision = new Promise((resolve) => {
@@ -7921,8 +7947,6 @@ export async function createChatRuntime({
   let currentSession = session;
   const titleCoordinator = createSessionTitleTaskCoordinator();
   let config = initialConfig;
-  const scheduledRun = getScheduledSessionInfo(currentSession?.id);
-  if (scheduledRun) config = { ...config, execution: { ...config.execution, approval_mode: scheduledRun.task.approvalMode || config.execution?.approval_mode || 'auto' } };
   model = preferFastModel
     ? getEnabledFastModel(config) || resolveDefaultModel(config)
     : model || currentSession?.model || resolveDefaultModel(config);
@@ -9254,7 +9278,7 @@ export async function createChatRuntime({
       ...(optionModelText ? { modelText: optionModelText } : {}),
       modelImages: Array.isArray(options?.modelImages) ? options.modelImages : [],
       goalIteration: options.goalIteration === true,
-      unattendedCommandReview: Boolean(goalAbortController) && (config.execution?.approval_mode || 'auto') === 'auto',
+      unattendedCommandReview: permissionBinding.unattended,
       session: currentSession,
       config,
       model,
@@ -9461,7 +9485,7 @@ export async function createChatRuntime({
           signal,
           onState: (state) => onAgentEvent?.({ type: 'goal:state', goalState: state }),
           shouldYield: () => yieldGoalForUser || crewCoordinator.pendingWakeCount > 0,
-          execute: (state, feedback) => {
+          execute: async (state, feedback) => {
             const first = firstIteration;
             firstIteration = false;
             const prompt = [
@@ -9473,7 +9497,12 @@ export async function createChatRuntime({
               first && executionOptions.modelText
             ].filter(Boolean).join('\n\n');
             const isGoalFollowUp = !first || goalCommand.action === 'resume';
-            return executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, onAgentEvent, {
+            let permissionReason = '';
+            const observe = (event) => {
+              if (event.type === 'tool:result' && event.permissionReason) permissionReason = event.permissionReason;
+              onAgentEvent?.(event);
+            };
+            const result = await executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, observe, {
               ...executionOptions,
               modelText: prompt,
               modelImages: first ? executionOptions.modelImages : [],
@@ -9481,6 +9510,7 @@ export async function createChatRuntime({
               abortSignal: signal,
               goalIteration: isGoalFollowUp
             });
+            return { ...result, permissionReason };
           }
         }));
       } finally {
@@ -9853,7 +9883,7 @@ export async function createChatRuntime({
       return { filePath };
     },
     dispose: async () => {
-      if (!scopedAllows) unbindRuntimePermissions(root);
+      if (!scopedAllows) unbindRuntimePermissions(root, permissionBinding);
       await titleCoordinator.dispose();
       onTitleUpdateCallback = null;
       onTitleStatusCallback = null;

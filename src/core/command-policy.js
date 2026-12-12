@@ -1,6 +1,6 @@
 import { isDangerousCommand } from './shell.js';
 import path from 'node:path';
-import { getEffectivePolicy, getShellProfile, resolveShellContext } from './shell-profile.js';
+import { DEFAULT_BLOCKED_COMMAND_PATTERNS, getEffectivePolicy, getShellProfile, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getSkillsDir } from './paths.js';
 import { inspectShellCommandPaths } from './shell-path-policy.js';
 import { isOsSandbox } from './sandbox-policy.js';
@@ -298,7 +298,12 @@ function validateCdSegment(command) {
   return { allowed: true };
 }
 
-export function evaluateCommandPolicy(command, config, workspaceRoot = process.cwd(), platform = process.platform) {
+export function allowAllCommandsInNoReview(config, approvalMode) {
+  return approvalMode === 'full_access' && config?.policy?.no_review_allow_all_commands === true;
+}
+
+export function evaluateCommandPolicy(command, config, workspaceRoot = process.cwd(), platform = process.platform, approvalMode) {
+  const shellContext = resolveShellContext(config, { cwd: workspaceRoot, platform });
   const policy = getEffectivePolicy(config, { cwd: workspaceRoot, platform });
   const cmd = String(command || '').trim();
   const lower = cmd.toLowerCase();
@@ -306,12 +311,13 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
     return { allowed: false, reason: 'empty command' };
   }
 
-  if (!policy.allow_dangerous_commands && isDangerousCommand(cmd, policy.blocked_command_patterns)) {
-    return { allowed: false, reason: 'blocked by dangerous command pattern' };
-  }
-
-  if (!policy.safe_mode) {
-    return { allowed: true };
+  const allowAll = allowAllCommandsInNoReview(config, approvalMode);
+  // Older config files persist the built-in pattern list alongside user additions.
+  const patterns = Array.isArray(policy.blocked_command_patterns) ? policy.blocked_command_patterns : [];
+  const hasDefaultPrefix = allowAll && DEFAULT_BLOCKED_COMMAND_PATTERNS.every((pattern, i) => patterns[i] === pattern);
+  const blockedPatterns = hasDefaultPrefix ? patterns.slice(DEFAULT_BLOCKED_COMMAND_PATTERNS.length) : patterns;
+  if ((allowAll || !policy.allow_dangerous_commands) && isDangerousCommand(cmd, blockedPatterns, { checkBuiltins: !allowAll })) {
+    return { allowed: false, hardDeny: true, reason: 'blocked by dangerous command pattern' };
   }
 
   const ambiguousSyntax = /[`]|\$\(|[<>]\(/.test(cmd);
@@ -319,57 +325,66 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
   const allowedRoots = allowedPathRoots(workspaceRoot, config);
   const pathInspection = inspectShellCommandPaths({
     command: cmd,
-    shell: config?.shell?.default,
-    workspaceRoot,
+    shell: shellContext.shell,
+    workspaceRoot: shellContext.commandCwd,
     allowedRoots,
   });
-  if (includesAny(lower, policy.blocked_path_patterns)) {
+  const blockedPaths = Array.isArray(config?.policy?.blocked_path_patterns) ? config.policy.blocked_path_patterns : [];
+  if (includesAny(lower, blockedPaths) || pathInspection.candidates.some(({ resolved }) =>
+    resolved && includesAny(resolved.toLowerCase(), blockedPaths))) {
+    return { allowed: false, hardDeny: true, reason: 'blocked path by policy' };
+  }
+  if (!allowAll && includesAny(lower, policy.blocked_path_patterns)) {
     const pathLike = pathInspection.candidates.filter(
       (candidate) => candidate.kind === 'absolute' || candidate.kind === 'relative-escape',
     );
     const onlyAllowedRoots = pathLike.length > 0 && pathLike.every((candidate) => candidate.outside !== true);
     if (!onlyAllowedRoots) {
-      return { allowed: false, reason: 'blocked protected system path' };
+      return { allowed: false, hardDeny: true, reason: 'blocked protected system path' };
     }
   }
 
   const token = firstToken(cmd);
   const inspectedTokens = collectCommandTokens(cmd);
   const allowlist = Array.isArray(policy.command_allowlist) ? policy.command_allowlist : [];
-  const windowsBlockedCommands = platform === 'win32' ? getShellProfile('powershell').blocked_commands : null;
+  const blockedExecutables = allowAll ? [] : getShellProfile(shellContext.shell).blocked_commands;
   const configuredBlockedCommands = Array.isArray(config?.policy?.blocked_commands)
     ? config.policy.blocked_commands.map((value) => String(value || '').trim()).filter(Boolean)
     : [];
+  let cdFailure;
   for (const item of inspectedTokens) {
     if (SHELL_KEYWORDS.has(item.token)) continue;
-    if (item.token === 'cd') {
+    if (policy.safe_mode && item.token === 'cd') {
       const cdCheck = validateCdSegment(item.raw);
       if (!cdCheck.allowed) {
-        return { allowed: false, reason: cdCheck.reason, suggestion: suggestionForToken(item.token, config) };
+        cdFailure = { allowed: false, reason: cdCheck.reason, suggestion: suggestionForToken(item.token, config) };
       }
     }
-    const blocked = windowsBlockedCommands
-      ? windowsBlockedCommands.includes(item.token.replace(/^\(+|\)+$/g, '').replace(/\.(?:com|exe)$/, ''))
-        || includesAny(item.token, configuredBlockedCommands)
-      : includesAny(item.token, policy.blocked_commands);
+    const executable = item.token.replace(/^\(+|\)+$/g, '').replace(/\.(?:com|exe)$/, '');
+    const blocked = blockedExecutables.includes(executable)
+      || (platform !== 'win32' && executable.startsWith('mkfs.') && blockedExecutables.includes('mkfs'))
+      || configuredBlockedCommands.some((name) => name.toLowerCase().replace(/\.(?:com|exe)$/, '') === executable);
     if (blocked) {
-      return { allowed: false, reason: `blocked command: ${item.token}`, suggestion: suggestionForToken(item.token, config) };
+      return { allowed: false, hardDeny: true, reason: `blocked command: ${item.token}`, suggestion: suggestionForToken(item.token, config) };
     }
   }
 
   const outside = pathInspection.outside[0];
-  if (outside) {
+  if (outside && shellContext.sandbox.enabled) {
     const reason = outside.kind === 'relative-escape'
       ? `relative path escapes workspace or allowed paths: ${outside.value}`
       : `absolute path outside workspace or allowed paths: ${outside.value}`;
-    return { allowed: false, reason, suggestion: suggestionForToken(token, config) };
+    return { allowed: false, outsideSandbox: true, reason, suggestion: suggestionForToken(token, config) };
   }
+
+  if (allowAll || !policy.safe_mode) return { allowed: true };
+  if (cdFailure) return cdFailure;
 
   // Explicit command/path restrictions take precedence over model-reviewable
   // syntax and allowlist misses, so a low-risk verdict cannot hide a hard gate.
   if (ambiguousSyntax) return { allowed: false, reason: 'ambiguous command substitution requires approval' };
   if (platform === 'win32' && isPowerShellEnvironmentProbe(cmd)
-    && isOsSandbox(resolveShellContext(config, { cwd: workspaceRoot, platform }).sandbox)) {
+    && isOsSandbox(shellContext.sandbox)) {
     return { allowed: true, readOnlyPowerShellProbe: true };
   }
   for (const item of inspectedTokens) {

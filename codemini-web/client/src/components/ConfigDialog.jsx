@@ -37,6 +37,7 @@ import {
 } from "@/lib/settings-options.js";
 import { SettingsField } from "@/components/settings/SettingsField.jsx";
 import { WindowsSandboxSetup } from "@/components/settings/WindowsSandboxSetup.jsx";
+import { SettingsExternalPaths } from "@/components/settings/SettingsExternalPaths.jsx";
 import { SettingsSection } from "@/components/settings/SettingsSection.jsx";
 import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmentedControl.jsx";
 import { SettingsChoiceList } from "@/components/settings/SettingsChoiceList.jsx";
@@ -114,6 +115,7 @@ function getBaselineValue(path, config, fieldsByPath) {
   }
   const field = fieldsByPath.get(path);
   const raw = getNestedValue(config, path);
+  if (path === "policy.shell_denies") return Array.isArray(raw) ? raw.join("\n") : "";
   if (field && isSwitchField(field)) {
     if (field.onValue != null) return raw === field.onValue ? field.onValue : field.offValue;
     return raw === true || raw === "true";
@@ -153,6 +155,7 @@ export function ConfigDialog({
   open,
   onOpenChange,
   status = null,
+  sessionId = "",
   sandboxAvailability = null,
   sandboxMode: runtimeSandboxMode = "",
   onSaved,
@@ -245,6 +248,7 @@ export function ConfigDialog({
 
   const getValue = (path) => {
     if (path in changes) return changes[path];
+    if (path === "policy.shell_denies") return getBaselineValue(path, config, fieldsByPath) ?? "";
     const value = config ? getNestedValue(config, path) : "";
     if (Array.isArray(value) || (value && typeof value === "object")) {
       return JSON.stringify(value);
@@ -356,7 +360,11 @@ export function ConfigDialog({
         const result = await api.setModelConnection(connection);
         if (result?.config) savedConfig = result.config;
       }
-      for (const [path, value] of Object.entries(pendingChanges)) {
+      // Persist new deny rules before enabling unrestricted commands if both changed.
+      const entries = Object.entries(pendingChanges);
+      const enableAll = entries.findIndex(([key, value]) => key === "policy.no_review_allow_all_commands" && value === true);
+      if (enableAll >= 0) entries.push(...entries.splice(enableAll, 1));
+      for (const [path, value] of entries) {
         if (MODEL_CONNECTION_KEYS.includes(path)) continue;
         let normalizedValue = value;
         if (path.endsWith("reasoning_enabled")) {
@@ -374,7 +382,9 @@ export function ConfigDialog({
             : field?.control === "number" || field?.control === "percent"
               ? numberFieldValue(field, value)
               : value;
-          if (path === "policy.allowed_paths") {
+          if (path === "policy.shell_denies") {
+            normalizedValue = [...new Set(value.split(/\r?\n/).map(line => line.trim()).filter(Boolean))];
+          } else if (path === "policy.allowed_paths") {
             const parsed = typeof normalizedValue === "string" ? JSON.parse(normalizedValue || "[]") : normalizedValue;
             normalizedValue = Array.isArray(parsed) ? parsed : [];
           }
@@ -577,8 +587,9 @@ export function ConfigDialog({
         key={field.path}
         id={field.path}
         label={field.label}
-        help={field.help}
+        help={field.showHelpInline ? undefined : field.help}
         description={(() => {
+          if (field.showHelpInline) return field.help;
           if (field.path === "gateway.base_url" && lockedGatewayPreset) return t("gatewayPresetLocked");
           if (field.path === "gateway.api_key" && hasConfiguredSecret(config, field.path) && modelConnectionChanged(config, changes)) {
             return t("gatewayPresetKeyRequired");
@@ -658,6 +669,9 @@ export function ConfigDialog({
         )}
         {fields.map(renderField)}
         {tabId === "shell" && <WindowsSandboxSetup availability={availability} disabled={saving} />}
+        {tabId === "policy" && sessionId && (
+          <SettingsExternalPaths key={sessionId} sessionId={sessionId} active={activeTab === "policy"} />
+        )}
 
       </SettingsSection>
     );

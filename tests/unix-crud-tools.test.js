@@ -225,7 +225,9 @@ test('PowerShell Node test failures retain assertion details in the tool output'
   assert.match(formatted, /expected: null/);
 });
 
-test('Windows OS sandbox exposes grep and glob directly and keeps apply_patch', () => {
+test('Windows OS sandbox exposes grep and glob directly and keeps apply_patch', (t) => {
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  t.after(() => __setSandboxProbeTestHooks(null));
   const bundle = getBuiltinTools({
     workspaceRoot: process.cwd(),
     config: { sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' } },
@@ -255,6 +257,8 @@ test('Windows OS sandbox exposes grep and glob directly and keeps apply_patch', 
 
 test('approved Windows shell escalation runs npm on host PowerShell', async (t) => {
   if (process.platform !== 'win32') return t.skip('Windows host escalation');
+  __setSandboxProbeTestHooks({ osConfineReady: () => true });
+  t.after(() => __setSandboxProbeTestHooks(null));
   const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-host-escalation-'));
   await fs.writeFile(
     path.join(workspaceRoot, 'package.json'),
@@ -267,7 +271,7 @@ test('approved Windows shell escalation runs npm on host PowerShell', async (t) 
     config: {
       policy: { allowed_paths: [] },
       shell: { default: 'bash', timeout_ms: 15_000 },
-      sandbox: { enabled: true, mode: 'workspace-write', backend: 'os' },
+      sandbox: { enabled: true, mode: 'workspace-write', backend: 'os', network: 'allow-all' },
     },
     platform: 'win32',
   });

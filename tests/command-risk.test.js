@@ -232,7 +232,7 @@ test('Windows routine project commands are explicit and reject opaque or escapin
 test('bash policy ignores the null device and absolute-looking fragments inside globs', () => {
   const config = {
     shell: { default: 'bash' },
-    sandbox: { enabled: false },
+    sandbox: { enabled: true },
     policy: {
       safe_mode: true,
       command_allowlist: [],
@@ -263,7 +263,7 @@ test('shell policy allows read-only global skill scripts but not sessions', () =
     const shell = platform === 'win32' ? 'powershell' : 'bash';
     const config = {
       shell: { default: shell },
-      sandbox: { enabled: false },
+      sandbox: { enabled: true },
       policy: {
         safe_mode: true,
         command_allowlist: [],

@@ -122,12 +122,6 @@ function ApprovalBody({ variant, args, details, toolName }) {
   if (variant === 'run') {
     return (
       <>
-        {parsed.sandbox_permissions && (
-          <div className="mb-3 rounded-lg border border-(--accent-amber) bg-(--bg-secondary) p-3 text-[12px] font-medium leading-5 text-(--text-primary)">
-            {t(String(parsed.sandbox_permissions).replaceAll('_', '-') === 'danger-full-access'
-              ? 'approvalOutsideSandboxNotice' : 'approvalWiderSandboxNotice')}
-          </div>
-        )}
         {parsed.network_access === true && (
           <p className="mb-3 text-[12px] font-medium text-(--text-primary)">
             {t('approvalNetworkNotice')}
@@ -151,8 +145,8 @@ function ApprovalBody({ variant, args, details, toolName }) {
         <DetailRow label={t('approvalFieldTool')} value="edit" />
         <DetailRow label={t('approvalFieldFile')} value={parsed.path || '-'} />
         <DetailRow label={t('approvalFieldAction')} value={kind} />
-        <PreviewRow label={t('approvalFieldOld')} value={parsed.old_text} />
-        <PreviewRow label={t('approvalFieldNew')} value={parsed.new_text || parsed.new_content || parsed.content} />
+        <PreviewRow label={t('approvalFieldOld')} value={parsed.old_string ?? parsed.old_text} />
+        <PreviewRow label={t('approvalFieldNew')} value={parsed.new_string ?? parsed.new_text ?? parsed.new_content ?? parsed.content} />
       </>
     );
   }
@@ -176,8 +170,8 @@ function ApprovalBody({ variant, args, details, toolName }) {
     );
   }
   if (variant === 'apply_patch') {
-    const patchText = String(parsed.patch_text || '');
-    const files = [...patchText.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)]
+    const patchText = String(parsed.patch_text || parsed.input || '');
+    const files = [...patchText.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)]
       .map((match) => match[1])
       .filter(Boolean);
     return (
@@ -232,6 +226,10 @@ export function ApprovalCard({ request, disabled = false, onDecision }) {
   if (!request) return null;
   const { id, toolName, arguments: args, details } = request;
   const variant = detectVariant(toolName, details);
+  const requestedMode = details?.sandboxRequestedMode || args?.sandbox_permissions;
+  const saves = details?.permission?.saves;
+  const canRemember = Array.isArray(saves) && saves.length > 0 && !requestedMode
+    && !details?.networkRequested && !details?.outsideWorkspaceMutation;
   const locked = disabled || submitting;
 
   const decide = async (actionName, payload = {}) => {
@@ -270,7 +268,15 @@ export function ApprovalCard({ request, disabled = false, onDecision }) {
       </h3>
       <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain">
         <OutsideWorkspaceNotice details={details} />
+        {requestedMode && (
+          <div className="mb-3 rounded-lg border border-(--accent-amber) bg-(--bg-secondary) p-3 text-[12px] font-medium leading-5 text-(--text-primary)">
+            {t(String(requestedMode).replaceAll('_', '-') === 'danger-full-access'
+              ? 'approvalOutsideSandboxNotice' : 'approvalWiderSandboxNotice')}
+            {variant !== 'run' && details?.justification && <DetailRow label={t('approvalFieldInfo')} value={details.justification} />}
+          </div>
+        )}
         <ApprovalBody variant={variant} args={args} details={details} toolName={toolName} />
+        {canRemember && <DetailRow label={t('approvalRememberScope')} value={saves.join(' · ')} />}
         {details?.risk && <RiskDetailRow label={t('approvalFieldRisk')} risk={details.risk} />}
         {details?.evaluation?.failed ? (
           <DetailRow label={t('approvalFieldReview')} value={t('approvalEvaluationFailed')} />
@@ -326,13 +332,15 @@ export function ApprovalCard({ request, disabled = false, onDecision }) {
               <Button variant="ghost" disabled={locked} onClick={() => setFeedbackOpen(true)}>
                 {t('approvalFeedback')}
               </Button>
-              <Button
-                variant="outline"
-                disabled={locked}
-                onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_ALWAYS)}
-              >
-                {t('approveAlways')}
-              </Button>
+              {canRemember && (
+                <Button
+                  variant="outline"
+                  disabled={locked}
+                  onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_ALWAYS)}
+                >
+                  {t('approveAlways')}
+                </Button>
+              )}
               <Button
                 disabled={locked}
                 onClick={() => decide(CHAT_ACTION_NAMES.APPROVAL_APPROVE)}

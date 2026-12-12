@@ -312,6 +312,7 @@ export class RuntimeBridge {
 
   constructor(runtime, {
     sessionId = runtime.getCurrentSessionId?.(),
+    interactive = true,
     onEvent = null,
     onLifecycle = null
   } = {}) {
@@ -319,8 +320,11 @@ export class RuntimeBridge {
     this.#sessionId = String(sessionId || '');
     this.#onEvent = onEvent;
     this.#onLifecycle = onLifecycle;
-    this.#installApprovalHandler();
     this.#uiTranscriptSessionId = this.getSessionId();
+    // A scheduled run records the same transcript, but keeps the worker's
+    // unattended permission and input handlers and never waits for a browser.
+    if (!interactive) return;
+    this.#installApprovalHandler();
     runtime.setOnTitleUpdate?.((sessionId, title, metadata = {}) => {
       this.#publish({
         type: 'session:title',
@@ -2004,14 +2008,18 @@ export class RuntimeBridge {
 
   get runtime() { return this.#runtime; }
 
+  async flushUiTranscript() {
+    if (this.#uiPersistTimer) clearTimeout(this.#uiPersistTimer);
+    this.#uiPersistTimer = null;
+    if (this.#uiPersistQueued) await this.#drainUiTranscriptPersistence();
+  }
+
   async dispose() {
     for (const res of this.#clients) {
       try { res.end(); } catch {}
     }
     this.#clients.clear();
-    if (this.#uiPersistTimer) clearTimeout(this.#uiPersistTimer);
-    this.#uiPersistTimer = null;
-    if (this.#uiPersistQueued) await this.#drainUiTranscriptPersistence();
+    await this.flushUiTranscript();
     await this.#runtime.dispose?.();
   }
 }

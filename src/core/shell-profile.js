@@ -7,6 +7,7 @@ import { probeWindowsPowerShellVersion, resolveShell } from './shell.js';
 import { getWebToolGuidance } from './provider/search-tool-registry.js';
 
 const DEFAULT_SHELL = 'bash';
+export const DEFAULT_BLOCKED_COMMAND_PATTERNS = Object.freeze(['rm -rf /', 'format c:', 'del /f /s /q C:\\']);
 
 function uniqueStrings(items = []) {
   const out = [];
@@ -125,7 +126,7 @@ const SHELL_PROFILES = {
       'mkdir',
       'pwd'
     ],
-    blocked_commands: ['rm', 'sudo', 'su', 'dd', 'mkfs', 'mount', 'umount', 'chmod', 'chown'],
+    blocked_commands: ['rm', 'rmdir', 'sudo', 'su', 'dd', 'mkfs', 'mount', 'umount', 'chmod', 'chown'],
     blocked_path_patterns: ['/etc/', '/bin/', '/usr/', '/var/', '/sys/', '/proc/', '/system/', '/library/']
   }
 };

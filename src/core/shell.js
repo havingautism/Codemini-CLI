@@ -321,12 +321,13 @@ export function resolveSandboxShell(defaultShell) {
   return ['powershell', 'pwsh'].includes(String(defaultShell || '').toLowerCase()) ? 'pwsh' : 'bash';
 }
 
-export function isDangerousCommand(command, blockedPatterns = []) {
+export function isDangerousCommand(command, blockedPatterns = [], { checkBuiltins = true } = {}) {
+  if (!checkBuiltins && !blockedPatterns.length) return false;
   const text = String(command || '').toLowerCase();
   let tokens;
   try { tokens = parseShell(text, name => '$' + name); } catch { return true; }
   const words = tokens.map(t => typeof t === 'string' ? t : t.op || '');
-  for (let i = 0; i < words.length; i++) {
+  for (let i = 0; checkBuiltins && i < words.length; i++) {
     const cmd = words[i].split(/[\\/]/).pop();
     if (cmd === 'rm') {
       const args = words.slice(i + 1).join(' ');

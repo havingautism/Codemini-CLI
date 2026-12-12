@@ -426,7 +426,7 @@ test('chat chrome keeps only the logo on top and runtime details at the bottom',
   assert.doesNotMatch(top, /\b(?:CODE|DAILY|AUTO)\b|test-model|E:\\repo/);
 
   const bottom = stripAnsi(new Footer({ runtime, model: 'fallback', sessionId: 'session-12345678', safeMode: true }).render(80).join('\n'));
-  assert.match(bottom, /◆ CODE\s+│\s+● AUTO\s+│\s+◇ WORKSPACE.*◆ test-model\s+│\s+# 12345678/);
+  assert.match(bottom, /◆ CODE\s+│\s+● Auto Review\s+│\s+◇ WORKSPACE.*◆ test-model\s+│\s+# 12345678/);
   assert.match(bottom, /⌂ E:\\repo.*CTX/);
   assert.doesNotMatch(bottom, /CREW/);
 
@@ -441,7 +441,7 @@ test('chat chrome keeps only the logo on top and runtime details at the bottom',
     sessionId: 'session-12345678',
     safeMode: true
   }).render(80).join('\n'));
-  assert.match(crewBottom, /◆ CREW\s+│\s+● AUTO/);
+  assert.match(crewBottom, /◆ CREW\s+│\s+● Auto Review/);
   assert.doesNotMatch(crewBottom, /◆ CODE/);
 
   const crewDock = stripAnsi(new CrewProgressPanel({
@@ -1352,6 +1352,21 @@ test('approval dialog is contextual, localized and keyboard-operable', () => {
   assert.match(rendered, /拒绝/);
   dialog.handleInput('\r');
   assert.equal(decision, 'once');
+});
+
+test('one-time network and sandbox grants show the command and omit always allow', () => {
+  let decision;
+  const dialog = new ApprovalDialog({
+    name: 'run', arguments: { command: 'fixture-inspect' },
+    approvalDetails: { networkRequested: true, sandboxRequestedMode: 'workspace-write', permission: { saves: [] } },
+  }, (reply) => { decision = reply; }, createTuiCopy('zh'));
+  const rendered = stripAnsi(dialog.render(80).join('\n'));
+  assert.doesNotMatch(rendered, /始终允许/);
+  assert.match(rendered, /fixture-inspect/);
+  assert.match(rendered, /workspace-write.*仅本次联网/);
+  dialog.handleInput('\x1b[B');
+  dialog.handleInput('\r');
+  assert.equal(decision, 'reject');
 });
 
 test('approval dialog can always-allow a remembered pattern', () => {

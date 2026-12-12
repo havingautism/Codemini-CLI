@@ -431,12 +431,8 @@ function AccessShuttle({
   const selectedApproval =
     approvalOptions.find((item) => item.value === approvalMode) || approvalOptions[0];
   const unavailable = sandboxAvailability?.confineAvailable === false && sandboxMode !== "danger-full-access";
-  const sandboxLabel = sandboxAvailability?.hostFallback
-    ? t("sandboxHostFallbackMode")
-    : unavailable ? t("sandboxUnavailableMode") : selectedSandbox?.label || "";
-  const sandboxNotice = sandboxAvailability?.hostFallback
-    ? t("shellSandboxHostFallbackDesc")
-    : unavailable ? t("sandboxModeUnavailableDesc") : "";
+  const sandboxLabel = unavailable ? t("sandboxUnavailableMode") : selectedSandbox?.label || "";
+  const sandboxNotice = unavailable ? t("sandboxModeUnavailableDesc") : "";
   const SandboxIcon = selectedSandbox?.icon;
   const ApprovalIcon = selectedApproval?.icon;
   const both = showSandbox && showApproval;
@@ -535,6 +531,7 @@ function AccessShuttle({
           {showApproval ? (
             <CompactOptionSection
               title={t("approvalMode")}
+              notice={t("approvalModeHelp")}
               options={approvalOptions}
               value={approvalMode}
               onSelect={handleApproval}

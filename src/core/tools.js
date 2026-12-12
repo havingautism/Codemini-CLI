@@ -1,3 +1,4 @@
+import { parsePatchText } from './patch-parser.js';
 import fs from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { collectReadWindow, readTextWindow, readWindowOptions, formatReadWindow } from "./read-window.js";
@@ -13,7 +14,6 @@ import { escapeRegex, normalizePath } from "./string-utils.js";
 import {
   classifyCommandIntent,
   hasReadyOutput,
-  isDangerousCommand,
   isLikelyLongRunningCommand,
   isSimpleShellCommand,
   resolveShell,
@@ -1704,103 +1704,6 @@ async function writeAnyFile(root, args, config = {}) {
   };
 }
 
-function normalizePatchText(value = "") {
-  return String(value || "").replace(/\r\n|\r/g, "\n");
-}
-
-function parsePatchText(rawPatchText = "") {
-  const text = normalizePatchText(rawPatchText).trim();
-  if (!text) throw new Error("patch_text is required");
-  const lines = text.split("\n");
-  if (lines[0] !== "*** Begin Patch") {
-    throw new Error("patch must start with *** Begin Patch");
-  }
-  if (lines[lines.length - 1] !== "*** End Patch") {
-    throw new Error("patch must end with *** End Patch");
-  }
-  const hunks = [];
-  let i = 1;
-  while (i < lines.length - 1) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-    if (line.startsWith("*** Add File: ")) {
-      const filePath = normalizeFilePathValue(line.slice("*** Add File: ".length), { stripInlineRange: true }).trim();
-      i += 1;
-      const contentLines = [];
-      while (i < lines.length - 1 && !lines[i].startsWith("*** ")) {
-        if (!lines[i].startsWith("+")) {
-          throw new Error(`add file lines must start with + for ${filePath}`);
-        }
-        contentLines.push(lines[i].slice(1));
-        i += 1;
-      }
-      hunks.push({ type: "add", path: filePath, content: contentLines.join("\n") });
-      continue;
-    }
-    if (line.startsWith("*** Delete File: ")) {
-      const filePath = normalizeFilePathValue(line.slice("*** Delete File: ".length), { stripInlineRange: true }).trim();
-      hunks.push({ type: "delete", path: filePath });
-      i += 1;
-      continue;
-    }
-    if (line.startsWith("*** Update File: ")) {
-      const filePath = normalizeFilePathValue(line.slice("*** Update File: ".length), { stripInlineRange: true }).trim();
-      i += 1;
-      let movePath = "";
-      if (i < lines.length - 1 && lines[i].startsWith("*** Move to: ")) {
-        movePath = normalizeFilePathValue(lines[i].slice("*** Move to: ".length), { stripInlineRange: true }).trim();
-        i += 1;
-      }
-      const chunks = [];
-      while (i < lines.length - 1 && !lines[i].startsWith("*** ")) {
-        if (!lines[i].startsWith("@@")) {
-          throw new Error(`update chunk for ${filePath} must start with @@`);
-        }
-        const context = lines[i].slice(2).trim();
-        i += 1;
-        const oldLines = [];
-        const newLines = [];
-        let eof = false;
-        while (
-          i < lines.length - 1 &&
-          !lines[i].startsWith("@@") &&
-          (!lines[i].startsWith("*** ") || lines[i] === "*** End of File")
-        ) {
-          const changeLine = lines[i];
-          if (changeLine === "*** End of File") {
-            eof = true;
-            i += 1;
-            break;
-          }
-          if (changeLine.startsWith(" ")) {
-            oldLines.push(changeLine.slice(1));
-            newLines.push(changeLine.slice(1));
-          } else if (changeLine.startsWith("-")) {
-            oldLines.push(changeLine.slice(1));
-          } else if (changeLine.startsWith("+")) {
-            newLines.push(changeLine.slice(1));
-          } else if (!changeLine.trim()) {
-            oldLines.push("");
-            newLines.push("");
-          } else {
-            throw new Error(`invalid patch line in ${filePath}: ${changeLine.slice(0, 80)}`);
-          }
-          i += 1;
-        }
-        chunks.push({ context, eof, oldText: oldLines.join("\n"), newText: newLines.join("\n") });
-      }
-      hunks.push({ type: movePath ? "move" : "update", path: filePath, movePath, chunks });
-      continue;
-    }
-    throw new Error(`unknown patch header: ${line}`);
-  }
-  if (hunks.length === 0) throw new Error("patch rejected: no file changes");
-  return hunks;
-}
-
 function applyPatchChunksToContent(content, chunks, relativePath) {
   let current = String(content || "");
   let changedLine = 1;
@@ -2067,31 +1970,28 @@ async function previewHtmlArtifact(root, args, config = {}) {
 
 async function runCommand(root, config, args, context = {}, sessionId = "") {
   const escalation = validateSandboxEscalationArgs(args, { config, cwd: root });
-  if (escalation && !hasSandboxEscalationApproval(args)) {
-    throw new Error("sandbox escalation requires explicit user approval");
+  const sandboxPolicy = resolveSandboxPolicy({ config, cwd: root });
+  const noReview = (context.approvalMode || config.execution?.approval_mode) === "full_access";
+  if (sandboxPolicy.enabled && sandboxPolicy.backend === "none") {
+    throw new Error("The configured shell sandbox is unavailable. Shell execution is blocked.");
   }
-  const executionPolicy = escalation?.policy || resolveSandboxPolicy({ config, cwd: root });
-  const needsNetworkGrant = requiresSandboxNetworkGrant(executionPolicy, config);
-  if (args?.network_access === true && needsNetworkGrant) {
-    if (context.networkAccessApproved !== true) throw new Error("Network access requires command review");
+  if (escalation && (noReview || !hasSandboxEscalationApproval(args))) {
+    throw new Error("Sandbox escalation requires approval in a review-enabled mode.");
+  }
+  const needsNetworkGrant = requiresSandboxNetworkGrant(sandboxPolicy, config);
+  if (needsNetworkGrant && (args?.network_access === true || escalation?.mode === "danger-full-access")) {
+    if (noReview || args?.network_access !== true || context.networkAccessApproved !== true) {
+      throw new Error("Network access is blocked by the active sandbox settings and requires command review.");
+    }
     config = { ...config, sandbox: { ...config.sandbox, network: "allow-all", network_isolated: true } };
   }
-  const command = args?.command || "";
-  if (!command.trim()) {
-    throw new Error("shell command is required");
-  }
-  if (
-    !config.policy.allow_dangerous_commands &&
-    isDangerousCommand(command, config.policy.blocked_command_patterns)
-  ) {
-    throw new Error("Command blocked by policy");
-  }
+  const command = String(args?.command || "").trim();
+  if (!command) throw new Error("shell command is required");
 
-  const check = evaluateCommandPolicy(command, config, root);
-  if (!check.allowed && !hasRunCommandSafeModeApproval(args)) {
-    throw new Error(
-      `Command blocked by safe mode: ${check.reason}${check.suggestion ? ` | ${check.suggestion}` : ""}`,
-    );
+  const check = evaluateCommandPolicy(command, config, root, process.platform, context.approvalMode);
+  if (check.hardDeny || (check.outsideSandbox && escalation?.mode !== "danger-full-access")
+      || (!check.allowed && !hasRunCommandSafeModeApproval(args))) {
+    throw new Error(check.reason);
   }
 
   const shouldBackground =
@@ -2221,14 +2121,22 @@ function serviceUrlForPort(port) {
     : "";
 }
 
-function normalizeHttpProbe(value) {
+function normalizeHttpProbe(value, { localOnly } = {}) {
   if (!value || typeof value !== "object") return null;
   const url = String(value.url || "").trim();
   if (!url) return null;
+  if (localOnly) {
+    const target = URL.canParse(url) ? new URL(url) : null;
+    if (!target || !['http:', 'https:'].includes(target.protocol)
+        || !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) {
+      throw new Error("The active sandbox permits only local HTTP readiness probes without network approval.");
+    }
+  }
   const expectStatus = Number(value.expect_status ?? value.expectStatus ?? 200);
   return {
     url,
     expect_status: Number.isInteger(expectStatus) ? expectStatus : 200,
+    ...(localOnly ? { redirect: "manual" } : {}),
   };
 }
 
@@ -2295,6 +2203,7 @@ async function probeHttpOnce(httpProbe, timeoutMs = 400) {
   try {
     const response = await fetch(httpProbe.url, {
       method: "GET",
+      redirect: httpProbe.redirect || "follow",
       signal: controller.signal,
     });
     return response.status === Number(httpProbe.expect_status || 200);
@@ -2313,21 +2222,7 @@ function queueBackgroundTaskOutputWrite(task, chunk) {
 }
 
 async function startBackgroundTask(root, config, args, sessionId) {
-  const command = String(args?.command || args?.cmd || "").trim();
-  if (!command) throw new Error("shell command is required");
-  if (
-    !config.policy.allow_dangerous_commands &&
-    isDangerousCommand(command, config.policy.blocked_command_patterns)
-  ) {
-    throw new Error("Command blocked by policy");
-  }
-  const check = evaluateCommandPolicy(command, config, root);
-  if (!check.allowed && !hasRunCommandSafeModeApproval(args)) {
-    throw new Error(
-      `Command blocked by safe mode: ${check.reason}${check.suggestion ? ` | ${check.suggestion}` : ""}`,
-    );
-  }
-
+  const command = String(args.command).trim();
   const shellSpec = resolveShell(config.shell.default);
   const taskId = nextBackgroundTaskId();
   const startupTimeoutMs = Math.max(
@@ -2338,7 +2233,9 @@ async function startBackgroundTask(root, config, args, sessionId) {
     args?.success_matchers || args?.successMatchers,
   );
   const portProbe = Number(args?.port_probe || args?.portProbe || 0) || 0;
-  const httpProbe = normalizeHttpProbe(args?.http_probe || args?.httpProbe);
+  const httpProbe = normalizeHttpProbe(args?.http_probe || args?.httpProbe, {
+    localOnly: requiresSandboxNetworkGrant(resolveSandboxPolicy({ config, cwd: root }), config),
+  });
   let publishedPort = portProbe;
   if (!publishedPort && httpProbe?.url) {
     try {
@@ -2359,7 +2256,7 @@ async function startBackgroundTask(root, config, args, sessionId) {
       command,
       config,
       cwd: root,
-      mode: args?.sandbox_permissions || args?.sandbox_mode || args?.sandboxMode,
+      mode: args.sandbox_mode,
       port: publishedPort,
       binShell: resolveSandboxShell(config.shell.default),
     });
@@ -3841,7 +3738,7 @@ export function getBuiltinTools({
           type: "string",
           enum: sandboxPolicy.mode === "read-only" ? ["workspace-write", "danger-full-access"] : ["danger-full-access"],
           description:
-            "Wider sandbox mode. Requires justification and explicit user approval.",
+            "Wider sandbox mode for this action only. Requires justification and approval.",
         },
         justification: {
           type: "string",
@@ -3934,7 +3831,7 @@ export function getBuiltinTools({
     }
     const denied = assertSandboxWriteAllowed(absolutePath, policy);
     if (denied) {
-      const retryHint = sandboxPolicy.enabled
+      const retryHint = sandboxPolicy.enabled && canAskApproval
         ? " Retry this exact operation once with sandbox_permissions and a justification for user approval."
         : "";
       const error = new Error(`${denied}${retryHint}`);
@@ -4418,7 +4315,7 @@ export function getBuiltinTools({
         description: `${crewActive ? "Crew parent is inspect-only: git status, log, diff, and other read-only commands. Do not merge, checkout, worktree, or copy into the main checkout; use land_workers. " : ""}${osSandbox
             ? `Run one ${commandShellLabel} command under OS confinement (${osKind}, ${sandboxPolicy.mode}). Use workspace-relative or absolute host paths. ${sandboxNetworkNote}Use run_in_background for long tasks. Put command last.`
             : sandboxPolicy.enabled
-              ? "The shell sandbox is unavailable, so commands run only on the host: set sandbox_permissions to danger-full-access with a justification, and the user must approve. Put command last."
+              ? "The configured shell sandbox is unavailable. All shell commands are blocked."
               : `Run one compact ${commandShellLabel} command directly on the ${platform === "win32" ? "Windows" : "host"} system without OS sandbox confinement. run_in_background=true for long-running commands. Put command last.`}${sandboxCapabilityNote}`,
         parameters: {
           type: "object",
@@ -4443,7 +4340,7 @@ export function getBuiltinTools({
               },
               description: "HTTP readiness probe.",
             },
-            ...sandboxEscalationProperties,
+            ...(osSandbox && sandboxEscalationProperties),
             command: { type: "string", description: "Shell command. Keep this field last." },
           },
           required: ["command"],
@@ -5281,7 +5178,15 @@ export function getBuiltinTools({
     fffConnected = true;
   }
 
-  async function grep(args) {
+  // Scope directory grants to this read only. Never add them to the shared
+  // config used for mutations, shell execution or subsequent calls.
+  function readConfigFor(context) {
+    if (sandboxPolicy.enabled || !context?.externalReadRoot) return config;
+    return { ...config, policy: { ...config.policy,
+      allowed_paths: [...(config.policy?.allowed_paths || []), context.externalReadRoot] } };
+  }
+
+  async function grep(args, context) {
     const normalizedArgs = normalizePatternArgs(
       args,
       ["query", "symbol", "q"],
@@ -5313,11 +5218,11 @@ export function getBuiltinTools({
           max_results: args?.max_results ?? 250,
           file_types: include ? [include] : [],
         },
-        config,
+        readConfigFor(context),
         true,
       );
     }
-    return builtinGrep(workspaceRoot, args, config);
+    return builtinGrep(workspaceRoot, args, readConfigFor(context));
   }
 
   async function astGrep(args) {
@@ -5537,7 +5442,7 @@ export function getBuiltinTools({
       }));
   }
 
-  async function searchCode(args = {}) {
+  async function searchCode(args = {}, context) {
     const query = String(args?.query || args?.q || args?.pattern || "").trim();
     if (!query) throw new Error("search_code requires query");
     const requestedMode =
@@ -5594,7 +5499,7 @@ export function getBuiltinTools({
           path: pathArg,
           language,
           max_results: maxResults,
-        });
+        }, context);
         rawResults.push(
           ...compactTextSearchMatches(result, maxResults, includePreview),
         );
@@ -5628,7 +5533,7 @@ export function getBuiltinTools({
       } else if (engine === "glob") {
         const pattern =
           query.includes("*") || query.includes("?") ? query : `**/*${query}*`;
-        const result = await glob({ pattern, path: pathArg });
+        const result = await glob({ pattern, path: pathArg }, context);
         rawResults.push(...compactFileSearchMatches(result, maxResults));
         truncated = truncated || Boolean(result.truncated);
       }
@@ -5652,7 +5557,7 @@ export function getBuiltinTools({
     };
   }
 
-  async function glob(args) {
+  async function glob(args, context) {
     const normalizedArgs = normalizePatternArgs(
       args,
       ["glob", "query"],
@@ -5669,10 +5574,10 @@ export function getBuiltinTools({
         if (result && Array.isArray(result.matches)) return result;
       } catch {}
     }
-    return builtinGlob(workspaceRoot, args, config, !isWin);
+    return builtinGlob(workspaceRoot, args, readConfigFor(context), !isWin);
   }
 
-  async function list(args) {
+  async function list(args, context) {
     const normalizedArgs = normalizePathArgs(args, [
       "dir",
       "directory",
@@ -5690,7 +5595,7 @@ export function getBuiltinTools({
         if (result && Array.isArray(result.items)) return result;
       } catch {}
     }
-    return builtinList(workspaceRoot, args, config);
+    return builtinList(workspaceRoot, args, readConfigFor(context));
   }
 
   const readBoundedAstNode = async (args) => {
@@ -5713,7 +5618,8 @@ export function getBuiltinTools({
   const handlers = {
     preview_html: async (args) =>
       previewHtmlArtifact(workspaceRoot, args, config),
-    read: async (args) => {
+    read: async (args, context) => {
+      const readConfig = readConfigFor(context);
       const inlineQuery = String(args?.query || "").trim();
       const directAstTarget = args?.ast_target;
 
@@ -5795,10 +5701,10 @@ export function getBuiltinTools({
         };
       }
 
-      const result = await readFile(workspaceRoot, args, config, !isWin);
+      const result = await readFile(workspaceRoot, args, readConfig, !isWin);
       const readPath = normalizePath(result?.path || args?.path || "").trim();
       if (readPath && !["directory_listing", "metadata", "image"].includes(result?.phase)) {
-        const readTarget = await resolveInWorkspace(workspaceRoot, readPath, config);
+        const readTarget = await resolveInWorkspace(workspaceRoot, readPath, readConfig);
         fileObservations.set(readTarget, result.observed_hash);
       }
       if (readPath) {

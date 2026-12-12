@@ -2,6 +2,7 @@ import { SelectList, matchesKey, truncateToWidth, visibleWidth } from '@earendil
 
 import { bold, color, sealAnsi, selectTheme, TEXT_FG } from '../theme.js';
 import { oneLine } from './messages.js';
+import { createTuiCopy } from '../copy.js';
 import {
   formatCrewProgressLine,
   listCrewDockItems,
@@ -157,7 +158,8 @@ export class CrewProgressPanel {
 }
 
 export class Footer {
-  constructor({ runtime, model, sessionId, safeMode }) {
+  constructor({ runtime, model, sessionId, safeMode, copy = createTuiCopy() }) {
+    this.copy = copy;
     this.runtime = runtime;
     this.model = model;
     this.sessionId = sessionId;
@@ -177,15 +179,14 @@ export class Footer {
       : mode === 'coding'
         ? `${color.accent('◆')} ${bold(color.accent('CODE'))}`
         : `${color.cyan('◆')} ${bold(color.cyan('DAILY'))}`;
-    const accessTag = approval === 'full_access'
-      ? `${color.error('●')} ${color.error('OPEN')}`
-      : approval === 'review'
-        ? `${color.warning('●')} ${color.warning('REVIEW')}`
-        : `${color.success('●')} ${color.success('AUTO')}`;
+    const copy = this.copy;
+    const approvalLabel = approval === 'auto' ? copy.approvalAutoReview : copy.settingValues[approval];
+    const approvalColor = approval === 'auto' ? color.success : color.warning;
+    const accessTag = approvalColor('● ' + approvalLabel);
     const sandboxUnavailable = state.sandboxAvailability?.confineAvailable === false && sandbox !== 'danger-full-access';
     const unavailableMark = sandboxUnavailable ? ` ${color.warning(this.copy.sandboxUnavailableTag || 'NO SANDBOX')}` : '';
     const sandboxTag = sandbox === 'danger-full-access'
-      ? `${color.error('◇')} ${color.error('UNSANDBOXED')}`
+      ? `${color.error('◇')} ${color.error(copy.settingValues['danger-full-access'])}`
       : sandbox === 'read-only'
         ? `${color.cyan('◇')} ${color.cyan('READ ONLY')}${unavailableMark}`
         : `${color.purple('◇')} ${color.purple('WORKSPACE')}${unavailableMark}`;
@@ -227,9 +228,13 @@ export class ApprovalDialog {
   constructor(request, onDecision, copy) {
     this.request = request;
     this.copy = copy;
+    const details = request?.approvalDetails;
+    const canRemember = details?.permission?.saves?.length !== 0
+      && !details?.sandboxRequestedMode && !details?.networkRequested && !details?.outsideWorkspaceMutation;
     this.list = new SelectList([
       { value: 'once', label: copy.approve, description: copy.approveDescription },
-      { value: 'always', label: copy.approveAlways, description: copy.approveAlwaysDescription },
+      ...(canRemember ? [{ value: 'always', label: copy.approveAlways,
+        description: details?.permission?.saves?.join(' · ') || copy.approveAlwaysDescription }] : []),
       { value: 'reject', label: copy.reject, description: copy.rejectDescription }
     ], 3, selectTheme);
     this.list.onSelect = (item) => onDecision(item.value);
@@ -243,8 +248,13 @@ export class ApprovalDialog {
     const innerWidth = Math.max(1, width - 2);
     const title = bold(color.warning(this.copy.approvalTitle));
     const tool = this.request?.displayName || this.request?.name || this.request?.toolName || '';
+    const args = this.request?.arguments || {};
+    const details = this.request?.approvalDetails || {};
+    const scope = [details.sandboxRequestedMode, details.networkRequested && this.copy.approvalNetwork,
+      details.justification].filter(Boolean).join(' · ');
     const detail = oneLine(
-      this.request?.command || this.request?.path || this.request?.summary || this.request?.description,
+      args.command || args.path || args.file_path || this.request?.command || this.request?.path
+        || details.permission?.resources?.join(', ') || this.request?.summary || this.request?.description,
       Math.max(20, innerWidth - 4)
     );
     const question = detail || this.copy.approvalQuestion;
@@ -252,6 +262,7 @@ export class ApprovalDialog {
     return modalFrame([
       fill(`${title}${tool ? `  ${color.muted(tool)}` : ''}`, innerWidth, color.overlayBg),
       fill(color.text(question), innerWidth, color.overlayBg),
+      ...(scope ? [fill(color.warning(oneLine(scope, innerWidth - 4)), innerWidth, color.overlayBg)] : []),
       ...(review ? [fill(review, innerWidth, color.overlayBg)] : []),
       color.overlayBg(' '.repeat(innerWidth)),
       ...this.list.render(innerWidth).map((line) => fill(line, innerWidth, color.overlayBg, 0))
@@ -445,7 +456,7 @@ export class SettingsDialog {
       const draft = String(this.values.jevKey || '');
       const value = field.text
         ? (draft ? '•'.repeat(Math.min(draft.length, 12)) : (this.jevHasKey ? this.copy.settingJevKeySet : this.copy.settingJevKeyEmpty))
-        : (this.copy.settingValues[this.values[field.key]] || this.values[field.key]);
+        : ((field.key === 'approval' && this.values.approval === 'auto' ? this.copy.approvalAutoReview : this.copy.settingValues[this.values[field.key]]) || this.values[field.key]);
       const blocked = new Set(field.blocked || []);
       const unavailable = blocked.has(this.values[field.key]);
       const shown = unavailable ? `${value} · ${this.copy.sandboxUnavailableTag || 'NO SANDBOX'}` : value;
@@ -459,6 +470,7 @@ export class SettingsDialog {
       color.overlayBg(' '.repeat(innerWidth)),
       ...rows.map((text, index) => fill(index === this.index ? color.selectionBg(bold(color.text(`› ${text}`))) : `  ${color.muted(text)}`, innerWidth, color.overlayBg)),
       color.overlayBg(' '.repeat(innerWidth)),
+      ...(this.values.approval === 'full_access' ? [fill(color.dim(truncateToWidth(this.copy.approvalNoReviewHint, innerWidth, '…')), innerWidth, color.overlayBg)] : []),
       ...(sandboxHint ? [fill(color.warning(truncateToWidth(sandboxHint, innerWidth, '…')), innerWidth, color.overlayBg)] : []),
       fill(color.dim(this.copy.settingsClose), innerWidth, color.overlayBg)
     ], width);

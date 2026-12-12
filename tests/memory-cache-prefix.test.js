@@ -113,20 +113,22 @@ for (const mode of ['normal', 'code']) {
     await withRuntime(async ({ bodies, runtime, config, dir }) => {
       config.context.project_instructions_enabled = true;
       await fs.writeFile(path.join(dir, 'AGENTS.md'), 'Unique project contract fixture.');
+      await fs.writeFile(path.join(dir, 'CLAUDE.md'), 'Unique Claude project fixture.');
       saveCoreMemory(config, dir, 'Unique stable memory fixture.');
       await runtime.submitMessage({ text: 'explain this project' });
       await runtime.submitMessage({ text: 'continue explaining' });
       assert.equal(bodies.length, 2);
       const system = bodies[0].messages.find((message) => message.role === 'system').content;
       assert.equal(bodies[1].messages.find((message) => message.role === 'system').content, system);
-      for (const marker of ['Execution Mode:', '# Tool discipline', '[Reply language]', 'Unique project contract fixture.']) {
+      for (const marker of ['Execution Mode:', '# Tool discipline', '[Reply language]', 'Unique project contract fixture.', 'Unique Claude project fixture.']) {
         assert.equal(system.split(marker).length - 1, 1, marker);
       }
       // Daily uses the Soft soul; the bundled coding Default soul is omitted.
       assert.equal(system.split('[Soul guard]').length - 1, mode === 'code' ? 0 : 1);
       assert.match(system, /<core_memory>/);
       assert.ok(system.indexOf('[Reply language]') < system.indexOf('Unique project contract fixture.'));
-      assert.ok(system.indexOf('Unique project contract fixture.') < system.indexOf('Execution Mode:'));
+      assert.ok(system.indexOf('Unique project contract fixture.') < system.indexOf('Unique Claude project fixture.'));
+      assert.ok(system.indexOf('Unique Claude project fixture.') < system.indexOf('Execution Mode:'));
       assert.ok(system.indexOf('Execution Mode:') < system.lastIndexOf('<core_memory>'));
       assert.ok(system.trimEnd().endsWith('</core_memory>'));
       if (mode === 'code') assert.match(system, /Implementation quality:/);

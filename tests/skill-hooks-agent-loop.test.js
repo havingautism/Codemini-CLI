@@ -86,8 +86,8 @@ test('PreToolUse deny blocks tool execution without running the handler, and Sto
     assert.equal(handlerCalled, false, 'handler must not run when PreToolUse denies');
     assert.equal(result.text, 'final answer');
 
-    const toolErrorEvent = events.find((e) => e.type === 'tool:error' && e.name === 'test_tool');
-    assert.ok(toolErrorEvent, 'tool:error event expected for the denied tool call');
+    const toolErrorEvent = events.find((e) => e.type === 'tool:blocked' && e.name === 'test_tool');
+    assert.ok(toolErrorEvent, 'tool:blocked event expected for the denied tool call');
     assert.match(toolErrorEvent.summary, /blocked by policy/);
 
     const preHookEnds = events.filter((e) => e.type === 'hook:end' && e.event === 'PreToolUse');
@@ -369,14 +369,14 @@ test('network approval is checked against the final shell input after PreToolUse
         toolHandlers: { run: async (args) => { executions.push(args); return { ok: true }; } },
         requestToolApproval: async (request) => {
           requests.push(request);
-          return { approved: requests.length === 1 };
+          return { approved: false };
         },
       });
     } finally {
       __setSandboxProbeTestHooks(null);
     }
-    assert.deepEqual(requests.map((request) => request.arguments.command), ['echo original', 'echo updated']);
-    assert.equal(requests[1].approvalDetails.network, true);
+    assert.deepEqual(requests.map((request) => request.arguments.command), ['echo updated']);
+    assert.equal(requests[0].approvalDetails.networkRequested, true);
     assert.deepEqual(executions, []);
   });
 });

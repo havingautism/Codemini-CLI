@@ -1,3 +1,4 @@
+import { resolveLiteTimeoutMs } from './model-settings.js';
 import { normalizeMaxOutputTokens } from './provider/output-limit.js';
 import { normalizeExecutionMode } from './execution-mode.js';
 import fs from 'node:fs/promises';
@@ -6,7 +7,7 @@ import { TASK_DECISION_ASSISTANT_AVAILABLE } from './harness/availability.js';
 import { getConfigFilePath } from './paths.js';
 import { atomicWriteUtf8 } from './atomic-write.js';
 import { normalizeReplyLanguage } from './reply-language.js';
-import { normalizeShellName } from './shell-profile.js';
+import { DEFAULT_BLOCKED_COMMAND_PATTERNS, normalizeShellName } from './shell-profile.js';
 import { MEMORY_ALWAYS_ALLOW_TOOLS } from './constants.js';
 import { normalizeReasoningAuto, normalizeReasoningEffort } from './provider/reasoning-effort.js';
 import { normalizeSkillContexts } from './skill-contexts.js';
@@ -41,6 +42,7 @@ const DEFAULT_CONFIG = {
     fast_reasoning_auto: true,
     fast_reasoning_effort: 'low',
     fast_reasoning_send_disabled: false,
+    fast_timeout_ms: 60000,
     vision: true,
     reasoning_enabled: true,
     reasoning_auto: false,
@@ -235,12 +237,14 @@ const DEFAULT_CONFIG = {
   },
   policy: {
     safe_mode: true,
+    no_review_allow_all_commands: false,
+    shell_denies: [],
     allow_dangerous_commands: false,
     allowed_paths: [],
     command_allowlist: [],
     blocked_commands: [],
     blocked_path_patterns: [],
-    blocked_command_patterns: ['rm -rf /', 'format c:', 'del /f /s /q C:\\']
+    blocked_command_patterns: [...DEFAULT_BLOCKED_COMMAND_PATTERNS]
   },
   // Cross-platform OS confinement (Seatbelt on macOS, Landlock/bubblewrap on Linux, srt-win on Windows).
   sandbox: {
@@ -415,6 +419,7 @@ function normalizePolicyLists(config) {
   next.model.fast_reasoning_auto = normalizeReasoningAuto(next.model.fast_reasoning_auto);
   next.model.fast_reasoning_effort = normalizeReasoningEffort(next.model.fast_reasoning_effort);
   next.model.fast_reasoning_send_disabled = next.model.fast_reasoning_send_disabled === true || next.model.fast_reasoning_send_disabled === 'true';
+  next.model.fast_timeout_ms = resolveLiteTimeoutMs(next);
   next.model.reasoning_send_disabled = next.model.reasoning_send_disabled !== false && next.model.reasoning_send_disabled !== 'false';
   const legacyReasoningOff = String(next.model.reasoning_effort || '').trim().toLowerCase() === 'off';
   next.model.reasoning_enabled = legacyReasoningOff
@@ -594,6 +599,10 @@ function normalizePolicyLists(config) {
     Array.isArray(next.webui.sidebar.active_project_dirs) ? next.webui.sidebar.active_project_dirs : []
   );
   next.policy = next.policy || {};
+  next.policy.no_review_allow_all_commands = next.policy.no_review_allow_all_commands === true;
+  next.policy.shell_denies = uniqueStrings(
+    Array.isArray(next.policy.shell_denies) ? next.policy.shell_denies : []
+  );
   next.policy.command_allowlist = uniqueStrings(
     Array.isArray(next.policy.command_allowlist) ? next.policy.command_allowlist : []
   );

@@ -9,6 +9,8 @@ import path from 'node:path';
 import { defaultRules, DEPRECATED_SETTINGS, DESTRUCTIVE_SHELL_DENIES, READONLY_SHELL_ALLOWS, ROUTINE_SHELL_ALLOWS } from './defaults.js';
 import { evaluate, evaluateAll, evaluateMatchingRules, fromConfig, mergeRules, normalizeAction, normalizeEffect } from './evaluate.js';
 import { isPowerShellName, parseShellCommand, redirectSafeMatch } from './shell-parse.js';
+import { inspectShellCommandPaths } from '../shell-path-policy.js';
+import { parsePatchText } from '../patch-parser.js';
 import { isUniversalPattern, match as wildcardMatch } from './wildcard.js';
 
 export { defaultRules, DEPRECATED_SETTINGS, DESTRUCTIVE_SHELL_DENIES, READONLY_SHELL_ALLOWS, ROUTINE_SHELL_ALLOWS };
@@ -54,7 +56,7 @@ function hasExplicitPermissionConfig(config = {}) {
  */
 const MUTATING_ALWAYS_ALLOW_SKIP = new Set(['shell', 'edit', 'delete']);
 
-export function buildRuleset(config = {}, { sessionAllows = [], executionMode = '', alwaysAllowTools = [] } = {}) {
+export function buildRuleset(config = {}, { sessionAllows = [], executionMode = '', alwaysAllowTools = [], allowAllCommands = false } = {}) {
   const planReadOnly = isPlanReadOnlyMode(config, executionMode);
   const userRules = mergeRules(fromConfig(config?.permission), fromConfig(config?.permissions));
   const baseline = hasExplicitPermissionConfig(config)
@@ -62,7 +64,11 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
         { action: 'doom_loop', resource: '*', effect: 'ask' },
         { action: 'external_directory', resource: '*', effect: 'ask' },
       ]
-    : defaultRules({ planReadOnly });
+    : defaultRules({ planReadOnly, allowAllCommands });
+  // The policy list is additive. Editing it must never replace the baseline or other permission rules.
+  const shellDenies = Array.isArray(config?.policy?.shell_denies)
+    ? config.policy.shell_denies.map((resource) => ({ action: 'shell', resource, effect: 'deny' }))
+    : [];
 
   const compat = [];
   const alwaysTools = [
@@ -83,7 +89,7 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
   const memories = Array.isArray(sessionAllows)
     ? sessionAllows.map((rule) => ({ ...rule, savedApproval: true }))
     : [];
-  return mergeRules(compat, baseline, doomLoopRules, userRules, memories);
+  return mergeRules(compat, baseline, doomLoopRules, userRules, memories, shellDenies);
 }
 
 export function toolAction(toolName) {
@@ -98,14 +104,11 @@ export function toolAction(toolName) {
   return normalizeAction(name);
 }
 
-export function mutationPaths(toolName, args = {}) {
+export function mutationPaths(toolName, args = {}, parsedPatch) {
   const name = String(toolName || '').trim();
   if (name === 'apply_patch') {
-    const patchText = String(args?.patch_text || args?.patch || args?.input || '');
-    return [
-      ...patchText.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm),
-      ...patchText.matchAll(/^\*\*\* Move to: (.+)$/gm),
-    ].map((match) => String(match[1] || '').trim()).filter(Boolean);
+    return (parsedPatch ?? parsePatchText(args.patch_text ?? args.input))
+      .flatMap((item) => [item.path, item.movePath]).filter(Boolean);
   }
   if (name === 'delete') {
     return [args?.path || args?.file || args?.file_path || args?.target];
@@ -117,7 +120,8 @@ export function mutationPaths(toolName, args = {}) {
     return [args?.path || args?.file_path || args?.file];
   }
   if (name === 'read' || READ_TOOLS.has(name)) {
-    return [args?.path || args?.file_path || args?.file || args?.target];
+    return [args?.path || args?.file_path || args?.file || args?.target || args?.ast_target?.path
+      || args?.directory || args?.dir || args?.cwd];
   }
   return [];
 }
@@ -125,7 +129,10 @@ export function mutationPaths(toolName, args = {}) {
 function evaluateShell(rules, parsed, { platform } = {}) {
   const resources = [];
   const saves = [];
-  const commands = parsed.commands.filter((command) => !(DIRECTORY_ONLY_SKIP && command.directoryOnly));
+  const commands = parsed.commands.filter((command) => {
+    if (!(DIRECTORY_ONLY_SKIP && command.directoryOnly)) return true;
+    return evaluate(rules, 'shell', command.matchResource || command.resource, { platform }).effect === 'deny';
+  });
   for (const command of commands) {
     const resource = command.matchResource || command.resource;
     resources.push(resource);
@@ -140,10 +147,18 @@ function evaluateShell(rules, parsed, { platform } = {}) {
   }
 
   const decisions = resources.map((resource, index) => {
-    if (!commands[index].writeRedirect) return evaluate(rules, 'shell', resource, { platform });
-    // Restrict prefix allows so `git status *` cannot bless `git status > file`.
+    const command = commands[index];
+    const base = evaluate(rules, 'shell', resource, { platform });
+    if (!command.writeRedirect || base.effect === 'deny') return base;
+    // Redirects narrow allows only. Preserve denies on both the executable
+    // invocation and the original expression including its destination.
+    const invocation = command.words.join(' ');
+    if (invocation && invocation !== resource) {
+      const original = evaluate(rules, 'shell', invocation, { platform });
+      if (original.effect === 'deny') return original;
+    }
     return evaluateMatchingRules(rules, (rule) => wildcardMatch('shell', rule.action)
-      && redirectSafeMatch(resource, rule.resource, true)) || { effect: 'ask' };
+      && redirectSafeMatch(command.resource, rule.resource, true)) || { effect: 'ask' };
   });
   const denyRule = decisions.find((rule) => rule.effect === 'deny');
   const effect = denyRule ? 'deny' : decisions.some((rule) => rule.effect === 'ask') ? 'ask' : 'allow';
@@ -162,14 +177,14 @@ export function resolveToolPermission({
   platform = process.platform,
   sessionAllows = [],
   executionMode = '',
-  approvalMode,
   alwaysAllowTools = [],
   shellName,
   outsideWorkspace = false,
   isDoomLoop = false,
   isSandboxEscalation = false,
+  allowAllCommands = false,
 } = {}) {
-  const rules = buildRuleset(config, { sessionAllows, executionMode, alwaysAllowTools });
+  const rules = buildRuleset(config, { sessionAllows, executionMode, alwaysAllowTools, allowAllCommands });
   const shell = shellName || (platform === 'win32' ? 'powershell' : (config?.shell?.default || 'bash'));
 
   if (isDoomLoop) {
@@ -183,24 +198,25 @@ export function resolveToolPermission({
     };
   }
 
-  if (isSandboxEscalation && (approvalMode || resolveApprovalMode(config)) !== 'full_access') {
-    return {
-      action: 'shell',
-      effect: 'ask',
-      resources: [String(args?.sandbox_permissions || 'danger-full-access')],
-      saves: [],
-      rules,
-      reason: 'sandbox_escalation',
-    };
-  }
-
   const action = toolAction(toolName);
   if (action === 'shell') {
-    const parsed = parseShellCommand(String(args?.command || ''), { shell, powershell: isPowerShellName(shell) });
+    const command = String(args?.command || '');
+    const pathApi = isPowerShellName(shell) ? path.win32 : path.posix;
+    const externalPaths = inspectShellCommandPaths({
+      command, shell, workspaceRoot: pathApi.resolve(workspaceRoot), allowedRoots: [workspaceRoot],
+    }).outside.map(({ resolved }) => resolved);
+    if (outsideWorkspace && !externalPaths.length) externalPaths.push('*');
+    const externalDeny = externalPaths
+      .map((resource) => evaluate(rules, 'external_directory', resource.replace(/\\/g, '/'), { platform }))
+      .find(({ effect }) => effect === 'deny');
+    if (externalDeny) {
+      return { action: 'external_directory', effect: 'deny', resources: externalPaths, saves: [], rules, denyRule: externalDeny };
+    }
+    const parsed = parseShellCommand(command, { shell, powershell: isPowerShellName(shell) });
     if (!parsed.ok) {
       // Unverifiable command: deny if any shell deny exists, otherwise ask (never auto-allow, never save).
-      const hasDeny = (rules || []).some((rule) => rule.action === 'shell' && rule.effect === 'deny'
-        || (rule.action === '*' && rule.effect === 'deny'));
+      const hasDeny = rules.some((rule) => rule.effect === 'deny'
+        && ['shell', 'external_directory', '*'].includes(rule.action));
       return {
         action: 'shell',
         effect: hasDeny ? 'deny' : 'ask',
@@ -212,38 +228,54 @@ export function resolveToolPermission({
       };
     }
     const shellDecision = evaluateShell(rules, parsed, { platform });
-    const externalPaths = [];
-    if (outsideWorkspace) externalPaths.push('*');
-    const external = externalPaths.length
-      ? evaluateAll(rules, 'external_directory', externalPaths, { platform })
-      : 'allow';
-    const effect = [shellDecision.effect, external].includes('deny')
-      ? 'deny'
-      : [shellDecision.effect, external].includes('ask')
-        ? 'ask'
-        : 'allow';
+    const needsEscalation = isSandboxEscalation && shellDecision.effect !== 'deny';
+    const effect = needsEscalation ? 'ask' : shellDecision.effect;
     return {
       action: 'shell',
       effect,
       resources: shellDecision.resources,
-      saves: shellDecision.saves,
+      saves: needsEscalation ? [] : shellDecision.saves,
+      ...(needsEscalation ? { reason: 'sandbox_escalation' } : {}),
       denyRule: shellDecision.denyRule,
       rules,
       parsed,
     };
   }
 
-  const paths = mutationPaths(toolName, args).map((item) => String(item || '').trim()).filter(Boolean);
+  let patch;
+  if (toolName === 'apply_patch') {
+    try {
+      patch = parsePatchText(args.patch_text ?? args.input);
+    } catch {
+      return { action, effect: 'deny', resources: [], saves: [], rules, reason: 'invalid_patch' };
+    }
+  }
+  const paths = mutationPaths(toolName, args, patch)
+    .map((item) => String(item || '').trim()).filter(Boolean);
   const resources = paths.length ? paths : ['*'];
   let effect = evaluateAll(rules, action || toolName, resources, { platform });
+  const removed = patch?.filter((item) => item.type === 'delete' || item.type === 'move').map((item) => item.path);
+  if (removed?.length && evaluateAll(rules, 'delete', removed, { platform }) === 'deny') {
+    return { action: 'delete', effect: 'deny', resources: removed, saves: [], rules };
+  }
   const outside = outsideWorkspace || paths.some((item) => !isWithinWorkspace(workspaceRoot, item));
+  let externalReadRoot;
   if (outside && (action === 'edit' || action === 'delete' || action === 'read')) {
-    const external = evaluateAll(rules, 'external_directory', paths.length ? paths.map((item) => path.resolve(workspaceRoot, item)) : ['*'], { platform });
-    if (external === 'deny' || (external === 'ask' && effect === 'allow')) effect = external === 'deny' ? 'deny' : 'ask';
-    if (external === 'deny') effect = 'deny';
+    const targets = paths.length ? paths.map((item) => path.resolve(workspaceRoot, item)) : ['*'];
+    const external = evaluateAll(rules, 'external_directory', targets, { platform });
+    if (external === 'deny' || (external === 'ask' && effect === 'allow')) effect = external;
+    if (external === 'allow' && action === 'read' && targets.length === 1) {
+      const rule = evaluate(rules, 'external_directory', targets[0], { platform });
+      const root = rule.resource.replace(/[\\/]\*$/, path.sep);
+      // Only an explicit absolute directory may supply a file-tool root.
+      // A catch-all allow never widens the file system fence.
+      if (rule.action === 'external_directory' && path.isAbsolute(root) && !/[*?]/.test(root)
+          && isWithinWorkspace(root, targets[0])) externalReadRoot = path.resolve(root);
+    }
   }
   return {
     action: action || toolName,
+    ...(externalReadRoot && { externalReadRoot }),
     effect,
     resources,
     saves: action === 'edit' || action === 'delete' || action === 'read'
@@ -267,6 +299,7 @@ export function permissionReplyFromDecision(decision, approved) {
 }
 
 export function permissionErrorMessage(decision = {}) {
+  if (decision.reason === 'invalid_patch') return 'Invalid patch. Check the patch format and file headers before retrying.';
   const action = decision.action || 'permission';
   const resources = Array.isArray(decision.resources) ? decision.resources.filter(Boolean).join(', ') : '';
   if (decision.effect === 'deny' && decision.opaque) {
@@ -274,8 +307,10 @@ export function permissionErrorMessage(decision = {}) {
   }
   if (decision.effect === 'deny') {
     const matched = decision.denyRule;
-    const reason = resources ? `Permission denied: ${action} (${resources})` : `Permission denied: ${action}`;
-    return matched ? `${reason}. Matched deny rule: ${matched.action} ${matched.resource}` : reason;
+    // A matched rule can itself be an exact command containing credentials.
+    const reason = `Permission denied: ${action}`;
+    const safePattern = matched?.action === 'shell' && DESTRUCTIVE_SHELL_DENIES.includes(matched.resource);
+    return safePattern ? `${reason}. Matched deny rule: shell ${matched.resource}` : reason;
   }
   return resources
     ? `Permission ${action} needs approval, and nobody is present to give it (${resources})`

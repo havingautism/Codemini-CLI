@@ -15,7 +15,7 @@ import { createWindowsSandboxSetup } from './lib/windows-sandbox-setup.js';
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execSync } from "node:child_process";
+import { exec, execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { parseArgs as parseNodeArgs } from "node:util";
 import { promisify } from "node:util";
@@ -585,6 +585,7 @@ try {
 } catch {}
 
 const gzipAsync = promisify(zlib.gzip);
+const execAsync = promisify(exec);
 const FINGERPRINTED_ASSET = /-[A-Za-z0-9]{8,}\.[A-Za-z0-9]+$/;
 const COMPRESSIBLE_EXT = new Set([".html", ".css", ".js", ".mjs", ".json", ".svg", ".md", ".txt"]);
 const staticFileCache = new Map();
@@ -2823,10 +2824,13 @@ async function main() {
   routes.get("/api/version", nodeRoute(async (req, res, url) => {
       let latest = null;
       try {
-        latest = execSync("npm view codemini-cli version", {
+        // Registry delays must not block local requests such as opening Settings.
+        const { stdout } = await execAsync("npm view codemini-cli version --fetch-retries=0 --fetch-timeout=5000", {
           encoding: "utf-8",
-          stdio: ["pipe", "pipe", "pipe"],
-        }).trim();
+          windowsHide: true,
+          timeout: 8000,
+        });
+        latest = stdout.trim();
       } catch {}
       jsonResponse(res, { current: VERSION, latest });
       return;
@@ -3361,6 +3365,84 @@ async function main() {
         EEXIST: 409, ENOENT: 404, ENOTDIR: 404, EACCES: 403, EPERM: 403, EROFS: 403,
       }[error.code] || 500;
       jsonResponse(res, { error: true, code: error.code, message: error.message }, status);
+    }
+  }));
+  const externalGrantProjectDir = async (sessionId) => {
+    if (typeof sessionId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) {
+      throw Object.assign(new Error("A valid session ID is required."), { statusCode: 400 });
+    }
+    const session = await loadSession(sessionId).catch((error) => {
+      if (error?.code !== "ENOENT") throw error;
+      return null;
+    });
+    const projectDir = normalizeProjectPath(session?.projectDir);
+    if (!projectDir) {
+      throw Object.assign(new Error("Session project not found."), { statusCode: 404 });
+    }
+    return projectDir;
+  };
+  routes.get("/api/permissions/external-directories", nodeRoute(async (req, res, url) => {
+    try {
+      const projectDir = await externalGrantProjectDir(url.searchParams.get("sessionId"));
+      const { listExternalDirectoryGrants } = await import("../src/core/permission/saved.js");
+      const config = await loadConfig();
+      const { fromConfig } = await import("../src/core/permission/evaluate.js");
+      const configured = [...fromConfig(config.permission), ...fromConfig(config.permissions)]
+        .filter((rule) => rule.action === "external_directory" && rule.effect === "allow")
+        .map((rule) => ({ resource: rule.resource, scope: "global" }));
+      jsonResponse(res, {
+        projectDir,
+        ...(await listExternalDirectoryGrants(projectDir)),
+        configured,
+      });
+    } catch (err) {
+      jsonResponse(res, { error: true, message: err.message }, err.statusCode || 500);
+    }
+  }));
+  routes.post("/api/permissions/external-directories", nodeRoute(async (req, res) => {
+    const body = await readBody(req);
+    const target = typeof body?.path === "string" ? body.path.trim() : "";
+    if (!path.isAbsolute(target) && !path.win32.isAbsolute(target) && !path.posix.isAbsolute(target)) {
+      jsonResponse(res, { error: true, message: "An absolute directory path is required." }, 400);
+      return;
+    }
+    try {
+      const projectDir = await externalGrantProjectDir(body?.sessionId);
+      const { appendSavedPermissions, externalDirectoryGrantRules, listExternalDirectoryGrants } = await import("../src/core/permission/saved.js");
+      const { updateRuntimeSavedPermission } = await import("../src/core/chat-runtime.js");
+      if (!path.isAbsolute(target) || /[*?\0]/.test(target) || !(await fs.stat(target).catch(() => null))?.isDirectory()) {
+        jsonResponse(res, { error: true, message: "Choose an existing absolute directory without wildcards." }, 400);
+        return;
+      }
+      const rules = externalDirectoryGrantRules(target);
+      await appendSavedPermissions(projectDir, rules);
+      for (const rule of rules) updateRuntimeSavedPermission(projectDir, rule, true);
+      jsonResponse(res, { ok: true, projectDir, ...(await listExternalDirectoryGrants(projectDir)) });
+    } catch (err) {
+      jsonResponse(res, { error: true, message: err.message }, err.statusCode || 500);
+    }
+  }));
+  routes.delete("/api/permissions/external-directories", nodeRoute(async (req, res) => {
+    const body = await readBody(req);
+    const target = typeof body?.path === "string" ? body.path.trim() : "";
+    if (!path.isAbsolute(target) && !path.win32.isAbsolute(target) && !path.posix.isAbsolute(target)) {
+      jsonResponse(res, { error: true, message: "An absolute directory path is required." }, 400);
+      return;
+    }
+    try {
+      const projectDir = await externalGrantProjectDir(body?.sessionId);
+      const { listExternalDirectoryGrants, removeSavedPermission } = await import("../src/core/permission/saved.js");
+      const { updateRuntimeSavedPermission } = await import("../src/core/chat-runtime.js");
+      const before = await listExternalDirectoryGrants(projectDir);
+      const group = before.paths.find((item) => item.path === target);
+      for (const resource of group?.resources || [target]) {
+        const rule = { action: "external_directory", resource };
+        await removeSavedPermission(projectDir, rule);
+        updateRuntimeSavedPermission(projectDir, rule, false);
+      }
+      jsonResponse(res, { ok: true, projectDir, removed: Boolean(group), ...(await listExternalDirectoryGrants(projectDir)) });
+    } catch (err) {
+      jsonResponse(res, { error: true, message: err.message }, err.statusCode || 500);
     }
   }));
   routes.get("/api/config/status", nodeRoute(async (req, res, url) => {

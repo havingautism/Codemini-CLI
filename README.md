@@ -126,7 +126,7 @@ codemini run --pipeline "Run tests, fix failures, and summarize the result"
 | --- | --- |
 | `codemini` / `codemini chat` | Start an interactive terminal session. |
 | `codemini run <task>` | Run a one-off task. |
-| `codemini run --approval auto <task>` | Run unattended with the LLM command review (low/medium risk run, high risk is refused). The default `review` mode refuses every shell command when nobody can approve. |
+| `codemini run --approval auto <task>` | Run unattended with model review for eligible operations. An operation requiring human input returns a blocker. |
 | `codemini run --harness <role> <task>` | Run with a specific harness role. |
 | `codemini run --pipeline <task>` | Run a staged workflow with artifact passing. |
 | `codemini --web` / `codemini web` | Start the local Web UI. |
@@ -159,7 +159,7 @@ When the sandbox is enabled, Codemini runs commands on the host under OS confine
 - macOS and Linux keep the configured host shell.
 - Network access is denied unless `sandbox.network` is `allow-all` or a command is approved with network access.
 - The host project is the writable workspace in `workspace-write` mode.
-- Windows needs one elevated setup: `npx @anthropic-ai/sandbox-runtime windows-install`. When the startup probe finds the sandbox unavailable, automatic workspace-write mode can select host PowerShell in Review or Auto approval mode. Read-only mode and an explicitly required sandbox require confinement.
+- Windows sandbox setup uses `npx @anthropic-ai/sandbox-runtime windows-install`. When the configured sandbox is unavailable, shell commands are blocked.
 
 When the sandbox is explicitly disabled:
 
@@ -178,7 +178,9 @@ codemini config set sandbox.enabled false
 codemini config set sandbox.backend auto
 ```
 
-Approval mode `full_access` skips model review and manual confirmation. The selected sandbox limits still apply.
+Review requests a human decision when required. Auto Review asks a model when supported and uses a human decision when the result is unavailable or uncertain. No review (`full_access` in existing configuration) keeps the active sandbox and network settings. By default, operations requiring human confirmation are blocked in No review.
+
+In **Settings → Policy**, **Allow all commands in No review mode** (`policy.no_review_allow_all_commands`, off by default) skips built-in agent shell restrictions, including the confirmation for installing dependencies. With the sandbox off, commands run with your account's permissions. **Blocked shell commands** (`policy.shell_denies`) adds one deny pattern per line in all three modes. For example, `git push *` matches pushes with or without arguments. Clearing this list preserves separate permission rules. Command matching does not isolate processes or restrict what a script can do.
 
 ### Skills, Hooks & MCP
 
@@ -381,7 +383,7 @@ codemini run --pipeline "运行测试、修复失败并总结结果"
 - macOS 与 Linux 沿用配置的宿主 shell。
 - 默认拒绝出网。只有 `sandbox.network` 设为 `allow-all`，或单条命令获批网络访问时才放行。
 - `workspace-write` 模式下，宿主项目目录是可写工作区。
-- Windows 需要一次提权安装 `npx @anthropic-ai/sandbox-runtime windows-install`。启动探测发现沙箱不可用时，自动启用的工作区可写模式可以在「审阅」或「自动」审批下选择本机 PowerShell。只读模式和显式开启的沙箱要求系统隔离。
+- Windows 可通过 `npx @anthropic-ai/sandbox-runtime windows-install` 安装沙箱。配置的沙箱不可用时，Shell 命令会被拦截。
 
 明确关闭沙箱后：
 
@@ -400,7 +402,9 @@ codemini config set sandbox.enabled false
 codemini config set sandbox.backend auto
 ```
 
-审批模式 `full_access` 跳过模型审阅和人工确认，执行仍受所选沙箱权限约束。
+「无审阅」模式（`full_access`）跳过模型审阅和人工确认，默认拦截必须人工确认的操作，保留当前沙箱和网络限制。
+
+在 **设置 → 策略** 中打开 **无审阅时允许所有命令**（`policy.no_review_allow_all_commands`，默认关闭）后，助手会跳过内置的 Shell 命令限制，包括安装依赖前的确认。关闭沙箱时，命令会以当前系统用户的权限运行。**禁止的 Shell 命令**（`policy.shell_denies`）对三种审阅模式都生效，每行一条。例如 `git push *` 会拦截不带参数和带参数的推送。清空列表会保留其他权限配置。命令匹配无法隔离进程，也无法限制脚本内部的所有操作。
 
 ### Skills、Hooks 与 MCP
 

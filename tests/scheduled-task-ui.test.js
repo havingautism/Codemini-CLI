@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createScheduledTaskForm, latestScheduledRuns, scheduledFrequencyLabel, scheduledTaskFormPayload,
+  createScheduledTaskForm, latestScheduledRuns, scheduledFrequencyLabel, scheduledTaskFormPayload, scheduledAttentionKey,
   scheduledTaskNeedsReschedule, scheduledTaskState, scheduledTaskTone, visibleScheduledRuns, visibleScheduledTasks,
 } from '../codemini-web/client/src/lib/scheduled-task-ui.js';
 import { fetchScheduledTasks } from '../codemini-web/client/src/hooks/use-api.js';
@@ -69,6 +69,39 @@ test('the editor saves approval choice and requests a new automatic title only w
   form.prompt = 'New request';
   assert.equal(Object.hasOwn(scheduledTaskFormPayload(form, task), 'name'), false);
   assert.equal(Object.hasOwn(scheduledTaskFormPayload(createScheduledTaskForm(null)), 'name'), false);
+});
+
+test('goal is opt-in, round trips all limits, and clears settings when unchecked', () => {
+  const form = createScheduledTaskForm(null);
+  assert.equal(form.goalEnabled, false);
+  assert.equal(scheduledTaskFormPayload(form).goalOptions, null);
+  Object.assign(form, { goalEnabled: true, prompt: 'Verify', criteria: '  Tests pass ', constraints: 'Read only' });
+  assert.equal(scheduledTaskFormPayload(form).goalOptions.roundLimit, 20);
+  form.roundMode = 'custom';
+  for (const value of ['', '0', '-1', '1.5', '9007199254740992']) {
+    form.customRounds = value;
+    assert.throws(() => scheduledTaskFormPayload(form), /InvalidRounds/);
+  }
+  form.customRounds = '7';
+  for (const limit of [7, null]) {
+    if (limit === null) form.roundMode = 'unlimited';
+    const task = { ...scheduledTaskFormPayload(form), mode: 'code' };
+    assert.deepEqual(task.goalOptions, { criteria: 'Tests pass', constraints: 'Read only', roundLimit: limit });
+    const edit = createScheduledTaskForm(task);
+    assert.equal(edit.mode, 'plan');
+    assert.deepEqual(scheduledTaskFormPayload(edit, task).goalOptions, task.goalOptions);
+    edit.prompt = 'x'.repeat(4001);
+    assert.throws(() => scheduledTaskFormPayload(edit, task), /TooLong/);
+    edit.goalEnabled = false;
+    assert.equal(scheduledTaskFormPayload(edit, task).goalOptions, null);
+  }
+});
+
+test('goal attention messages point to the goal card instead of ordinary prompt controls', () => {
+  assert.equal(scheduledAttentionKey('Goal round limit reached.', {}), 'scheduledGoalExhausted');
+  assert.equal(scheduledAttentionKey('This task needs your input.', {}), 'scheduledGoalInputNeeded');
+  assert.equal(scheduledAttentionKey('This task needs your input.'), 'scheduledInputNeeded');
+  assert.equal(scheduledAttentionKey('Missing test evidence', {}), 'scheduledGoalPaused');
 });
 
 test('editing a one-time task without touching its clock preserves the absolute instant', () => {

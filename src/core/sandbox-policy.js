@@ -105,12 +105,6 @@ export function resolveSandboxPolicy({
     };
   }
   const backend = selectSandboxBackend(sandboxBackendOptions(config, platform));
-  const automaticSandbox = String(config.sandbox?.enabled ?? 'auto').trim().toLowerCase() === 'auto';
-  const approvalMode = config.execution?.approval_mode || 'review';
-  if (platform === 'win32' && backend === 'none' && mode === 'workspace-write'
-      && automaticSandbox && ['auto', 'review'].includes(approvalMode)) {
-    return { enabled: false, mode: 'danger-full-access', backend, workspaceRoot, platform, hostFallback: true };
-  }
   return {
     enabled: true,
     mode,

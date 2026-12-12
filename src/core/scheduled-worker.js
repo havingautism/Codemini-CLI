@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { loadConfig } from './config-store.js';
 import { createSession, saveSession } from './session-store.js';
 import { createChatRuntime } from './chat-runtime.js';
+import { hasFollowUpEvidence } from './goal-mode.js';
 import { buildDefaultSystemPrompt } from './default-system-prompt.js';
 import { getBaseConfigDir } from './paths.js';
 import { closeSqliteDatabasesForTests } from './sqlite-database.js';
@@ -12,6 +13,26 @@ import {
   acquireScheduledWorker, bindScheduledSession, claimScheduledRun, finishScheduledRun,
   recoverScheduledRuns, releaseScheduledWorker, releaseScheduledWorkerIfIdle,
 } from './scheduled-task-store.js';
+
+async function submitScheduledGoal(runtime, task, observe) {
+  // Persist the normal goal card and all rounds before releasing the session to Web.
+  const { RuntimeBridge } = await import('../../codemini-web/lib/runtime-bridge.js');
+  const done = Promise.withResolvers();
+  const bridge = new RuntimeBridge(runtime, {
+    interactive: false,
+    onEvent(event) {
+      observe(event);
+      if (event.type === 'submit:done') done.resolve(event.result);
+    },
+  });
+  try {
+    const submission = bridge.handleSubmitMessage({ goalState: { ...task.goalOptions, objective: task.prompt } });
+    if (!submission.accepted) throw new Error(submission.message);
+    return await done.promise;
+  } finally {
+    await bridge.flushUiTranscript();
+  }
+}
 
 export async function executeScheduledRun(run, { onRuntime = () => {}, isInterrupted = () => false } = {}) {
   let runtime;
@@ -29,13 +50,8 @@ export async function executeScheduledRun(run, { onRuntime = () => {}, isInterru
     await saveSession(session);
     bindScheduledSession(run.id, session.id);
     runtime = await createChatRuntime({
-      session, config, model: config.model?.name, workspaceRoot: root,
+      session, config, model: config.model?.name, workspaceRoot: root, scheduledWorker: true,
       systemPrompt: await buildDefaultSystemPrompt(config, { workspaceRoot: root }),
-      requestToolApproval: async () => {
-        attention = 'This task needs tool approval. Open the session and continue interactively.';
-        runtime?.abort({ continueInPlace: true });
-        return false;
-      },
     });
     onRuntime(runtime);
     runtime.setRequestUserInput(async () => {
@@ -43,11 +59,29 @@ export async function executeScheduledRun(run, { onRuntime = () => {}, isInterru
       runtime.abort({ continueInPlace: true });
       return { status: 'cancelled', answers: {} };
     });
-    const result = await runtime.submitMessage({ text: run.task.prompt }, event => {
-      if (event?.type === 'checkpoint') attention = 'This task reached a checkpoint. Open the session and continue interactively.';
-    });
+    let permissionReason = '';
+    const observe = event => {
+      if (event?.permissionReason) permissionReason = event.permissionReason;
+      if (event?.type === 'checkpoint') attention ||= 'This task reached a checkpoint. Open the session and continue interactively.';
+    };
+    const result = run.task.goalOptions
+      ? await submitScheduledGoal(runtime, run.task, observe)
+      : await runtime.submitMessage({ text: run.task.prompt }, observe);
     const state = runtime.getRuntimeState();
     if (!attention && (state.pendingSpecApproval || state.pendingReflectSkill)) attention = 'This task needs approval of its draft. Open the session and review it.';
+    if (run.task.goalOptions) {
+      const goalState = result?.goalState;
+      if (isInterrupted()) finishScheduledRun(run.id, 'interrupted', 'Execution stopped before completion.');
+      else if (attention) finishScheduledRun(run.id, 'needs_attention', attention);
+      else if (goalState?.status === 'completed') finishScheduledRun(run.id, 'completed');
+      else if (goalState?.status === 'exhausted') finishScheduledRun(run.id, 'needs_attention', 'Goal round limit reached.');
+      else if (goalState?.status === 'paused') finishScheduledRun(run.id, 'needs_attention', goalState.reason || 'Goal paused.');
+      else finishScheduledRun(run.id, 'failed', goalState?.reason || result?.text || 'Goal execution failed.');
+      return;
+    }
+    if (permissionReason && (result?.type !== 'assistant' || !hasFollowUpEvidence(session.messages))) {
+      attention = permissionReason;
+    }
     finishScheduledRun(run.id, isInterrupted() ? 'interrupted' : attention ? 'needs_attention' : result?.aborted ? 'interrupted' : result?.type === 'error' ? 'failed' : 'completed', attention || (result?.type === 'error' ? result.text : result?.aborted ? 'Execution stopped before completion.' : ''));
   } catch (error) {
     finishScheduledRun(run.id, isInterrupted() ? 'interrupted' : attention ? 'needs_attention' : 'failed', attention || error?.message || String(error));

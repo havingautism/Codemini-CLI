@@ -50,11 +50,7 @@ export function getSandboxRuleBlock(config = {}, cwd = process.cwd(), platform =
     ? ' Request wider sandbox permissions with a justification only when the task explicitly requires them.'
     : '';
   if (unavailable) {
-    // Must match the shell tool: tools.js advertises it with sandbox_permissions
-    // only when approval is possible, and drops it otherwise.
-    return canAskApproval
-      ? 'The shell sandbox is unavailable. Shell commands run only on the host after the user approves: set sandbox_permissions to danger-full-access with a justification. Prefer file tools when they suffice.'
-      : 'The shell sandbox is unavailable, so there is no shell tool. Use the file tools.';
+    return 'The configured shell sandbox is unavailable. Shell commands are blocked. Use file tools when they suffice.';
   }
   const accessRule = shellContext.sandbox.mode === 'read-only'
     ? `The sandbox is read-only: inspect and verify only.${escalationHint}`
