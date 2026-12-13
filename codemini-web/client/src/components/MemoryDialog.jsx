@@ -1,24 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import DistillationSummary from './DistillationSummary.jsx';
 import {
   ArrowClockwise,
   CaretDown,
   CaretRight,
   Folder,
-  MagnifyingGlass,
+  GridFour, User, Code, ListChecks,
   Tray,
   Trash,
   WarningCircle,
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmentedControl.jsx";
-import { ResourceLibraryDialog } from "@/components/ResourceLibraryDialog.jsx";
+import { ResourceLibraryDialog, ResourceLayout, ResourceNav } from "@/components/ResourceLibraryDialog.jsx";
 import { ConfirmDialog } from "@/components/ConfirmDialog.jsx";
 import { cn } from "@/lib/utils";
 import * as api from "@/hooks/use-api";
@@ -113,7 +109,7 @@ function memoryDisplayParts(memory) {
   const summary = String(memory?.summary || "").trim();
   const content = String(memory?.content || "").trim();
   const title = summary || content || t("memory");
-  const showPreview = Boolean(content && (!summary || content !== summary));
+  const showPreview = Boolean(summary && content && content !== summary);
   return { title, preview: showPreview ? content : "" };
 }
 
@@ -147,15 +143,6 @@ function countLabel(value) {
 }
 
 function MemoryDetailPane({ memory, scope }) {
-  if (!memory) {
-    return (
-      <div className="flex h-full items-center justify-center text-[13px] text-(--text-muted)">
-        {t("noMemories")}
-      </div>
-    );
-  }
-
-  const { title } = memoryDisplayParts(memory);
   const content = String(memory.content || "").trim() || t("noPreview");
   const updatedLabel = formatMemoryTime(memory.updatedAt);
   const confidenceLabel = percentLabel(memory.confidence);
@@ -172,38 +159,17 @@ function MemoryDetailPane({ memory, scope }) {
   const isCoding = family.toLowerCase() === "coding";
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-(--border-default) px-5 py-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 truncate text-[17px] font-semibold leading-6 text-(--text-primary)">
-            {title}
-          </h3>
-          <Badge variant="outline" className="h-6 rounded-md px-2 text-[11px]">
-            {memoryKindLabel(memory.kind || "note")}
-          </Badge>
-          {family ? (
-            <Badge variant="secondary" className="h-6 rounded-md px-2 text-[11px]">
-              {memoryFamilyLabel(family)}
-            </Badge>
-          ) : null}
-          {memory.pinned ? (
-            <Badge variant="secondary" className="h-6 rounded-md px-2 text-[11px]">
-              {t("pinned")}
-            </Badge>
-          ) : null}
-        </div>
-        <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-(--text-muted)">
-          <span>{scopeLabel(scope)}</span>
-          {memory.lifecycle ? <span>{memoryLifecycleLabel(memory.lifecycle)}</span> : null}
-          {updatedLabel ? <span>{updatedLabel}</span> : null}
-          {confidenceLabel ? <span>{confidenceLabel}</span> : null}
-          {isCoding && utilityLabel ? <span>{t("memoryUtility")}: {utilityLabel}</span> : null}
-          {hitsLabel ? <span>{t("memoryHits")}: {hitsLabel}</span> : null}
-          {successLabel ? <span>{t("memoryVerified")}: {successLabel}</span> : null}
-        </div>
+    <div className="px-3 pb-4 sm:px-5 sm:pb-5">
+      <div className="flex flex-wrap gap-3 resource-caption text-(--text-muted)">
+        <span>{scopeLabel(scope)}</span>
+        {updatedLabel ? <span>{updatedLabel}</span> : null}
+        {confidenceLabel ? <span>{confidenceLabel}</span> : null}
+        {isCoding && utilityLabel ? <span>{t("memoryUtility")}: {utilityLabel}</span> : null}
+        {hitsLabel ? <span>{t("memoryHits")}: {hitsLabel}</span> : null}
+        {successLabel ? <span>{t("memoryVerified")}: {successLabel}</span> : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-smooth p-5">
-        <div className="flex flex-col gap-5 text-[13px] leading-6 text-(--text-primary)">
+      <div className="mt-3">
+        <div className="flex flex-col gap-4 text-[14px] leading-6 text-(--text-primary)">
           <pre className="codemini-resource-detail-prose whitespace-pre-wrap break-words">{content}</pre>
           {isCoding && (toolName || environmentKey) ? (
             <section className="flex flex-col gap-1 text-[12px] text-(--text-muted)">
@@ -212,12 +178,10 @@ function MemoryDetailPane({ memory, scope }) {
             </section>
           ) : null}
           {recallReason ? (
-            <section className="flex flex-col gap-1">
-              <h4 className="text-[11px] font-medium uppercase tracking-wide text-(--text-muted)">
-                {t("memoryWhyRecalled")}
-              </h4>
+            <details>
+              <summary className="cursor-pointer resource-caption text-(--text-muted)">{t("memoryWhyRecalled")}</summary>
               <p>{recallReason}</p>
-            </section>
+            </details>
           ) : null}
           {failedApproach || workingApproach ? (
             <section className="flex flex-col gap-2">
@@ -270,85 +234,41 @@ function MemoryGroupHeader({ name, count, collapsed, title, onClick }) {
   );
 }
 
-function MemoryCard({ memory, selected, deleting, onSelect, onDelete }) {
-  const pinned = !!memory.pinned;
+function MemoryCard({ memory, scope, selected, deleting, onSelect, onDelete }) {
   const { title, preview } = memoryDisplayParts(memory);
-  const updatedLabel = formatMemoryTime(memory?.updatedAt);
-
   const handleDeleteClick = (event) => {
     event.stopPropagation();
-    if (deleting) return;
-    onDelete(memory);
+    if (!deleting) onDelete(memory);
   };
-
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onSelect(memory)}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === "Enter" || event.key === " ") onSelect(memory);
-      }}
-      className={cn(
-        "flex cursor-pointer flex-col gap-2 rounded-lg border px-3 py-2.5 text-left outline-none transition-[background-color,border-color,box-shadow] ",
-        selected
-          ? "border-(--selected-edge) bg-(--selected-bg)"
-          : pinned
-            ? "border-transparent bg-primary/5"
-            : "border-transparent bg-transparent hover:bg-(--bg-hover)",
-      )}
-    >
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-left">
-          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-5 text-foreground">
-            {title}
-          </span>
-          <Badge variant="outline" className="h-5 rounded-md px-1.5 text-[11px]">
-            {memoryKindLabel(memory?.kind || "note")}
-          </Badge>
-          {memory.family ? (
-            <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-[11px]">
-              {memoryFamilyLabel(memory.family)}
-            </Badge>
-          ) : null}
-          {memory.lifecycle ? (
-            <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-[11px]">
-              {memoryLifecycleLabel(memory.lifecycle)}
-            </Badge>
-          ) : null}
-          {pinned ? (
-            <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-[11px]">
-              {t("pinned")}
-            </Badge>
-          ) : null}
-          {preview ? (
-            <span className="basis-full line-clamp-2 text-[12px] font-normal leading-5 text-(--text-muted)">
-              {preview}
-            </span>
-          ) : null}
-      </div>
-
-      {/* Footer: time + actions */}
-      <Separator />
-      <div className="flex items-center gap-0.5">
-        {updatedLabel && (
-          <span className="text-[11px] leading-4 text-muted-foreground">{updatedLabel}</span>
-        )}
-        <div className="ml-auto flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={deleting}
-            className="text-(--accent-red) hover:bg-(--accent-red-bg) hover:text-(--accent-red)"
-            onClick={handleDeleteClick}
-            aria-label={t("delete")}
-            title={t("delete")}
-          >
-            <Trash size={15} />
-          </Button>
+    <article className={cn("min-w-0 border", selected
+      ? "rounded-xl border-(--border-default) bg-(--bg-primary)"
+      : "border-transparent border-b-(--border-default)")}>
+      <div className="flex items-start gap-2 px-3 py-4 sm:px-5">
+        <div role="button" tabIndex={0} onClick={() => onSelect(memory)}
+          aria-expanded={selected}
+          onKeyDown={event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onSelect(memory);
+            }
+          }}
+          className="min-w-0 flex-1 cursor-pointer rounded-md">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="line-clamp-2 max-w-full resource-name" title={title}>{title}</span>
+            {memory.family && <Badge variant="outline">{memoryFamilyLabel(memory.family)}</Badge>}
+            {memory.pinned && <Badge variant="secondary">{t("pinned")}</Badge>}
+            {selected && <Badge variant="outline">{memoryKindLabel(memory.kind || "note")}</Badge>}
+            {selected && memory.lifecycle && <Badge variant="secondary">{memoryLifecycleLabel(memory.lifecycle)}</Badge>}
+            {selected ? <CaretDown size={14} /> : <CaretRight size={14} />}
+          </div>
+          {!selected && preview && <p className="resource-description line-clamp-2">{preview}</p>}
         </div>
+        <Button variant="ghost" size="icon-sm" disabled={deleting} className="text-(--text-muted) hover:text-(--accent-red)"
+          onClick={handleDeleteClick} aria-label={t("delete")} title={t("delete")}><Trash size={15} /></Button>
       </div>
-    </div>
+      {selected && <MemoryDetailPane memory={memory} scope={scope} />}
+    </article>
   );
 }
 
@@ -443,16 +363,6 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     return { regular: [], projectGroups };
   }, [visibleItems, scope]);
 
-  useEffect(() => {
-    if (visibleItems.length === 0) {
-      setSelectedItem(null);
-      return;
-    }
-    if (!selectedItem || !visibleItems.some((item) => memoryKey(item, scope) === memoryKey(selectedItem, scope))) {
-      setSelectedItem(visibleItems[0]);
-    }
-  }, [visibleItems, scope, selectedItem]);
-
   const toggleProjectGroup = useCallback((key) => {
     setCollapsedProjects((prev) => {
       const next = new Set(prev);
@@ -490,9 +400,10 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
     <MemoryCard
       key={memoryKey(item, scope)}
       memory={item}
+      scope={scope}
       selected={memoryKey(item, scope) === memoryKey(selectedItem, scope)}
       deleting={deletingId === memoryKey(item, scope)}
-      onSelect={setSelectedItem}
+      onSelect={next => setSelectedItem(memoryKey(next, scope) === memoryKey(selectedItem, scope) ? null : next)}
       onDelete={handleDelete}
     />
   );
@@ -505,121 +416,78 @@ export function MemoryDialog({ open, onOpenChange, projectDirs = [] }) {
         title={t("memoryManagement")}
         description={t("memoryPanelHint")}
       >
-        <div className="h-full min-h-0">
-          <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)]">
-            <div className="flex min-h-0 flex-col gap-3 border-b border-(--border-default) p-3 lg:border-b-0 lg:border-r">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  {visibleItems.length > 0 ? (
-                    <>
-                      <span className="text-[12px] text-(--text-muted)">
-                        {visibleItems.length} {t("items")}
-                      </span>
-                      {kindCounts.map(([kind, count]) => (
-                        <Badge key={kind} variant="outline" className="h-4 rounded-md px-1.5 py-0 text-[10px]">
-                          {memoryKindLabel(kind)} {count}
-                        </Badge>
-                      ))}
-                    </>
-                  ) : null}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    onClick={loadEntries}
-                    disabled={loading}
-                    size="icon-sm"
-                    title={t("refresh")}
-                    aria-label={t("refresh")}
-                  >
-                    <ArrowClockwise className={cn(loading && "animate-spin")} />
-                  </Button>
-                </div>
-              </div>
-
-              <div className="flex shrink-0 flex-col gap-2">
-                <div className="relative min-w-0 flex-1">
-                  <MagnifyingGlass
-                    size={13}
-                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-(--text-muted)"
-                  />
-                  <Input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder={t("searchMemories")}
-                    className="h-9 pl-8 text-[13px]"
-                  />
-                </div>
-                <SettingsSegmentedControl
-                  idPrefix="memory-scope"
-                  value={scope}
-                  onValueChange={setScope}
-                  options={SCOPES.map((item) => ({ value: item, label: scopeLabel(item) }))}
-                  className="w-full shrink-0 [&_button]:truncate [&_button]:text-[11px] sm:[&_button]:text-[12px]"
-                />
-                <SettingsSegmentedControl
-                  idPrefix="memory-family"
-                  value={memoryFamily}
-                  onValueChange={setMemoryFamily}
-                  options={FAMILIES.map((item) => ({ value: item, label: memoryFamilyLabel(item) }))}
-                  className="w-full shrink-0 [&_button]:truncate [&_button]:text-[11px] sm:[&_button]:text-[12px]"
-                />
-              </div>
-
-              {error ? (
-                <Alert variant="destructive">
-                  <WarningCircle />
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              ) : null}
-              <div className="min-h-[220px] flex-1 overflow-y-auto scroll-smooth pr-2 [scrollbar-gutter:stable]">
-                {loading ? (
-                  <div className="grid gap-2">
-                    <MemoryCardSkeleton />
-                    <MemoryCardSkeleton />
-                    <MemoryCardSkeleton />
-                  </div>
-                ) : visibleItems.length === 0 ? (
-                  <Empty className="rounded-lg py-10">
-                    <Tray size={28} className="mb-2 text-(--text-muted)" aria-hidden />
-                    <EmptyDescription className="text-[13px] text-(--text-primary)">
-                      {trimmedQuery || memoryFamily !== "all" ? t("noMatches") : t("noMemories")}
-                    </EmptyDescription>
-                    <EmptyDescription className="text-[11px] text-(--text-muted)">
-                      {t("noMemoriesHint")}
-                    </EmptyDescription>
-                  </Empty>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    {groupedItems.regular.map(renderCard)}
-                    {groupedItems.projectGroups.map((group) => {
-                      const collapsed = collapsedProjects.has(group.key);
-                      return (
-                        <div key={group.key} className="flex flex-col gap-1.5">
-                          <MemoryGroupHeader
-                            name={group.name}
-                            count={group.items.length}
-                            collapsed={collapsed}
-                            title={group.key}
-                            onClick={() => toggleProjectGroup(group.key)}
-                          />
-                          {!collapsed ? (
-                            <div className="ml-2 grid gap-2 border-l border-(--border-default) pl-3">
-                              {group.items.map(renderCard)}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+        <ResourceLayout
+          tabs={SCOPES.map(id => ({ id, label: scopeLabel(id) }))}
+          value={scope} onChange={next => { setSelectedItem(null); setScope(next); }}
+          query={query} onQueryChange={setQuery} placeholder={t("searchMemories")}
+          sidebar={<ResourceNav idPrefix="memory-family" value={memoryFamily} onChange={setMemoryFamily}
+            options={FAMILIES.map(id => ({
+              id, label: memoryFamilyLabel(id),
+              icon: { all: GridFour, personal: User, repo: Folder, coding: Code, procedure: ListChecks }[id],
+              count: id === "all" ? items.length : items.filter(item => item.family?.toLowerCase() === id).length,
+            }))} />}
+          footer={<>
+            <span className="mr-auto resource-caption text-(--text-muted)">{scopeLabel(scope)} · {visibleItems.length} {t("items")}</span>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>{t("close")}</Button>
+          </>}>
+          <div className="mb-4 flex items-center gap-3">
+            <h3 className="shrink-0 text-[17px] font-semibold">{memoryFamilyLabel(memoryFamily)}</h3>
+            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto resource-caption text-(--text-muted)">
+              {kindCounts.map(([kind, count]) => <span key={kind} className="whitespace-nowrap">{memoryKindLabel(kind)} {count}</span>)}
             </div>
-            <div className="hidden min-h-0 bg-(--bg-primary) lg:block">
-              <MemoryDetailPane memory={selectedItem} scope={scope} />
-            </div>
+            <Button variant="ghost" onClick={loadEntries} disabled={loading} size="icon-sm" title={t("refresh")} aria-label={t("refresh")}>
+              <ArrowClockwise className={cn(loading && "animate-spin")} />
+            </Button>
           </div>
-        </div>
+          {error ? (
+            <Alert variant="destructive">
+              <WarningCircle />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="resource-scroll" key={scope + memoryFamily}>
+            {loading ? (
+              <div className="grid gap-2">
+                <MemoryCardSkeleton />
+                <MemoryCardSkeleton />
+                <MemoryCardSkeleton />
+              </div>
+            ) : visibleItems.length === 0 ? (
+              <Empty className="rounded-lg py-10">
+                <Tray size={28} className="mb-2 text-(--text-muted)" aria-hidden />
+                <EmptyDescription className="text-[13px] text-(--text-primary)">
+                  {trimmedQuery || memoryFamily !== "all" ? t("noMatches") : t("noMemories")}
+                </EmptyDescription>
+                <EmptyDescription className="text-[11px] text-(--text-muted)">
+                  {t("noMemoriesHint")}
+                </EmptyDescription>
+              </Empty>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {groupedItems.regular.map(renderCard)}
+                {groupedItems.projectGroups.map((group) => {
+                  const collapsed = collapsedProjects.has(group.key);
+                  return (
+                    <div key={group.key} className="flex flex-col gap-1.5">
+                      <MemoryGroupHeader
+                        name={group.name}
+                        count={group.items.length}
+                        collapsed={collapsed}
+                        title={group.key}
+                        onClick={() => toggleProjectGroup(group.key)}
+                      />
+                      {!collapsed ? (
+                        <div className="ml-2 grid gap-2 border-l border-(--border-default) pl-3">
+                          {group.items.map(renderCard)}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </ResourceLayout>
       </ResourceLibraryDialog>
 
       <ConfirmDialog

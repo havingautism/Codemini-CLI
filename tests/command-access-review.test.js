@@ -55,7 +55,8 @@ test('low-risk advice cannot override explicit policy, destructive effects, or f
     const result = await reviewCommandAccess({ config, evaluate: allow, ...args,
       requestApproval: async () => { prompts++; return { approved: false }; },
     });
-    assert.equal(prompts, 1, args.command);
+    const hardDeny = Boolean(args.config) || (process.platform !== 'win32' && args.command === 'echo $(rm -r dist)');
+    assert.equal(prompts, hardDeny ? 0 : 1, args.command);
     assert.equal(result.approved, false, args.command);
   }
 });
@@ -213,6 +214,15 @@ test('model-supplied approval flags cannot authorize network in a direct tool in
   const tools = await getBuiltinTools({ workspaceRoot: process.cwd(), config: offlineSandbox });
   const name = tools.definitions.find(d => /^(run|bash|powershell)$/i.test(d.function.name)).function.name;
   await assert.rejects(tools.handlers[name]({ command: 'echo ok', network_access: true, networkAccessApproved: true }), /requires command review/);
+});
+
+test('sandboxed background readiness checks cannot reach a remote probe without approval', async (t) => {
+  const tools = getBuiltinTools({ workspaceRoot: process.cwd(), config: offlineSandbox });
+  t.after(() => tools.dispose());
+  const name = tools.definitions.find(d => /^(run|bash|powershell)$/i.test(d.function.name)).function.name;
+  const command = process.platform === 'win32' ? 'Write-Output fixture' : 'echo fixture';
+  await assert.rejects(tools.handlers[name]({ command, run_in_background: true,
+    http_probe: { url: 'http://example.invalid/ready' } }), /only local HTTP readiness probes/);
 });
 
 test('a redundant network request cannot bypass ordinary command confirmation', async (t) => {

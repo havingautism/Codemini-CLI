@@ -52,12 +52,30 @@ function latinStem(word) {
   return stem.length >= 4 && stem !== word ? stem : '';
 }
 
+// Explicit searches support single-character prefixes. For automatic recall,
+// a particle such as 会 must not bring in every fact about 会员. Use adjacent
+// pairs across segment boundaries too (ICU can split 超时 into two words).
+const TURN_STOPWORDS = new Set(('a an and are as at be by can could do does for from how i if in is it me my of on or our '
+  + 'please should so that the this to was we what when where which who why will with would you your '
+  + '怎么 如何 什么 哪个 哪里 多少 请问 帮我 是否 可以 这个 那个 我们 需要 一下 为什么').split(' '));
+const WEAK_TERMS = new Set('大小 周期 时间 位置 方式 命令 文件 目录 信息 内容 类型 名称 要求 规范 默认'.split(' '));
+
+function turnTerms(text) {
+  const terms = new Set(words(text).filter((word) => word.length > 1 && !TURN_STOPWORDS.has(word)));
+  // Avoid creating pairs across grammatical particles or punctuation.
+  for (const gram of cjkBigrams(text.replace(/[的了是在有什么吗呢和我要会用哪]/g, ' '))) {
+    if (gram.length === 2 && !TURN_STOPWORDS.has(gram)) terms.add(gram);
+  }
+  const specific = [...terms].filter((term) => !WEAK_TERMS.has(term));
+  return specific.length ? specific : terms;
+}
+
 /** Query-side: OR of quoted tokens; CJK words become bigrams, single CJK chars prefix-match. */
-export function toFtsQuery(value) {
+export function toFtsQuery(value, { turn = false } = {}) {
   const text = normalizeMemoryText(value).toLowerCase();
   if (!text) return '';
   const tokens = new Set();
-  for (const word of words(text)) {
+  for (const word of turn ? turnTerms(text) : words(text)) {
     if (CJK.test(word)) {
       const grams = cjkBigrams(word);
       for (const gram of grams) tokens.add(Array.from(gram).length === 1 ? `"${gram}"*` : `"${gram}"`);

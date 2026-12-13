@@ -118,7 +118,7 @@ function envReadRules() {
 /**
  * Baseline used when the user has not set `permission`.
  */
-export function defaultRules({ planReadOnly = false } = {}) {
+export function defaultRules({ planReadOnly = false, allowAllCommands = false } = {}) {
   const rules = [
     // Unknown tools (tool_search, skill, tasks, ...) are allowed. Later
     // last-match rules still ask/deny shell, edit, delete, webfetch, etc.
@@ -126,7 +126,7 @@ export function defaultRules({ planReadOnly = false } = {}) {
     { action: 'read', resource: '*', effect: 'allow' },
     ...envReadRules(),
     { action: 'shell', resource: '*', effect: 'ask' },
-    ...shellRules(DESTRUCTIVE_SHELL_DENIES, 'deny'),
+    ...(allowAllCommands ? [] : shellRules(DESTRUCTIVE_SHELL_DENIES, 'deny')),
     ...shellRules(READONLY_SHELL_ALLOWS_SAFE, 'allow'),
     ...shellRules(ROUTINE_SHELL_ALLOWS, 'allow'),
     { action: 'edit', resource: '*', effect: 'ask' },

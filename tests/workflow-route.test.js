@@ -78,6 +78,9 @@ test('coding prompt actively uses structured user input for material choices', (
   assert.match(prompt, /structured form/);
   assert.match(prompt, /safe reversible defaults for incidental details/);
   assert.match(prompt, /inspect first/i);
+  const headless = buildExecutionModePromptBlock('code', 'linux', 'bash', {}, { canAskUser: false });
+  assert.doesNotMatch(headless, /request_user_input/);
+  assert.match(headless, /Ask about material choices in your reply/);
 });
 
 test('run_subagent UI receives the complete task instead of a clipped label', () => {

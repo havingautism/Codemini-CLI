@@ -9,7 +9,6 @@ import {
   DisclosureLeading,
   DisclosureRowButton,
 } from "./DisclosureLeading.jsx";
-import { ModelIdentityBadge } from "./ModelIdentityBadge.jsx";
 import { UsageBadge } from "./UsageBadge.jsx";
 import { isCreatePlanCard } from "@/lib/plan-ui-state.js";
 import {
@@ -93,13 +92,12 @@ import { parseScrapbookEntryId } from "@/lib/message-context-parsers.js";
 import {
   collectFileChangePatch,
   canShowFileChangeUndo,
-  FILE_CHANGE_OVERVIEW_LIMIT,
   fileChangeCountLabel,
   fileChangeDiffOptions,
   prepareFileChangeDiff,
   resolveFileChangeSequenceAction,
   splitFileChangePath,
-  visibleFileChanges,
+  fileChangePage,
 } from "@/lib/file-change-preview.js";
 import { ROLE_BADGE_CLASS, ROLE_PILLS } from "./PlanProgress.jsx";
 import { PlanStepStatusGlyph } from "@/components/plan-step-icons.jsx";
@@ -114,6 +112,7 @@ import {
   ArrowSquareOut,
   Brain,
   CaretDown,
+  CaretLeft,
   CaretRight,
   Check,
   CheckCircle,
@@ -1138,13 +1137,13 @@ function summarizeFileChanges(changes = []) {
   };
 }
 
-function FileChangesOverviewBar({ changes, showAll, onToggleShowAll }) {
+function FileChangesOverviewBar({ changes, page, pageCount, onPageChange }) {
   const stats = summarizeFileChanges(changes);
   if (!stats.fileCount) return null;
-  const overflow = stats.fileCount > FILE_CHANGE_OVERVIEW_LIMIT;
+  const pageButton = "inline-flex size-7 items-center justify-center rounded-md text-(--text-secondary) hover:bg-(--bg-hover) disabled:opacity-35 disabled:cursor-default";
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-(--border-default) bg-(--bg-tertiary) px-3 py-2.5">
+    <div className="flex flex-wrap items-center min-h-9 gap-x-2 gap-y-1 bg-(--bg-tertiary) px-3 py-1">
       <span className="text-xs font-medium text-(--text-primary)">
         {t("fileChangesOverview").replace("{{count}}", stats.fileCount)}
       </span>
@@ -1156,14 +1155,20 @@ function FileChangesOverviewBar({ changes, showAll, onToggleShowAll }) {
           <span className="text-(--accent-red)">−{stats.totalRemoved}</span>
         )}
       </span>
-      {overflow && (
-        <button
-          type="button"
-          className="ml-auto text-xs text-(--accent-blue) hover:underline"
-          onClick={onToggleShowAll}
-        >
-          {showAll ? t("fileChangesShowLess") : t("fileChangesShowAll")}
-        </button>
+      {pageCount > 1 && (
+        <div className="ml-auto flex items-center gap-1">
+          <button type="button" className={pageButton} aria-label={t("fileChangesPrev")} title={t("fileChangesPrev")}
+            disabled={page === 1} onClick={() => onPageChange(page - 1)}>
+            <CaretLeft size={15} />
+          </button>
+          <span aria-live="polite" aria-atomic="true" className="whitespace-nowrap text-xs tabular-nums text-(--text-secondary)">
+            {page} / {pageCount}
+          </span>
+          <button type="button" className={pageButton} aria-label={t("fileChangesNext")} title={t("fileChangesNext")}
+            disabled={page === pageCount} onClick={() => onPageChange(page + 1)}>
+            <CaretRight size={15} />
+          </button>
+        </div>
       )}
     </div>
   );
@@ -1172,7 +1177,8 @@ function FileChangesOverviewBar({ changes, showAll, onToggleShowAll }) {
 function FileChangesSummary({ changes }) {
   const currentSessionId = useCurrentSessionId();
   const [openFiles, setOpenFiles] = useState(() => new Set());
-  const [showAllFiles, setShowAllFiles] = useState(false);
+  const [requestedPage, setRequestedPage] = useState(1);
+  const { page, pageCount, files } = fileChangePage(changes, requestedPage);
   const [undoing, setUndoing] = useState(() => new Set());
   const [revertedUndoKeys, setRevertedUndoKeys] = useState(() => new Set());
   const [undoErrors, setUndoErrors] = useState(() => new Map());
@@ -1236,10 +1242,11 @@ function FileChangesSummary({ changes }) {
       <div className="codemini-message-surface mt-6 overflow-hidden">
         <FileChangesOverviewBar
           changes={changes}
-          showAll={showAllFiles}
-          onToggleShowAll={() => setShowAllFiles((open) => !open)}
+          page={page}
+          pageCount={pageCount}
+          onPageChange={setRequestedPage}
         />
-        {visibleFileChanges(changes, showAllFiles).map((c) => {
+        {files.map((c) => {
           const key = c.path;
           const fileOpen = openFiles.has(key);
           const hasPreview = changeHasExpandablePreview(c);
@@ -1256,8 +1263,8 @@ function FileChangesSummary({ changes }) {
               className="codemini-disclosure border-t border-(--border-default) first:border-t-0"
             >
               <div
-                role="button"
-                tabIndex={hasPreview ? 0 : -1}
+                role={hasPreview ? "button" : undefined}
+                tabIndex={hasPreview ? 0 : undefined}
                 aria-expanded={hasPreview ? fileOpen : undefined}
                 onKeyDown={(event) => {
                   if (!hasPreview || event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
@@ -1274,27 +1281,12 @@ function FileChangesSummary({ changes }) {
                   });
                 }}
                 className={cn(
-                  "flex w-full items-center gap-2 border-0 bg-transparent px-3 py-2.5 text-left font-mono text-xs",
+                  "flex w-full items-center min-h-9 gap-2 border-0 bg-transparent px-3 py-1.5 text-left font-mono text-xs",
                   hasPreview
                     ? "cursor-pointer hover:bg-(--bg-hover)"
                     : "cursor-default",
                 )}
               >
-                {hasPreview ? (
-                  fileOpen ? (
-                    <CaretDown
-                      size={13}
-                      className="shrink-0 text-(--text-muted)"
-                    />
-                  ) : (
-                    <CaretRight
-                      size={13}
-                      className="shrink-0 text-(--text-muted)"
-                    />
-                  )
-                ) : (
-                  <span className="w-[13px] shrink-0" />
-                )}
                 <FileTypeIcon path={c.path} size="sm" />
                 <span className="flex min-w-0 flex-1 items-baseline font-mono text-xs">
                   {directory ? (
@@ -1302,9 +1294,14 @@ function FileChangesSummary({ changes }) {
                       {`\u202A${directory}\u202C`}
                     </span>
                   ) : null}
-                  <span className="shrink-0 text-(--text-primary)" title={c.path}>
+                  <span className={cn("shrink-0 truncate text-(--text-primary)", hasPreview ? "max-w-[calc(100%-18px)]" : "max-w-full")} title={c.path}>
                     {filename}
                   </span>
+                  {hasPreview && (
+                    <span className="ml-1 shrink-0 self-center text-(--text-muted)">
+                      {fileOpen ? <CaretDown size={13} /> : <CaretRight size={13} />}
+                    </span>
+                  )}
                 </span>
                 {counts.kind === "created" && (
                   <span className="shrink-0 text-[11px] text-(--accent-green)">
@@ -2127,9 +2124,8 @@ function MessageActions({
           )}
           {sourceToggle}
           {showUsage && (
-            <div className={cn("flex min-w-0 items-center justify-end gap-1", align !== "right" && "ml-auto")}>
-              <ModelIdentityBadge sdkProvider={sdkProvider} model={model} />
-              <UsageBadge usage={usage} />
+            <div className={cn("flex min-w-0 max-w-full items-center justify-end gap-1", align !== "right" && "ml-auto")}>
+              <UsageBadge usage={usage} sdkProvider={sdkProvider} model={model} compact />
             </div>
           )}
           {align === "right" && (

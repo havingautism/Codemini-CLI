@@ -40,7 +40,11 @@ test('chat prose keeps stable Windows metrics and neutral body tracking', () => 
   );
   assert.match(
     conversationStyle,
-    /\.codemini-chat-session \.msg-body\.codemini-assistant-markdown\s*\{[^}]*font-size:\s*16px;[^}]*line-height:\s*1\.85;/s,
+    /\.codemini-chat-session \.msg-body\.codemini-assistant-markdown\s*\{[^}]*font-size:\s*16px;[^}]*line-height:\s*1\.75;/s,
+  );
+  assert.match(
+    conversationStyle,
+    /@media \(max-width: 1920px\), \(max-height: 1080px\)\s*\{[^}]*\.msg-body\.codemini-assistant-markdown\s*\{[^}]*font-size:\s*15px;[^}]*line-height:\s*1\.7;/s,
   );
   assert.match(style, /font-optical-sizing:\s*auto;/);
 });

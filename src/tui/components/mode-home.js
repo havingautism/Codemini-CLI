@@ -95,11 +95,12 @@ export class ModeHome {
     const access = String(this.state.approvalMode || (this.safeMode ? 'auto' : 'full_access'));
     const accessStyle = access === 'full_access' ? color.error : access === 'review' ? color.warning : color.success;
     const sandbox = String(this.state.sandboxMode || '-');
+    const sandboxLabel = this.copy.settingValues[sandbox] || sandbox;
     const sandboxUnavailable = this.state.sandboxAvailability?.confineAvailable === false && sandbox !== 'danger-full-access';
     const meta = [
       badge(color.accent('◆'), this.state.model || this.model || '-'),
-      badge(accessStyle('●'), access.toUpperCase(), accessStyle),
-      badge(sandboxUnavailable ? color.warning('◇') : color.purple('◇'), sandboxUnavailable ? `${sandbox} · ${this.copy.sandboxUnavailableTag || 'NO SANDBOX'}` : sandbox, sandboxUnavailable ? color.warning : color.text),
+      badge(accessStyle('●'), access === 'auto' ? this.copy.approvalAutoReview : this.copy.settingValues[access] || access, accessStyle),
+      badge(sandboxUnavailable ? color.warning('◇') : color.purple('◇'), sandboxUnavailable ? `${sandboxLabel} · ${this.copy.sandboxUnavailableTag || 'NO SANDBOX'}` : sandboxLabel, sandboxUnavailable ? color.warning : color.text),
       badge(color.cyan('›'), this.state.shell || '-')
     ].join('  ');
     const workspace = String(this.locationPath || this.state.workspaceRoot || process.cwd());

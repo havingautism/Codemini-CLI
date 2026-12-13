@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -206,7 +207,7 @@ test('workspace-write crew workers can commit via parent git dirs only', () => {
   );
 });
 
-test('readonly sandbox roots expose global skills but not sessions or writes', () => {
+test('readonly sandbox roots expose global skills; app data dirs are writable', () => {
   const previous = process.env.CODEMINI_GLOBAL_DIR;
   const globalDir = path.resolve('/opt/codemini-readonly-skills-global');
   process.env.CODEMINI_GLOBAL_DIR = globalDir;
@@ -216,7 +217,44 @@ test('readonly sandbox roots expose global skills but not sessions or writes', (
     const roots = readonlySandboxRoots(policy);
     assert.deepEqual(roots, [getSkillsDir()]);
     assert.equal(roots.includes(getSessionsDir()), false);
-    assert.equal(writableRootsForMode(policy).includes(getSkillsDir()), false);
+
+    // Global app data stays outside the workspace on every platform, so the
+    // sessions and uploads dirs are writable roots.
+    const realOrResolved = (target) => {
+      try {
+        return fs.realpathSync(target);
+      } catch {
+        return target;
+      }
+    };
+    const writable = writableRootsForMode(policy);
+    for (const dir of [
+      getSessionsDir(),
+      path.join(globalDir, 'web-ui-uploads'),
+    ]) {
+      assert.ok(writable.includes(realOrResolved(dir)), `${dir} should be writable`);
+    }
+    assert.equal(writable.includes(getSkillsDir()), false);
+    assert.equal(
+      assertSandboxWriteAllowed(path.join(getSessionsDir(), 'session.json'), {
+        enabled: true,
+        mode: 'workspace-write',
+        workspaceRoot: ws,
+        platform: 'darwin',
+      }),
+      null,
+    );
+    // The memory dir stays out of the writable roots.
+    assert.equal(writable.includes(realOrResolved(path.join(globalDir, 'memory'))), false);
+    assert.match(
+      String(assertSandboxWriteAllowed(path.join(globalDir, 'memory', 'memory.db'), {
+        enabled: true,
+        mode: 'workspace-write',
+        workspaceRoot: ws,
+        platform: 'darwin',
+      }) || ''),
+      /sandbox: file access denied/,
+    );
     assert.match(
       String(assertSandboxWriteAllowed(path.join(getSkillsDir(), 'demo', 'SKILL.md'), {
         enabled: true,

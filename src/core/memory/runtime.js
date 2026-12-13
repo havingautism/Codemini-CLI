@@ -9,6 +9,7 @@ import { buildCoreSnapshot, planSnapshotRefresh, scopeLabel } from './core-snaps
 import { buildExtractionMessages, buildReconcileMessages, buildReflectionMessages, toAdmissionCandidates, toDisputes } from './prompts.js';
 import { contentHash } from './text.js';
 import { redactSecretValues } from '../memory-policy.js';
+import { expandMemoryQuery } from '../memory-query-expansion.js';
 import { classifyScope, placeUserScoped } from './admission.js';
 
 /**
@@ -79,9 +80,6 @@ export function refreshSqliteCoreSnapshot({ config, workspaceRoot, frozen }) {
   return { ...plan, text: rebuilt.text, frozen: rebuilt.frozen };
 }
 
-const RECALL_STOPWORDS = new Set(('a an and are as at be by can could do does for from how i if in is it me my of on or our '
-  + 'please should so that the this to was we what when where which who why will with would you your').split(' '));
-
 /**
  * Per-turn recall (sqlite engine): BM25 over L1 facts for the user's message,
  * through the access layer (latest grants/tombstones), into the volatile user
@@ -91,15 +89,16 @@ const RECALL_STOPWORDS = new Set(('a an and are as at be by can could do does fo
  */
 export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
   if (config?.memory?.retrieval?.enabled === false) return null;
-  const words = String(query || '').toLowerCase().split(/[^\p{L}\p{N}_:.-]+/u)
-    .filter((word) => word && !RECALL_STOPWORDS.has(word) && (word.length > 1 || /\p{Script=Han}/u.test(word)));
-  if (!words.length) return null;
+  const text = String(query || '').trim();
+  if (!text) return null;
   const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
   if (!engine) return null;
   const k = Math.max(1, Math.min(10, Number(config?.memory?.retrieval?.turn_top_k || 5)));
   const maxChars = Math.max(320, Number(config?.memory?.retrieval?.max_tokens || 1000) * 4);
   const skip = new Set((frozen?.facts || []).map((fact) => fact.factId || fact.id));
-  const hits = engine.access.search(words.join(' '), { k: k + skip.size, layers: ['L1'] })
+  const aliases = config?.memory?.retrieval?.query_expansion === false
+    ? '' : expandMemoryQuery(text, { aliasesOnly: true });
+  const hits = engine.access.search(aliases ? `${text} ${aliases}` : text, { k: k + skip.size, layers: ['L1'], turn: true })
     .filter((hit) => !skip.has(hit.factId));
   if (!hits.length) return null;
   const top = Number(hits[0].score) || 0;
@@ -110,7 +109,7 @@ export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
     if (top > 0 && Number(hit.score) < top * 0.35) break;
     const flag = hit.disputed ? `[DISPUTED: ${hit.disputeNote || 'contradicted by repo files'}] ` : '';
     const line = `- [${hit.factId}] ${scopeLabel(hit)}${flag}${String(hit.content).replace(/\s+/g, ' ').trim()}`;
-    if (used + line.length > maxChars) break;
+    if (used + line.length > maxChars) continue;
     lines.push(line);
     retrieved.push({
       id: hit.factId,
@@ -283,10 +282,10 @@ function llmCaller(config, complete) {
       sdkProvider: config?.sdk?.provider,
       baseUrl: config?.gateway?.base_url,
       apiKey: config?.gateway?.api_key,
+      timeoutMs: 30000,
       ...resolveAuxiliaryModel(config),
       messages,
       temperature: 0,
-      timeoutMs: 30000,
       ...(maxTokens ? { maxTokens } : {})
     });
     const { parseModelJsonObject } = await import('../model-json.js');

@@ -1,12 +1,20 @@
 # Scheduled tasks
 
-The Web sidebar's **Scheduled tasks / 定时任务** page manages durable tasks and their latest 100 run records. Each run creates a fresh session with a fixed prompt, project directory, and daily (`normal`) or coding (`plan`) mode. It uses the configured provider/model and the normal Soul, project, skills, memory, and permission machinery. Task mode does not update the user's global execution-mode preference.
+The Web sidebar's **Scheduled tasks / 定时任务** page manages durable tasks and their latest 100 run records. Each run creates a fresh session with a fixed prompt, project directory, and daily (`normal`) or coding (`code`, also accepts `plan`) mode. It uses the configured provider/model and the normal Soul, project, skills, memory, and permission machinery. Task mode does not update the user's global execution-mode preference.
+
+## Optional Goal execution
+
+Check **Enable Goal / 启用 Goal** to use the prompt as the objective. You can also specify acceptance criteria, constraints and a round limit. Each scheduled trigger and **Run now** starts a new goal with its own session and budget. The default is 20 rounds. Unlimited removes the round cap, while stalls, blockers, errors and successful verification still stop the loop. A long run can delay other tasks on the same worker.
+
+The editor sends `goalOptions` with `criteria`, `constraints` and `roundLimit` (a positive integer or `null` for unlimited). The objective allows 4000 characters and each optional text field allows 2000. Setting `goalOptions` to `null` disables Goal. Omitting it on an update preserves the saved choice. Existing tasks run as ordinary prompts.
+
+Only a verified goal counts as completed. Paused and exhausted goals appear under **Needs attention / 待处理**. Open the run's chat to inspect the goal card and resume manually. The next scheduled trigger always starts fresh. Failed goals appear as failed runs.
 
 ## Scheduling and background lifecycle
 
 - Supports one-time timestamps, whole-minute intervals, daily times, and selected weekdays. Daily/weekly schedules store an explicit IANA timezone; one-time timestamps store an absolute instant.
 - Daily/weekly schedules follow local wall-clock time. Missing times during a daylight-saving transition are skipped. A claimed local date is excluded from the next occurrence, so a repeated DST hour does not cause a second run that day.
-- Tasks and run snapshots live in the global SQLite database (schema 22). Creation, edits, pause/resume, and due-run claims are transactional. Queued runs keep the task definition, including approval mode, they were created with.
+- Tasks and run snapshots live in the global SQLite database (schema 23). Creation, edits, pause/resume, and due-run claims are transactional. Queued runs keep the task definition, including approval mode and Goal settings, they were created with.
 - A detached, hidden Node process runs tasks independently of the browser and Web server. Creating/enabling a task, requesting a manual run, opening Web with pending work, or `codemini schedule start` starts it. No new package or OS service is installed.
 - A SQLite lease elects one worker per global data directory. It renews every 10 seconds with a 90-second lease. Each task has at most one queued/running execution; the worker executes runs serially. Idle release and pending-work checks share one transaction to avoid losing a just-queued run.
 - Closing the browser or Web server does not stop this worker. The computer must remain awake/on and have access to the configured provider. After reboot, open Web or run `codemini schedule start`; automatic OS-login startup is not installed.

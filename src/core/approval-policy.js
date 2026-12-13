@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isShellToolName } from './shell-tool-name.js';
+import { parsePatchText } from './patch-parser.js';
 
 /**
  * Whether the workspace looks like a git repo (.git file or directory).
@@ -103,11 +104,8 @@ export function getFileMutationPaths(toolName, args = {}) {
   const name = String(toolName || '').trim();
   if (!FILE_MUTATION_TOOLS.has(name)) return [];
   if (name === 'apply_patch') {
-    const patchText = String(args?.patch_text || '');
-    return [
-      ...patchText.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm),
-      ...patchText.matchAll(/^\*\*\* Move to: (.+)$/gm)
-    ].map((match) => String(match[1] || '').trim()).filter(Boolean);
+    return parsePatchText(args.patch_text ?? args.input)
+      .flatMap((item) => [item.path, item.movePath]).filter(Boolean);
   }
   if (name === 'delete') {
     return [args?.path || args?.file || args?.file_path || args?.target];

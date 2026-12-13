@@ -423,3 +423,26 @@ test('title task coordinator disposal waits for an in-progress save and suppress
   assert.deepEqual(events, []);
   assert.equal(coordinator.schedule({ session: { id: 's2' } }), null);
 });
+
+test('manual title generation asks for different wording without changing automatic titles', () => {
+  const input = { userText: '设计一个日历', assistantText: '完成了周视图' };
+  const previousTitle = '📅 日历设计';
+  const automatic = buildSessionTitleMessages(input);
+  const manual = buildSessionTitleMessages({ ...input, previousTitle });
+  assert.match(manual[0].content, /different wording/);
+  assert.ok(manual.at(-1).content.includes(previousTitle));
+  assert.ok(manual.at(-1).content.endsWith(automatic.at(-1).content));
+  assert.doesNotMatch(automatic.at(-1).content, /Previous title/);
+});
+
+test('manual title generation passes the previous title and rolls back a failed save', async () => {
+  const session = { id: 's', title: '📅 日历设计' };
+  let request;
+  const coordinator = createSessionTitleTaskCoordinator({
+    generateTitle: async input => { request = input; return '📅 周视图布局'; },
+    save: async () => { throw new Error('disk full'); },
+  });
+  assert.equal(await coordinator.schedule({ session, previousTitle: session.title }), null);
+  assert.equal(request.previousTitle, '📅 日历设计');
+  assert.equal(session.title, '📅 日历设计');
+});

@@ -163,7 +163,7 @@ test('scheduled work survives Web shutdown, isolates modes and stops for user in
   if (approvalWorker.pid) workerPids.add(approvalWorker.pid);
   const approvalRun = await until(() => listScheduledRuns(approvalTask.id).find(run => !['queued', 'running'].includes(run.status)), 'Task hung on approval');
   assert.equal(approvalRun.status, 'needs_attention', approvalRun.error);
-  assert.match(approvalRun.error, /tool approval/);
+  assert.match(approvalRun.error, /tool approval|blocked (?:command|by dangerous command pattern)/);
   assert.equal(await fs.readFile(path.join(project, 'approval-marker.txt'), 'utf8'), 'must be preserved');
   await until(() => !scheduledWorkerStatus().running, 'Idle worker did not exit');
 });

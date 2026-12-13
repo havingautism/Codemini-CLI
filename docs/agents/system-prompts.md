@@ -20,6 +20,25 @@ project overview is retained in history; later turns can add refreshed matches.
 Forks inherit the parent system text and tool definitions. Subagents assemble
 their own shell prompt and carry the scoped task separately.
 
+## Project rules
+
+By default Codemini injects both `AGENTS.md` and `CLAUDE.md` from the session's
+workspace before the first model request. Lowercase filenames and `Claude.md`
+are accepted; canonical filenames win over aliases. Existing
+`.agents/AGENTS.md`, `.agents/agents.md`, and `.codemini/AGENTS.md` are fallbacks
+for the AGENTS slot in that same workspace. The loader does not search parent
+directories or resolve project rules outside the workspace. Directory-specific
+rules can still be attached to file reads by the existing nested loader.
+
+Project instruction bodies share the `context.project_instructions_max_chars`
+budget (12,000 by default). Prefer AGENTS.md if the project files conflict;
+neither can grant permissions or change sandbox and approval policy. Edit the
+files to update the instructions on the next turn.
+
+To opt out, use Web Settings > Context > Load project instructions automatically,
+or run `codemini config set context.project_instructions_enabled false`.
+The existing switch also controls user-level and nested instruction loading.
+
 `prompt-request-audit.js` compares normalized request sections and identifies
 local changes. A deferred tool activation changes the tool list. Provider cache
 use is reported separately by `model-usage.js`, which distinguishes missing cache

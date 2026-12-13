@@ -261,8 +261,8 @@ async function setSkillEnabledConfig(name, enabled) {
 }
 
 export async function listSkillEntries({ scope = 'all', cwd = process.cwd() } = {}) {
-  const commands = await loadCommandsAndSkills(cwd);
   const config = await loadConfig();
+  const commands = await loadCommandsAndSkills(cwd, config);
   const entries = [];
   for (const command of commands.values()) {
     if (command.metadata?.type !== 'skill') continue;
@@ -296,7 +296,7 @@ export async function listSkillEntries({ scope = 'all', cwd = process.cwd() } = 
         ? config.skills.enabled[command.name] !== false
         : command.metadata?.enabled !== false,
       appliesToCurrentMode: skillAppliesToExecutionMode(
-        config.skills?.contexts?.[command.name],
+        config.skills?.contexts?.[command.name] ?? (itemScope === 'builtin' ? ['coding'] : undefined),
         config.execution?.mode,
       )
     });

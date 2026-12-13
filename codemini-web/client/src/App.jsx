@@ -807,7 +807,8 @@ function Shell() {
               <RuntimeActivityStrip
                 activities={state.runtimeActivities}
               />
-              {state.runtimeState?.scheduledAttention && !state.busy && (
+              {state.runtimeState?.scheduledAttention && !state.busy &&
+                !state.messages.some(message => ['paused', 'exhausted'].includes(message.goalState?.status)) && (
                 <div role="status" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-(--bg-secondary) px-4 py-3 text-[13px]">
                   <div className="min-w-0 flex-1 basis-48">
                     <p className="font-medium text-(--text-primary)">{t('scheduledPausedForYou')}</p>
@@ -997,6 +998,7 @@ function Shell() {
             open={state.configOpen}
             onOpenChange={actions.setConfigOpen}
             status={state.configStatus}
+            sessionId={currentId || ""}
             sandboxAvailability={rs.sandboxAvailability}
             sandboxMode={rs.sandboxMode}
             reasoningSyncKey={reasoningSyncKey}

@@ -237,8 +237,13 @@ function SessionTitle({ session, className }) {
 }
 
 function SessionActions({ session, regenerating, onRegenerate, onDelete, triggerClassName }) {
+  const [open, setOpen] = useState(false);
+  const [feedback, setFeedback] = useState("");
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={(next) => {
+      setOpen(next);
+      setFeedback("");
+    }}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -261,11 +266,18 @@ function SessionActions({ session, regenerating, onRegenerate, onDelete, trigger
           type="button"
           disabled={regenerating}
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary) disabled:cursor-wait disabled:opacity-60"
-          onClick={() => onRegenerate?.(session.id)}
+          onClick={async () => {
+            setFeedback("");
+            const result = await onRegenerate?.(session.id);
+            if (!result?.title || result.error) setFeedback(t("titleRetryFailed"));
+            else if (result.unchanged || result.title === session.title) setFeedback(t("titleUnchanged"));
+            else setOpen(false);
+          }}
         >
           {regenerating ? <Spinner className="size-3.5" /> : <ArrowClockwise size={14} />}
           <span>{t("regenerateSessionTitle")}</span>
         </button>
+        {feedback && <p role="status" className="px-2.5 py-1 text-xs text-(--text-muted)">{feedback}</p>}
         <button
           type="button"
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--accent-red) hover:bg-(--accent-red-bg)"

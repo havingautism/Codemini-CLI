@@ -4,6 +4,8 @@ import { resolveAuxiliaryModel } from './model-settings.js';
 import { createChatCompletion } from './provider/index.js';
 import { parseModelJsonObject } from './model-json.js';
 import { getReplyLanguageName } from './reply-language.js';
+import { redactReviewText } from './permission/privacy.js';
+import { isShellToolName } from './shell-tool-name.js';
 import { DEFAULT_GOAL_ROUND_LIMIT, isGoalRoundLimit } from './goal-rounds.js';
 
 const MAX_STALLS = 3;
@@ -112,6 +114,34 @@ export function controlGoalState(sessionId, action, id) {
   return result.changes ? publicGoalState({ ...current, status: 'cleared', reason: '' }) : null;
 }
 
+// A sibling call in the same model response cannot have reacted to a denial.
+// Count only subsequent work, never bookkeeping or a previous round's success.
+export function hasFollowUpEvidence(messages, previousBlock = false) {
+  let blocked = previousBlock;
+  let laterResponse = previousBlock;
+  let recovered = false;
+  const calls = new Map();
+  for (const message of messages) {
+    if (message.model_hidden === true) continue;
+    if (message.role === 'assistant') {
+      laterResponse = blocked;
+      for (const call of message.tool_calls || []) calls.set(call.id, call.function?.name);
+    }
+    if (message.role !== 'tool') continue;
+    if (message.tool_status === 'blocked' || message.tool_permission?.reason === 'sandbox_boundary') {
+      blocked = true;
+      laterResponse = recovered = false;
+      continue;
+    }
+    const name = calls.get(message.tool_call_id);
+    if (laterResponse && name && message.tool_status === 'done' && message.tool_permission?.executed !== false
+        && !['tasks', 'update_plan', 'create_plan', 'tool_search', 'save_memory', 'skill'].includes(name)) {
+      recovered = true;
+    }
+  }
+  return recovered;
+}
+
 function collectMachineEvidence(messages, startIndex) {
   const calls = new Map();
   const evidence = [];
@@ -120,10 +150,11 @@ function collectMachineEvidence(messages, startIndex) {
     for (const call of message.tool_calls || []) calls.set(call.id, call.function);
     if (message.role !== 'tool' || !calls.has(message.tool_call_id)) continue;
     const call = calls.get(message.tool_call_id);
-    const output = String(message.content || '');
+    const output = redactReviewText(message.content);
     evidence.push({
       tool: call.name,
-      input: String(call.arguments || '').slice(0, 450),
+      ...(message.tool_permission?.executed !== false && !isShellToolName(call.name)
+        ? { input: redactReviewText(call.arguments).slice(0, 450) } : {}),
       status: message.tool_status,
       output: output.length > 1600 ? `${output.slice(0, 600)}\n[truncated]\n${output.slice(-1000)}` : output,
       ...(message.tool_file_change?.path ? { changedPath: message.tool_file_change.path } : {})
@@ -132,11 +163,12 @@ function collectMachineEvidence(messages, startIndex) {
   return evidence.slice(-12);
 }
 
-async function judgeGoalState(goalState, report, config, signal) {
+async function judgeGoalState(goalState, report, config, signal, permissionReason) {
   const result = await createChatCompletion({
     sdkProvider: config.sdk?.provider,
     baseUrl: config.gateway?.base_url,
     apiKey: config.gateway?.api_key,
+    timeoutMs: Math.min(config.gateway?.timeout_ms || 30000, 30000),
     ...resolveAuxiliaryModel(config),
     tools: [],
     messages: [
@@ -148,14 +180,13 @@ async function judgeGoalState(goalState, report, config, signal) {
         role: 'user',
         content: JSON.stringify({
           objective: goalState.objective, criteria: goalState.criteria || goalState.objective, constraints: goalState.constraints,
-          machineEvidence: goalState.evidence, agentReport: String(report || '').slice(-3000)
+          machineEvidence: goalState.evidence, permissionReason, agentReport: String(report || '').slice(-3000)
         })
       }
     ],
     temperature: 0,
     maxTokens: 1024,
     maxRetries: 0,
-    timeoutMs: Math.min(config.gateway?.timeout_ms || 30000, 30000),
     signal
   });
   const verdict = parseModelJsonObject(result?.text);
@@ -196,17 +227,28 @@ export async function runGoalState({ session, goalState, config, signal, execute
       const fingerprint = createHash('sha256').update(JSON.stringify(recentEvidence)).digest('hex');
       const stalls = !recentEvidence.length || fingerprint === goalState.fingerprint ? goalState.stalls + 1 : 0;
       const evidence = [...goalState.evidence, ...recentEvidence].slice(-18);
-      const recorded = changeGoalState(sessionId, goalState, { evidence, fingerprint, stalls });
+      const reason = result.permissionReason || goalState.permissionBlock || '';
+      const recovered = reason && hasFollowUpEvidence(session.messages.slice(startIndex),
+        Boolean(goalState.permissionBlock && !result.permissionReason));
+      const permissionBlock = recovered ? '' : reason;
+      const recorded = changeGoalState(sessionId, goalState, { evidence, fingerprint, stalls, permissionBlock });
       if (!recorded) return finish('paused', '');
       goalState = recorded;
-      const verdict = await judgeGoalState(goalState, result.text, config, signal);
+      const verdict = await judgeGoalState(goalState, result.text, config, signal, reason);
       if (signal.aborted) return finish('paused', 'Stopped by the user.');
-      if (!verdict) return finish('paused', 'The acceptance check returned no usable result.');
+      if (!verdict) return finish('paused', permissionBlock || 'The acceptance check returned no usable result.');
+      if (permissionBlock && verdict.verdict === 'done') return finish('paused', permissionBlock);
       if (verdict.verdict === 'done' && evidence.some((item) => item.status === 'done')) {
         return finish('completed', verdict.reason);
       }
+      if (verdict.verdict === 'blocked' || (verdict.verdict === 'unreachable' && permissionBlock)) {
+        return finish('paused', permissionBlock || verdict.reason);
+      }
       if (verdict.verdict === 'unreachable') return finish('failed', verdict.reason);
-      if (verdict.verdict === 'blocked') return finish('paused', verdict.reason);
+      if (permissionBlock && (stalls >= MAX_STALLS
+        || (goalState.iterationLimit !== null && goalState.iteration >= goalState.iterationLimit))) {
+        return finish('paused', permissionBlock);
+      }
       if (goalState.iterationLimit !== null && goalState.iteration >= goalState.iterationLimit) return finish('exhausted', verdict.reason);
       if (stalls >= MAX_STALLS) return finish('paused', `No new machine evidence. ${verdict.reason}`);
       const updated = changeGoalState(sessionId, goalState, { reason: verdict.reason });
@@ -216,6 +258,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
     }
   } catch (error) {
     if (signal.aborted) return finish('paused', 'Stopped by the user.');
+    if (goalState.permissionBlock) return finish('paused', goalState.permissionBlock);
     return finish('failed', `Goal execution or acceptance check failed. ${error?.message || 'Unknown error'}`);
   }
 }

@@ -3,10 +3,25 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getGlobalDatabase, transaction } from './sqlite-database.js';
 import { normalizeTaskSchedule, nextTaskTime } from './task-schedule.js';
+import { DEFAULT_GOAL_ROUND_LIMIT, isGoalRoundLimit } from './goal-rounds.js';
+
+function normalizeGoalOptions(options, prompt) {
+  if (options == null) return null;
+  const { criteria = '', constraints = '', roundLimit = DEFAULT_GOAL_ROUND_LIMIT } = options;
+  if (typeof options !== 'object' || Array.isArray(options) ||
+      typeof criteria !== 'string' || typeof constraints !== 'string' || !isGoalRoundLimit(roundLimit)) {
+    throw new Error('Invalid goal settings. Use a positive integer or null for the round limit.');
+  }
+  if (prompt.length > 4000 || criteria.trim().length > 2000 || constraints.trim().length > 2000) {
+    throw new Error('Goal text exceeds 4000 characters or criteria or constraints exceed 2000 characters.');
+  }
+  return { criteria: criteria.trim(), constraints: constraints.trim(), roundLimit };
+}
 
 const iso = now => new Date(now).toISOString();
 const active = "status IN ('queued', 'running')";
 const taskFromRow = row => row ? ({ id: row.id, name: row.name, prompt: row.prompt, projectDir: row.project_dir,
+  goalOptions: row.goal_options_json ? JSON.parse(row.goal_options_json) : null,
   mode: row.mode, approvalMode: row.approval_mode || '', schedule: JSON.parse(row.schedule_json), enabled: Boolean(row.enabled), nextRunAt: row.next_run_at,
   createdAt: row.created_at, updatedAt: row.updated_at }) : null;
 const runFromRow = row => row ? ({ id: row.id, taskId: row.task_id, scheduledFor: row.scheduled_for,
@@ -47,6 +62,7 @@ export function saveScheduledTask(input, id = '', now = Date.now()) {
     const name = String(merged.name || '').trim();
     const prompt = String(merged.prompt || '').trim();
     if (!name || name.length > 120 || !prompt || prompt.length > 50000) throw new Error('A name (1–120 characters) and prompt (1–50000 characters) are required.');
+    const goalOptions = normalizeGoalOptions(merged.goalOptions, prompt);
     merged.mode = normalizeExecutionMode(merged.mode);
     if (!['normal', 'code'].includes(merged.mode)) throw new Error('Choose daily or coding mode.');
     const approvalMode = merged.approvalMode ?? 'auto';
@@ -59,10 +75,12 @@ export function saveScheduledTask(input, id = '', now = Date.now()) {
     if (enabled && changed && schedule.type === 'once' && Date.parse(schedule.at) <= now) throw new Error('Choose a future time for this one-time task.');
     const nextRunAt = enabled ? (changed ? nextTaskTime(schedule, now) : previous.nextRunAt) : null;
     const taskId = id || randomUUID();
-    db.prepare(`INSERT INTO scheduled_tasks (id, name, prompt, project_dir, mode, schedule_json, enabled, next_run_at, created_at, updated_at, approval_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO scheduled_tasks (id, name, prompt, project_dir, mode, schedule_json, enabled, next_run_at, created_at, updated_at, approval_mode, goal_options_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name, prompt=excluded.prompt, project_dir=excluded.project_dir,
-      mode=excluded.mode, approval_mode=excluded.approval_mode, schedule_json=excluded.schedule_json, enabled=excluded.enabled, next_run_at=excluded.next_run_at, updated_at=excluded.updated_at`)
-      .run(taskId, name, prompt, path.resolve(merged.projectDir), merged.mode, JSON.stringify(schedule), Number(enabled), nextRunAt, previous?.createdAt || iso(now), iso(now), approvalMode);
+      mode=excluded.mode, approval_mode=excluded.approval_mode, goal_options_json=excluded.goal_options_json,
+      schedule_json=excluded.schedule_json, enabled=excluded.enabled, next_run_at=excluded.next_run_at, updated_at=excluded.updated_at`)
+      .run(taskId, name, prompt, path.resolve(merged.projectDir), merged.mode, JSON.stringify(schedule), Number(enabled), nextRunAt, previous?.createdAt || iso(now), iso(now), approvalMode,
+        goalOptions ? JSON.stringify(goalOptions) : null);
     return getScheduledTask(taskId);
   });
 }

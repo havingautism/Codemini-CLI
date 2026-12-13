@@ -132,10 +132,13 @@ test("light input and settings chrome use overlay tokens instead of one-off gray
   );
 });
 
-test("light streaming caret uses ink instead of mercury glow", async () => {
+test("Streamdown owns the streaming caret and its animation adds no glow", async () => {
   const css = await fs.readFile("codemini-web/client/style.css", "utf8");
-  assert.match(
-    css,
-    /:root:not\(\[data-theme="dark"\]\) \.streaming-cursor::after \{[\s\S]*?background: var\(--text-primary\);[\s\S]*?box-shadow: none;/,
-  );
+  const renderer = await fs.readFile("codemini-web/client/src/components/StreamdownRenderer.jsx", "utf8");
+  assert.match(renderer, /caret=\{streaming \? 'block' : undefined\}/);
+  assert.doesNotMatch(css, /\.streaming-cursor::after/);
+  const caret = css.match(/\.streaming-motion[^{}]*:not\(\[data-sd-caret-hidden\]\)::after\s*\{([^}]*)\}/);
+  assert.ok(caret);
+  assert.match(caret[1], /animation:\s*streaming-caret-in/);
+  assert.doesNotMatch(caret[1], /(?:box-shadow|text-shadow|drop-shadow)/);
 });

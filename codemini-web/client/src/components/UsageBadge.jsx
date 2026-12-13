@@ -1,3 +1,7 @@
+import { ContextPanel } from "./ModelIdentityBadge.jsx";
+import { useApp } from "@/context/app-context.jsx";
+import { getContextUsage, getMessageModelIdentity, getModelLogo } from "@/lib/message-model-identity.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Tooltip,
   TooltipContent,
@@ -18,6 +22,10 @@ function formatUsageNumber(value) {
   if (number >= 1000)
     return `${(number / 1000).toFixed(number >= 10_000 ? 0 : 1)}k`;
   return String(Math.round(number));
+}
+
+function formatCacheRate(rate) {
+  return `${(rate * 100).toFixed(1).replace(/\.0$/, "")}%`;
 }
 
 function formatGrouped(value) {
@@ -99,7 +107,7 @@ function UsagePanel({ model }) {
   const showGeneratingSegment = timing && timing.generatingMs > 0 && generatingPct > 0;
 
   return (
-    <div className="flex w-[280px] flex-col gap-3 text-left text-[11px] leading-5">
+    <div className="flex w-[280px] max-w-full flex-col gap-3 text-left text-[11px] leading-5">
       <section className="flex flex-col gap-2">
         <h3 className="text-[12px] font-semibold text-(--text-primary)">{t("usagePanelTitle")}</h3>
         <SegmentBar segments={tokenSegments} />
@@ -115,7 +123,7 @@ function UsagePanel({ model }) {
           <MetricRow label={t("usageInput")} value={`${formatGrouped(tokens.input)} ${t("usageTokens")}`} />
           <MetricRow label={t("usageOutput")} value={`${formatGrouped(tokens.output)} ${t("usageTokens")}`} />
           <MetricRow
-            label={t("usageCacheRead")}
+            label={tokens.cacheHitRate != null ? `${t("usageCacheRead")} (${formatCacheRate(tokens.cacheHitRate)})` : t("usageCacheRead")}
             value={tokens.cacheUsageStatus === "reported"
               ? `${formatGrouped(tokens.cached)} ${t("usageTokens")}`
               : t("usageNotReported")}
@@ -179,8 +187,56 @@ function UsagePanel({ model }) {
   );
 }
 
-export function UsageBadge({ usage, className = "" }) {
+function CurrentContext() {
+  const { state } = useApp();
+  return <ContextPanel context={getContextUsage(state.runtimeState)} />;
+}
+
+export function UsageBadge({ usage, sdkProvider, model, compact = false, className = "" }) {
   const summary = getUsageSummary(usage);
+  if (compact) {
+    const identity = getMessageModelIdentity({ sdkProvider, model });
+    const logo = identity?.modelLogo || getModelLogo(model) || identity?.logo;
+    const tokens = summary?.model.tokens;
+    if (!summary && !model) return null;
+    const panel = (
+      <div className="flex w-[280px] max-w-full flex-col gap-3 text-[11px] leading-5">
+        {model && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--border-default) pb-2 text-[11px]">
+            {sdkProvider && (
+              <span className="inline-flex items-center gap-1 text-(--text-muted)">
+                {identity && <img src={identity.logo} alt="" className="size-[13px]" />}
+                {identity?.sdkLabel || sdkProvider}
+              </span>
+            )}
+            <span className="inline-flex min-w-0 items-center gap-1 break-all font-medium text-(--text-primary)">
+              {logo && <img src={logo} alt="" className="size-[13px] shrink-0" />}
+              {model}
+            </span>
+          </div>
+        )}
+        <CurrentContext />
+        {summary && <UsagePanel model={summary.model} />}
+      </div>
+    );
+    const panelClass = "w-fit max-w-[calc(100vw-2rem)] max-h-[min(75dvh,var(--radix-popper-available-height))] overflow-y-auto p-3 text-left font-normal text-pretty";
+    return (
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1 text-[11px] text-(--text-muted) hover:text-(--text-primary)">
+            {logo && <img src={logo} alt="" className="size-[13px]" />}
+            {tokens ? `${formatUsageNumber(tokens.total)} ${t("usageTokens")}` : t("modelPanelTitle")}
+            {tokens?.cacheHitRate != null && (
+              <span>· {t("usageCache")} {formatCacheRate(tokens.cacheHitRate)}</span>
+            )}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent aria-label={t("usagePanelTitle")} side="bottom" align="end" className={panelClass}>
+          {panel}
+        </PopoverContent>
+      </Popover>
+    );
+  }
   if (!summary) return null;
   return (
     <Tooltip>

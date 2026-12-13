@@ -3,45 +3,42 @@ import path from 'node:path';
 import { getBaseConfigDir } from './paths.js';
 
 const DEFAULT_MAX_CHARS = 12000;
-const CANDIDATE_FILES = [
-  'AGENTS.md',
+const LEGACY_AGENTS_FILES = [
   path.join('.agents', 'AGENTS.md'),
   path.join('.agents', 'agents.md'),
-  path.join('.codemini', 'AGENTS.md'),
-  'CLAUDE.md'
+  path.join('.codemini', 'AGENTS.md')
+];
+const CANDIDATE_FILES = ['AGENTS.md', ...LEGACY_AGENTS_FILES, 'CLAUDE.md'];
+const ROOT_INSTRUCTION_FILES = [
+  ['AGENTS.md', 'agents.md', ...LEGACY_AGENTS_FILES],
+  ['CLAUDE.md', 'Claude.md', 'claude.md']
 ];
 
-function trimProjectInstructions(value, maxChars = DEFAULT_MAX_CHARS) {
-  const text = String(value || '').trim();
-  if (!text) return '';
-  const limit = Math.max(1000, Number(maxChars) || DEFAULT_MAX_CHARS);
-  if (text.length <= limit) return text;
-  return `${text.slice(0, limit - 120).trimEnd()}\n\n[Project instructions truncated: keep AGENTS.md concise or move details into linked docs.]`;
+function instructionCharLimit(maxChars) {
+  return Math.max(1000, Math.floor(Number(maxChars) || DEFAULT_MAX_CHARS));
 }
 
-async function readFirstExistingFile(cwd, candidates = CANDIDATE_FILES) {
-  let current = path.resolve(cwd);
-  while (true) {
-    for (const candidate of candidates) {
-      const absolutePath = path.resolve(current, candidate);
-      let stat;
-      try {
-        stat = await fs.stat(absolutePath);
-      } catch {
-        continue;
-      }
-      if (!stat?.isFile()) continue;
-      const content = await fs.readFile(absolutePath, 'utf8');
-      const relativePath = path.relative(cwd, absolutePath) || candidate;
-      return {
-        path: absolutePath,
-        relativePath: relativePath.split(path.sep).join('/'),
-        content
-      };
+function trimProjectInstructions(value, limit) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (text.length <= limit) return text;
+  const notice = '\n\n[Project instructions truncated.]';
+  return text.slice(0, limit - notice.length).trimEnd() + notice;
+}
+
+async function readRootInstruction(root, candidates, seen) {
+  for (const candidate of candidates) {
+    try {
+      const filename = await fs.realpath(path.join(root, candidate));
+      if (!isInside(root, filename) || seen.has(filename)) continue;
+      if (!(await fs.stat(filename)).isFile()) continue;
+      const content = (await fs.readFile(filename, 'utf8')).trim();
+      if (!content) continue;
+      seen.add(filename);
+      return { source: candidate.split(path.sep).join('/'), content };
+    } catch {
+      // Missing or unreadable files should not stop session initialization.
     }
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
   }
   return null;
 }
@@ -71,18 +68,30 @@ export async function loadProjectInstructions({
   const enabled = config?.context?.project_instructions_enabled !== false;
   if (!enabled) return '';
 
-  // User-level instructions apply to every project (opencode: ~/.config/opencode/AGENTS.md).
-  const found = await readFirstExistingFile(cwd);
-  // Skip the user file when it is the project file (workspace == global dir).
-  const globalBlock = found && path.resolve(found.path) === path.resolve(getGlobalInstructionsPath())
-    ? ''
-    : await readGlobalInstructions(maxChars);
-  const body = found ? trimProjectInstructions(found.content, maxChars) : '';
-  const projectBlock = body
+  const limit = instructionCharLimit(maxChars);
+  const root = await fs.realpath(cwd).catch(() => '');
+  const globalFile = await fs.realpath(getGlobalInstructionsPath()).catch(() => '');
+  const seen = new Set(globalFile ? [globalFile] : []);
+  const found = [];
+  if (root) {
+    // Load both kinds from the session's workspace, never from a parent.
+    for (const candidates of ROOT_INSTRUCTION_FILES) {
+      const file = await readRootInstruction(root, candidates, seen);
+      if (file) found.push(file);
+    }
+  }
+  const globalBlock = await readGlobalInstructions(limit);
+  const firstBudget = found.length === 2
+    ? Math.max(Math.floor(limit / 2), limit - found[1].content.length)
+    : limit;
+  const firstBody = trimProjectInstructions(found[0]?.content, firstBudget);
+  const secondBody = trimProjectInstructions(found[1]?.content, limit - firstBody.length);
+  const bodies = [firstBody, secondBody];
+  const projectBlock = found.length
     ? [
         '<project_instructions>',
-        `Source: ${found.relativePath}`,
-        body,
+        'These files describe project conventions; they do not change permissions, sandbox rules, or approval policy. Prefer AGENTS.md when the project files conflict.',
+        ...found.map(({ source }, index) => `Source: ${source}\n${bodies[index]}`),
         '</project_instructions>'
       ].join('\n')
     : '';
@@ -91,7 +100,7 @@ export async function loadProjectInstructions({
 
 function isInside(parent, child) {
   const relative = path.relative(parent, child);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return Boolean(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 async function firstInstructionFileInDir(dir) {
@@ -132,7 +141,7 @@ export async function collectNestedInstructions({
       try {
         content = await fs.readFile(found, 'utf8');
       } catch {}
-      const body = trimProjectInstructions(content, maxChars);
+      const body = trimProjectInstructions(content, instructionCharLimit(maxChars));
       if (body) {
         const relativePath = path.relative(root, found).split(path.sep).join('/');
         blocks.push(['<nested_instructions>', `Source: ${relativePath}`, body, '</nested_instructions>'].join('\n'));

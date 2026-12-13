@@ -121,7 +121,7 @@ test('prepareSandboxExecution fail-closed on Windows when the OS sandbox is unav
   }
 });
 
-test('a missing Windows sandbox switches automatic workspace-write to the PowerShell host', async () => {
+test('a missing Windows sandbox blocks automatic workspace-write in every approval mode', async () => {
   __setSandboxProbeTestHooks({ osConfineReady: () => false });
   const cwd = process.cwd();
   const platform = 'win32';
@@ -129,13 +129,13 @@ test('a missing Windows sandbox switches automatic workspace-write to the PowerS
   try {
     const availability = resolveSandboxAvailability(config, { cwd, platform });
     assert.equal(availability.confineAvailable, false);
-    assert.equal(availability.hostFallback, true);
+    assert.equal(availability.hostFallback, false);
     assert.equal(resolveShellContext(config, { cwd, platform }).shell, 'powershell');
-    const fallback = await prepareSandboxExecution({
-      command: 'Get-Location', config, cwd, platform, binShell: 'pwsh',
-    });
-    assert.equal(fallback.kind, 'host');
-    assert.equal(fallback.policy.hostFallback, true);
+    for (const approval_mode of ['review', 'auto', 'full_access']) {
+      await assert.rejects(prepareSandboxExecution({
+        command: 'Get-Location', config: { ...config, execution: { approval_mode } }, cwd, platform, binShell: 'pwsh',
+      }), SandboxUnavailableError);
+    }
   } finally {
     __setSandboxProbeTestHooks(null);
   }

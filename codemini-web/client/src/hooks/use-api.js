@@ -411,6 +411,30 @@ export async function fetchWindowsSandboxPowerShellVersions(signal) {
   return (await readJsonOrThrow(res)).versions;
 }
 
+export async function fetchExternalDirectoryGrants(sessionId) {
+  const query = new URLSearchParams({ sessionId });
+  const res = await api(`/api/permissions/external-directories?${query}`);
+  return readJsonResponse(res);
+}
+
+export async function addExternalDirectoryGrant(sessionId, target) {
+  const res = await api('/api/permissions/external-directories', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ sessionId, path: target }),
+  });
+  return readJsonResponse(res);
+}
+
+export async function deleteExternalDirectoryGrant(sessionId, target) {
+  const res = await api('/api/permissions/external-directories', {
+    method: 'DELETE',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ sessionId, path: target }),
+  });
+  return readJsonResponse(res);
+}
+
 export async function fetchStorageInfo() {
   const res = await api('/api/storage');
   return readJsonResponse(res);
@@ -436,6 +460,10 @@ export async function setConfig(key, value) {
     throw new Error(result.message || `Failed to save config: ${key}`);
   }
   return result;
+}
+
+export async function testSavedConnection() {
+  return readJsonOrThrow(await api('/api/config/test-connection', { method: 'POST' }));
 }
 
 export async function setModelConnection(values) {

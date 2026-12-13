@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TASK_DECISION_ASSISTANT_AVAILABLE } from '@core/harness/availability.js';
-import { Download, Eye, MagnifyingGlass, X } from "@/lib/icons";
+import { Download, MagnifyingGlass, X } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -24,12 +24,13 @@ import {
   buildTrajectory,
   filterTrajectoryEvents,
   formatTrajectoryDuration,
+  formatTrajectoryTime,
   formatTrajectoryRowPreview,
   formatTrajectoryUsage,
   stringifyTrajectoryValue,
   trajectoryExportFilename,
 } from "@/lib/session-trajectory.js";
-import { t } from "../../i18n/index.js";
+import { getLocale, t } from "../../i18n/index.js";
 
 const KIND_CLASS = {
   system: "bg-(--bg-secondary) text-(--text-muted)",
@@ -118,7 +119,7 @@ function EventRow({ event, onInspect, showDuration }) {
     <Row
       {...(inspectable ? { type: "button", onClick: onInspect, "aria-haspopup": "dialog" } : {})}
       className={cn(
-        "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left sm:gap-3",
+        "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-(--radius-control) px-1 text-left sm:gap-3",
         inspectable && "cursor-pointer border-0 bg-transparent hover:bg-(--bg-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--border-strong)",
         event.loop > 0 && "sm:pl-4",
       )}
@@ -127,7 +128,7 @@ function EventRow({ event, onInspect, showDuration }) {
         <span className="size-1.5 rounded-full bg-(--text-muted)" />
       </span>
       <span className={cn(
-        "codemini-trajectory-kind w-20 shrink-0 truncate rounded px-1.5 py-0.5 text-center font-mono text-[10px] font-semibold tracking-wide sm:w-[7.5rem]",
+        "codemini-trajectory-kind w-20 shrink-0 truncate rounded-(--radius-chip) px-1.5 py-0.5 text-center font-mono text-[10px] font-semibold tracking-wide sm:w-[7.5rem]",
         event.status === "error" && event.kind !== "tool" ? KIND_CLASS.error : KIND_CLASS[event.kind] || KIND_CLASS.assistant,
       )}>
         {kindLabel(event)}
@@ -135,7 +136,6 @@ function EventRow({ event, onInspect, showDuration }) {
       <span className="min-w-0 flex-1 truncate font-mono text-[12px] leading-5 text-(--text-secondary)" title={preview || undefined}>
         {preview || "—"}
       </span>
-      {inspectable ? <Eye size={13} aria-hidden="true" className="shrink-0 text-(--text-muted)" /> : null}
       {showDuration ? (
         <span className="shrink-0 font-mono text-[11px] leading-5 text-(--text-muted)">
           {formatTrajectoryDuration(event.durationMs)}
@@ -226,8 +226,7 @@ function inspectMetaLine(event) {
     event.model || "",
     event.sdkProvider || "",
     formatTrajectoryUsage(event.usage),
-    event.startedAt || "",
-    event.endedAt && event.endedAt !== event.startedAt ? event.endedAt : "",
+    formatTrajectoryTime(event.startedAt, event.endedAt, getLocale(), event.durationMs),
   ].filter(Boolean);
   return parts.join(" · ");
 }

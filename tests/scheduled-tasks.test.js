@@ -14,6 +14,10 @@ import {
 } from '../src/core/scheduled-task-store.js';
 import { registerScheduledTaskRoutes } from '../codemini-web/lib/scheduled-task-api.js';
 import { buildRuntimeStateSnapshot } from '../src/core/chat-runtime.js';
+import { executeScheduledRun } from '../src/core/scheduled-worker.js';
+import { readGoalState } from '../src/core/goal-mode.js';
+import { saveConfig } from '../src/core/config-store.js';
+import { loadUiTranscriptFromSqlite } from '../src/core/session-sqlite-store.js';
 import { createSession, saveSession } from '../src/core/session-store.js';
 import { getSessionSidebarSnapshot } from '../codemini-web/lib/session-pages.js';
 
@@ -88,6 +92,105 @@ test('approval modes survive edits, reopen and queued snapshots; attention hands
   assert.equal(buildRuntimeStateSnapshot({ currentSession: { id: 'scheduled-session', messages: [] }, config: { execution: {} } }).scheduledAttention, null);
 });
 
+test('scheduled and manual runs start independent goals, record cards and require verification', { timeout: 30000 }, async t => {
+  const directory = await isolated(t);
+  const previousFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previousFetch; });
+  await saveConfig({
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', max_retries: 0 },
+    sdk: { provider: 'openai-compatible' }, model: { name: 'main', fast_name: 'lite', reasoning_enabled: false },
+    execution: { mode: 'normal', approval_mode: 'review', max_steps: 5 },
+    sandbox: { enabled: false }, memory: { enabled: false },
+  });
+  await fs.writeFile(path.join(directory, 'result.txt'), 'verified fixture');
+  const verdicts = ['continue', 'done', 'continue', 'continue', 'blocked', 'unreachable'];
+  const checks = [];
+  let turns = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.stream) {
+      let content = 'Fixture';
+      if (body.messages[0].content.startsWith('Independently assess')) {
+        checks.push({ model: body.model, ...JSON.parse(body.messages[1].content) });
+        content = JSON.stringify({ verdict: verdicts.shift(), reason: 'Fixture check' });
+      }
+      return Response.json({ choices: [{ message: { content } }] });
+    }
+    const read = ++turns % 2 === 1;
+    const tool = verdicts.length ? { name: 'read', arguments: JSON.stringify({ path: 'result.txt' }) }
+      : { name: 'request_user_input', arguments: JSON.stringify({ questions: [{ id: 'file', question: 'Which file?' }] }) };
+    const delta = read ? { tool_calls: [{ index: 0, id: 'tool-' + turns, type: 'function', function: tool }] } : { content: 'Read result.' };
+    const choices = [{ index: 0, delta, finish_reason: read ? 'tool_calls' : 'stop' }];
+    return new Response(`data: ${JSON.stringify({ choices })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+  };
+  const goalOptions = { criteria: 'Find the fixture', constraints: 'Read only', roundLimit: 2 };
+  const task = saveScheduledTask({ ...taskInput(directory), prompt: 'Read result.txt', approvalMode: 'review', goalOptions }, '', clock);
+  const due = Date.parse(task.nextRunAt);
+  acquireScheduledWorker('worker', process.pid, due);
+  const sessions = new Set();
+  const goals = new Set();
+  for (const [expected, status, iteration] of [
+    ['completed', 'completed', 2], ['exhausted', 'needs_attention', 2],
+    ['paused', 'needs_attention', 1], ['failed', 'failed', 1],
+  ]) {
+    if (sessions.size) queueScheduledTask(task.id, due);
+    const run = claimScheduledRun('worker', due);
+    assert.equal(run.trigger, sessions.size ? 'manual' : 'scheduled');
+    await executeScheduledRun(run);
+    const saved = listScheduledRuns(task.id).find(item => item.id === run.id);
+    assert.equal(saved.status, status, saved.error);
+    const state = readGoalState(saved.sessionId);
+    assert.equal(state.status, expected, state.reason);
+    assert.equal(state.iteration, iteration);
+    assert.equal(state.iterationLimit, 2);
+    const card = loadUiTranscriptFromSqlite(saved.sessionId).find(message => message.goalState);
+    assert.equal(card.goalState.id, state.id);
+    assert.equal(card.goalState.status, expected);
+    assert.equal(card.goalState.objective, task.prompt);
+    sessions.add(saved.sessionId);
+    goals.add(state.id);
+  }
+  assert.equal(sessions.size, 4);
+  assert.equal(goals.size, 4);
+  assert.equal(checks.length, 6);
+  assert.ok(checks.every(check => check.model === 'lite' && check.criteria === goalOptions.criteria &&
+    check.constraints === goalOptions.constraints && check.machineEvidence.length > 0));
+
+  // A second scheduled occurrence must not resume any of the paused sessions.
+  const next = Date.parse(getScheduledTask(task.id).nextRunAt);
+  acquireScheduledWorker('worker', process.pid, next);
+  const pending = claimScheduledRun('worker', next);
+  await executeScheduledRun(pending);
+  const needsInput = listScheduledRuns(task.id).find(item => item.id === pending.id);
+  assert.equal(needsInput.status, 'needs_attention');
+  assert.match(needsInput.error, /needs your input/);
+  assert.ok(!sessions.has(needsInput.sessionId));
+  assert.equal(readGoalState(needsInput.sessionId).status, 'paused');
+  assert.equal(readGoalState(needsInput.sessionId).iteration, 1);
+});
+
+test('schema 22 tasks default to ordinary prompts and goal options survive edits and run snapshots', async t => {
+  const directory = await isolated(t);
+  const task = saveScheduledTask(taskInput(directory), '', clock);
+  getGlobalDatabase().exec("ALTER TABLE scheduled_tasks DROP COLUMN goal_options_json; UPDATE schema_meta SET value='22' WHERE key='schema_version'");
+  closeSqliteDatabasesForTests();
+  assert.equal(getScheduledTask(task.id).goalOptions, null);
+  const options = { criteria: 'Check output', constraints: 'Read only', roundLimit: null };
+  saveScheduledTask({ goalOptions: options }, task.id, clock);
+  closeSqliteDatabasesForTests();
+  assert.deepEqual(saveScheduledTask({ enabled: false }, task.id, clock).goalOptions, options);
+  queueScheduledTask(task.id, clock);
+  assert.equal(saveScheduledTask({ goalOptions: {} }, task.id, clock).goalOptions.roundLimit, 20);
+  for (const goalOptions of [false, [], { criteria: 2 }, { constraints: 'x'.repeat(2001) },
+    { roundLimit: 0 }, { roundLimit: -1 }, { roundLimit: 1.5 }, { roundLimit: '5' }]) {
+    assert.throws(() => saveScheduledTask({ goalOptions }, task.id, clock), /goal/i);
+  }
+  assert.throws(() => saveScheduledTask({ prompt: 'x'.repeat(4001) }, task.id, clock), /4000/);
+  assert.equal(saveScheduledTask({ goalOptions: null, prompt: 'x'.repeat(4001) }, task.id, clock).goalOptions, null);
+  acquireScheduledWorker('worker', 1, clock);
+  assert.deepEqual(claimScheduledRun('worker', clock).task.goalOptions, options);
+});
+
 test('schema 20 tasks migrate without silently replacing the existing global approval policy', async t => {
   const directory = await isolated(t);
   const task = saveScheduledTask(taskInput(directory), '', clock);
@@ -108,7 +211,7 @@ test('task API generates emoji titles for new prompts and preserves titles on sc
   registerScheduledTaskRoutes({ routes, nodeRoute: fn => fn, readBody: req => req.body,
     jsonResponse: (_res, data, status) => { response = { data, status }; }, generalDir: directory,
     startWorker: async () => ({ running: false }), generateTitle: async ({ userText }) => { generated.push(userText); return '📷 最新照片'; } });
-  const input = { ...taskInput(directory), enabled: false, approvalMode: 'review' };
+  const input = { ...taskInput(directory), enabled: false, approvalMode: 'review', goalOptions: { roundLimit: 4 } };
   delete input.name;
   await handlers.get('post /api/scheduled-tasks')({ body: input }, {}, new URL('http://local/api/scheduled-tasks'));
   assert.equal(response.status, 201);
@@ -117,6 +220,7 @@ test('task API generates emoji titles for new prompts and preserves titles on sc
   assert.equal(task.approvalMode, 'review');
   await handlers.get('put /api/scheduled-tasks/:id')({ body: { enabled: false } }, {}, new URL(`http://local/api/scheduled-tasks/${task.id}`));
   assert.equal(response.data.task.name, task.name);
+  assert.equal(response.data.task.goalOptions.roundLimit, 4);
   assert.deepEqual(generated, [task.prompt]);
   await handlers.get('put /api/scheduled-tasks/:id')({ body: { prompt: 'A different task' } }, {}, new URL(`http://local/api/scheduled-tasks/${task.id}`));
   assert.equal(generated.length, 2);
@@ -155,7 +259,7 @@ test('saved tasks survive database reopen, preserve pause, and validate partial 
   closeSqliteDatabasesForTests();
   assert.equal(getScheduledTask(task.id).prompt, task.prompt);
   assert.equal(listScheduledTasks().length, 1);
-  assert.equal(getGlobalDatabase().prepare("SELECT value FROM schema_meta WHERE key='schema_version'").get().value, '22');
+  assert.equal(getGlobalDatabase().prepare("SELECT value FROM schema_meta WHERE key='schema_version'").get().value, '23');
   saveScheduledTask({ enabled: false }, task.id, clock + 1000);
   assert.equal(getScheduledTask(task.id).nextRunAt, null);
   saveScheduledTask({ name: 'Renamed' }, task.id, clock + 2000);

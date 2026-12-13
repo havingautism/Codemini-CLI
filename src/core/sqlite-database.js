@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { getBaseConfigDir, getProjectIndexDir } from './paths.js';
 import { insertMemoryFtsRow, MEMORY_FTS_DDL } from './memory-fts.js';
 
-const GLOBAL_SCHEMA_VERSION = 22;
+const GLOBAL_SCHEMA_VERSION = 23;
 const PROJECT_SCHEMA_VERSION = 6;
 const databases = new Map();
 
@@ -77,6 +77,9 @@ function createGlobalSchema(db, currentVersion = 0) {
   if (!db.prepare("SELECT name FROM pragma_table_info('scheduled_tasks') WHERE name='approval_mode'").get()) {
     // Existing tasks keep following the configured policy until explicitly edited.
     db.exec("ALTER TABLE scheduled_tasks ADD COLUMN approval_mode TEXT NOT NULL DEFAULT ''");
+  }
+  if (!db.prepare("SELECT name FROM pragma_table_info('scheduled_tasks') WHERE name='goal_options_json'").get()) {
+    db.exec('ALTER TABLE scheduled_tasks ADD COLUMN goal_options_json TEXT');
   }
   db.exec('CREATE INDEX IF NOT EXISTS scheduled_runs_session_idx ON scheduled_task_runs(session_id)');
   db.exec(`

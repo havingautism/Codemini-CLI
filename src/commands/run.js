@@ -2,7 +2,7 @@ import { loadConfig } from '../core/config-store.js';
 import { buildDefaultSystemPrompt } from '../core/default-system-prompt.js';
 import { runAgentLoop } from '../core/agent-loop.js';
 import { createChatCompletion } from '../core/provider/index.js';
-import { getEnabledFastModel, resolveModelReasoningEffort } from '../core/model-settings.js';
+import { getEnabledFastModel, resolveModelReasoningEffort, resolveModelTimeoutMs } from '../core/model-settings.js';
 import { getBuiltinTools } from '../core/tools.js';
 import { toolNameAllowed } from '../core/shell-tool-name.js';
 import { createToolRuntime } from '../core/tool-runtime.js';
@@ -71,9 +71,10 @@ const RUN_APPROVAL_MODES = new Set(['review', 'auto', 'full_access']);
 // because nobody is present to approve it).
 export function normalizeRunApprovalMode(value) {
   if (value == null) return null;
-  const normalized = String(value).trim().toLowerCase().replace(/-/g, '_');
+  const name = String(value).trim().toLowerCase().replace(/-/g, '_');
+  const normalized = name === 'no_review' ? 'full_access' : name;
   if (!RUN_APPROVAL_MODES.has(normalized)) {
-    throw new Error(`Unknown --approval mode: ${value}. Use review, auto, or full-access.`);
+    throw new Error(`Unknown --approval mode: ${value}. Use review, auto, or no-review.`);
   }
   return normalized;
 }
@@ -104,7 +105,7 @@ function makeCompletionFn(config) {
       messages,
       tools,
       reasoningEffort: resolveModelReasoningEffort(config),
-      timeoutMs: config.gateway.timeout_ms || 1800000,
+      timeoutMs: resolveModelTimeoutMs(config),
       maxRetries: config.gateway.max_retries ?? 2
     });
 }
@@ -234,7 +235,7 @@ async function planPipeline({ goal, config, systemPrompt, model }) {
       { role: 'system', content: plannerSystemPrompt },
       { role: 'user', content: `Plan the following task:\n${goal}` }
     ],
-    timeoutMs: config.gateway.timeout_ms || 1800000,
+    timeoutMs: resolveModelTimeoutMs(config),
     maxRetries: config.gateway.max_retries ?? 2
   });
 
@@ -385,7 +386,7 @@ export async function handleRun(args) {
   const systemPrompt = await buildSystemPrompt(config, workspaceRoot);
   let effectiveTask = parsed.task;
   if (parsed.skillNames.length > 0) {
-    const commands = await loadCommandsAndSkills(process.cwd());
+    const commands = await loadCommandsAndSkills(process.cwd(), config);
     const composed = composeSelectedSkills(commands, {
       text: parsed.task,
       skillNames: parsed.skillNames

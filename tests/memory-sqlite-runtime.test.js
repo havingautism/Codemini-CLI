@@ -9,7 +9,7 @@ import { getBuiltinTools } from '../src/core/tools.js';
 import { closeSqliteDatabasesForTests, getGlobalDatabase, getProjectDatabase } from '../src/core/sqlite-database.js';
 import { normalizePersistentMemory, upsertMemory } from '../src/core/memory-sqlite-store.js';
 import { closeRuntimeMemoryEngines, createSqliteMemoryEngine, openMemoryDatabase } from '../src/core/memory/index.js';
-import { getRuntimeMemoryEngine, kickMemoryWorker, reviewSessionIntoSqlite } from '../src/core/memory/runtime.js';
+import { getRuntimeMemoryEngine, kickMemoryWorker, recallSqliteMemory, reviewSessionIntoSqlite } from '../src/core/memory/runtime.js';
 import { migrateLegacyMemories, migrateLegacyMemoryStore } from '../src/core/memory/migrate-legacy.js';
 import { SQLITE_MEMORY_TOOL_DEFINITIONS } from '../src/core/memory/tools.js';
 
@@ -141,6 +141,27 @@ test('scopes: only user and project are active; project wins on conflict; unclea
   engine.writer.resolveScope({ factId: pending.fact_id, scope: engine.scopes.project });
   await kickMemoryWorker(engine);
   assert.equal((await call('memory_search', { query: 'fixtures' })).items[0].fact_id, pending.fact_id);
+});
+
+test('automatic recall expands developer terms, filters weak matches and respects revocation', async (t) => {
+  const { project } = await withHome(t);
+  const engine = getRuntimeMemoryEngine({ config: SQLITE, workspaceRoot: project });
+  const save = (content) => engine.writer.save({ scope: engine.scopes.project, layer: 'L1', content });
+  const build = save('Build artifacts with esbuild.');
+  const member = save('会员头像大小限制为 2MB。');
+  const timeout = save('超时后按指数退避重试。');
+  await engine.worker.drain();
+  const recall = (query, query_expansion = true) => recallSqliteMemory({
+    workspaceRoot: project, query, config: { memory: { ...SQLITE.memory, retrieval: { query_expansion } } },
+  })?.inject.retrieved.map((r) => r.id) ?? [];
+  assert.deepEqual(recall('如何编译？'), [build.factId]);
+  assert.deepEqual(recall('如何编译？', false), []);
+  assert.deepEqual(recall('超时', false), [timeout.factId]);
+  assert.deepEqual(recall('周末会下雪吗？'), []);
+  assert.deepEqual(recall('字体大小是多少？'), []);
+  assert.deepEqual(engine.access.search('会').map((r) => r.factId), [member.factId]);
+  engine.writer.revokePurpose({ scope: engine.scopes.project, purpose: 'retrieval' });
+  assert.deepEqual(recall('如何编译？'), []);
 });
 
 test('another project cannot see this project memory', async (t) => {

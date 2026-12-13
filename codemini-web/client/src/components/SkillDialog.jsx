@@ -5,11 +5,11 @@ import { t } from '../../i18n/index.js';
 export function SkillDialog({ open, onOpenChange, projectDirs = [], projectTargets = [] }) {
   return (
     <ResourceLibraryDialog
+      className="skill-library"
       open={open}
       onOpenChange={onOpenChange}
       title={t('skills')}
       description={t('skillPanelHint')}
-      className="max-w-[1380px] sm:max-w-[1380px]"
     >
       <SkillPanel projectDirs={projectDirs} projectTargets={projectTargets} />
     </ResourceLibraryDialog>

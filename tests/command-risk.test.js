@@ -232,7 +232,7 @@ test('Windows routine project commands are explicit and reject opaque or escapin
 test('bash policy ignores the null device and absolute-looking fragments inside globs', () => {
   const config = {
     shell: { default: 'bash' },
-    sandbox: { enabled: false },
+    sandbox: { enabled: true },
     policy: {
       safe_mode: true,
       command_allowlist: [],
@@ -254,7 +254,7 @@ test('bash policy ignores the null device and absolute-looking fragments inside 
   );
 });
 
-test('shell policy allows read-only global skill scripts but not sessions', () => {
+test('shell policy allows global skill scripts and app data dirs, but not config or memory', () => {
   const previous = process.env.CODEMINI_GLOBAL_DIR;
   const globalDir = '/tmp/codemini-policy-skills-global';
   process.env.CODEMINI_GLOBAL_DIR = globalDir;
@@ -263,7 +263,7 @@ test('shell policy allows read-only global skill scripts but not sessions', () =
     const shell = platform === 'win32' ? 'powershell' : 'bash';
     const config = {
       shell: { default: shell },
-      sandbox: { enabled: false },
+      sandbox: { enabled: true },
       policy: {
         safe_mode: true,
         command_allowlist: [],
@@ -273,21 +273,55 @@ test('shell policy allows read-only global skill scripts but not sessions', () =
       },
     };
     const workspaceRoot = process.cwd();
+    const readCommand = platform === 'win32' ? 'Get-Content' : 'cat';
     const skillScript = path.join(getSkillsDir(), 'demo', 'scripts', 'score.py');
     const sessionFile = path.join(getSessionsDir(), 'abc', 'log.txt');
     assert.equal(
       evaluateCommandPolicy(`python "${skillScript}"`, config, workspaceRoot, platform).allowed,
       true,
     );
-    assert.match(
+
+    // Session artifacts live outside the workspace on every platform, so the
+    // sessions dir is an allowed shell path instead of a sandbox escalation.
+    assert.notEqual(
+      evaluateCommandPolicy(`${readCommand} "${sessionFile}"`, config, workspaceRoot, platform).outsideSandbox,
+      true,
+    );
+    const sessionWrite = path.join(getSessionsDir(), 'abc', 'notes.txt');
+    assert.notEqual(
       evaluateCommandPolicy(
-        `${platform === 'win32' ? 'Get-Content' : 'cat'} "${sessionFile}"`,
+        platform === 'win32'
+          ? `Set-Content -LiteralPath "${sessionWrite}" -Value ok`
+          : `printf ok > "${sessionWrite}"`,
         config,
         workspaceRoot,
         platform,
-      ).reason,
-      /absolute path outside workspace/,
+      ).outsideSandbox,
+      true,
     );
+
+    // Uploads are a writable app dir too.
+    for (const appPath of [
+      path.join(globalDir, 'web-ui-uploads', 'session-1', 'image.png'),
+    ]) {
+      assert.notEqual(
+        evaluateCommandPolicy(`${readCommand} "${appPath}"`, config, workspaceRoot, platform).outsideSandbox,
+        true,
+        `${appPath} should not require a sandbox escalation`,
+      );
+    }
+
+    // Config and memory stay outside the allowed roots.
+    for (const appPath of [
+      path.join(globalDir, 'config.json'),
+      path.join(globalDir, 'memory', 'notes.db'),
+    ]) {
+      assert.equal(
+        evaluateCommandPolicy(`${readCommand} "${appPath}"`, config, workspaceRoot, platform).outsideSandbox,
+        true,
+        `${appPath} should still require a sandbox escalation`,
+      );
+    }
 
     process.env.CODEMINI_GLOBAL_DIR = '/Users/someone/Library/Preferences/codemini-global';
     const macSkillScript = path.join(getSkillsDir(), 'demo', 'scripts', 'score.py');

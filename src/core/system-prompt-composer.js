@@ -37,7 +37,7 @@ async function resolveSoulBlock(config, soulContext) {
 
 // Order (stable first, volatile last): base prompt (core -> platform ->
 // sandbox -> environment) -> reply language -> non-default soul ->
-// AGENTS.md -> skills -> project context -> extras -> [mode block, inserted
+// project instructions -> skills -> project context -> extras -> [mode block, inserted
 // by the runtime] -> memory.
 export async function composeSystemPrompt({
   shellRulesPrompt = '',

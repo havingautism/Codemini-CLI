@@ -22,6 +22,23 @@ async function withConfigDir(task) {
   }
 }
 
+test('unrestricted No review commands require explicit opt-in and keep separate shell denies', async () => {
+  await withConfigDir(async () => {
+    const config = await loadConfig();
+    assert.equal(config.policy.no_review_allow_all_commands, false);
+    assert.deepEqual(config.policy.shell_denies, []);
+    await saveConfig({ ...config, policy: { ...config.policy, no_review_allow_all_commands: 'true' } });
+    assert.equal((await loadConfig()).policy.no_review_allow_all_commands, false);
+    await setConfigValue('policy.no_review_allow_all_commands', true);
+    await setConfigValue('policy.shell_denies', [' git push * ', 'git push *', 'npm publish *']);
+    const saved = await loadConfig();
+    assert.equal(saved.policy.no_review_allow_all_commands, true);
+    assert.deepEqual(saved.policy.shell_denies, ['git push *', 'npm publish *']);
+    assert.deepEqual(saved.sandbox, config.sandbox);
+    assert.equal(saved.execution.approval_mode, config.execution.approval_mode);
+  });
+});
+
 test('new config defaults memory retrieval min score to 0.6', async () => {
   await withConfigDir(async () => {
     const config = await loadConfig();

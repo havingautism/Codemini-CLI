@@ -1,26 +1,25 @@
+import { ResourceLayout, ResourceNav } from "./ResourceLibraryDialog.jsx";
 import { HorizontalScrollViewport } from "@/components/HorizontalScrollStrip.jsx";
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useImperativeHandle } from "react";
 import {
   ArrowsClockwise,
   CaretDown,
   CaretRight,
-  DotsThree,
   Download,
   Folder,
   FolderOpen,
+  GitLogo,
   ListBullets,
-  MagnifyingGlass,
+  ArrowLeft, CheckCircle, GridFour, XCircle, Package, Globe, User, Code, BookOpenText, Sparkle,
+  Monitor,
   PencilSimple,
   Plus,
   SlidersHorizontal,
+  TerminalWindow,
   Trash,
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { DropdownMenu } from "radix-ui";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -38,7 +37,7 @@ import { SettingsSection } from "@/components/settings/SettingsSection.jsx";
 import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmentedControl.jsx";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   MarkdownEditor,
   MarkdownPreview,
@@ -68,10 +67,20 @@ import {
 } from "@/lib/skill-folder-drop.js";
 import { t } from "../../i18n/index.js";
 
-const FILTERS = ["all", "custom", "remote"];
+const SKILL_FILTERS = [
+  { id: "all", label: "allSkills", icon: GridFour, match: () => true },
+  { id: "enabled", label: "enabled", icon: CheckCircle, match: isEnabled },
+  { id: "disabled", label: "disabled", icon: XCircle, match: skill => !isEnabled(skill) },
+  { id: "builtin", label: "builtin", icon: Package, match: isBuiltin },
+  { id: "custom", label: "custom", icon: User, match: skill => !isBuiltin(skill) && !skillPackageIsUpdatable(skill) },
+  { id: "remote", label: "filter_remote", icon: Globe, match: skillPackageIsUpdatable },
+];
 /** Panel tabs map to skill contexts: global = coding+daily (usable in both modes). */
 const SKILL_TABS = ["global", "coding", "daily"];
 const SKILL_MODES = ["always", "agent_requested", "manual"];
+/** Group-header badge per package source family (see skillPackageSourceKind). */
+const SKILL_SOURCE_ICONS = { local: Monitor, git: GitLogo, npx: TerminalWindow };
+const UNGROUPED_GROUP_KEY = "ungrouped";
 
 function skillKey(skill) {
   return `${skill?.scope === "builtin" ? "builtin" : "installed"}:${skill?.name || ""}`;
@@ -162,6 +171,42 @@ function remainingContextsAfterTabRemove(skill, tab) {
   if (tab === "global") return [];
   if (tab !== "coding" && tab !== "daily") return [];
   return skillContextsOrDefault(skill).filter((item) => item !== tab);
+}
+
+/** Confirm dialog copy for single-skill, package, and group (未分组) deletes. */
+function deleteConfirmCopy(pendingDelete, tab) {
+  if (!pendingDelete) return { title: "", description: "" };
+  const context = skillTabLabel(tab);
+  const names = (pendingDelete.items || []).map((item) => item.name).join(", ");
+  if (pendingDelete.kind === "skill") {
+    return {
+      title: t("deleteSkillConfirm"),
+      description: pendingDelete.skill
+        ? t("deleteSkillDescriptionFromTab")
+            .replace("{{context}}", context)
+            .replace("{{name}}", pendingDelete.skill.name)
+        : "",
+    };
+  }
+  if (pendingDelete.kind === "group") {
+    return {
+      title: t("deleteSkillGroupConfirm"),
+      description: t("deleteSkillGroupDescriptionFromTab")
+        .replace("{{context}}", context)
+        .replace("{{group}}", pendingDelete.packageName || "")
+        .replace("{{skills}}", names),
+    };
+  }
+  return {
+    title: t("deleteSkillPackageConfirm"),
+    description: t("deleteSkillPackageDescriptionFromTab")
+      .replace("{{context}}", context)
+      .replace(
+        "{{package}}",
+        pendingDelete.packageName || pendingDelete.representative?.name || "",
+      )
+      .replace("{{skills}}", names),
+  };
 }
 
 function SkillEditor({ skill, onSave, onValidate, defaultContext = "global" }) {
@@ -416,9 +461,9 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
   const [routePriority, setRoutePriority] = useState(skill?.priority ?? 50);
   const [userInvocable, setUserInvocable] = useState(skill?.userInvocable !== false);
   const [saving, setSaving] = useState(false);
-  const builtin = isBuiltin(skill);
+  const [saveError, setSaveError] = useState("");
   const authorLocked = skillRoutingAuthorLocked(skill);
-  const modeLocked = builtin || authorLocked;
+  const modeLocked = saving || authorLocked;
   const showUserInvocable =
     routeMode === "always" || routeMode === "agent_requested";
 
@@ -436,7 +481,8 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
   };
 
   const handleSave = async () => {
-    if (!skill || builtin) return;
+    if (!skill || saving) return;
+    setSaveError("");
     setSaving(true);
     try {
       const metadata = {
@@ -455,9 +501,12 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
         metadata.userInvocable =
           routeMode === "manual" ? true : userInvocable !== false;
       }
-      await api.updateSkillMetadata(skill.name, metadata);
+      const result = await api.updateSkillMetadata(skill.name, metadata);
+      if (result?.error) throw new Error(result.message);
       await onSave?.();
       onCancel?.();
+    } catch (error) {
+      setSaveError(error.message || t("skillFailed").replace("{{name}}", skill.name));
     } finally {
       setSaving(false);
     }
@@ -480,7 +529,7 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
             <Select
               value={routeContext}
               onValueChange={setRouteContext}
-              disabled={builtin}
+              disabled={saving}
             >
               <SelectTrigger className="h-9 w-full">
                 <SelectValue />
@@ -560,7 +609,8 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
         <Button variant="outline" onClick={onCancel}>
           {t("cancel")}
         </Button>
-        <Button onClick={handleSave} disabled={saving || builtin}>
+        {saveError && <span role="alert" className="mr-auto text-xs text-(--accent-red)">{saveError}</span>}
+        <Button onClick={handleSave} disabled={saving}>
           {saving ? t("loading") : t("save")}
         </Button>
       </div>
@@ -569,6 +619,7 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
 }
 
 function SkillDetailPane({
+  initialMode,
   skill,
   onSave,
   onDelete,
@@ -578,10 +629,9 @@ function SkillDetailPane({
   const [draftContent, setDraftContent] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [modeView, setModeView] = useState("view");
+  const [modeView, setModeView] = useState(initialMode);
 
   useEffect(() => {
-    setModeView("view");
     setContent("");
     setDraftContent("");
     if (!skill) return;
@@ -630,7 +680,7 @@ function SkillDetailPane({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 border-b border-(--border-default) px-5 py-4">
-        <div className="flex min-w-0 items-start gap-3">
+        <div className="flex min-w-0 flex-wrap items-start gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="min-w-0 truncate text-[17px] font-semibold leading-6 text-(--text-primary)">
@@ -827,6 +877,7 @@ function skillFolderErrorText(error) {
 }
 
 function InstallDialog({
+  dropRef,
   open,
   onOpenChange,
   installSource,
@@ -927,6 +978,8 @@ function InstallDialog({
       setReading(false);
     }
   };
+
+  useImperativeHandle(dropRef, () => ({ handleDrop }));
 
   const visibleError = localError || installError;
   const dropHint = reading
@@ -1180,167 +1233,114 @@ function modeBadgeClass(mode) {
   return "bg-(--badge-bg) text-(--text-secondary) shadow-[inset_0_0_0_1px_var(--badge-edge)]";
 }
 
-function SkillCard({ skill, selected, onSelect }) {
-  const enabled = isEnabled(skill);
-  const author = skillAuthorLabel(skill);
-  const mode = normalizeSkillMode(skill.mode);
-
+function SkillCard({ skill, onSelect, onToggle, onDelete }) {
+  const Icon = isBuiltin(skill) ? Package : skillPackageIsUpdatable(skill) ? Globe :
+    skill.contexts?.includes("coding") ? Code : skill.contexts?.includes("daily") ? BookOpenText : Sparkle;
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onSelect(skill)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") onSelect(skill);
-      }}
-      className={cn(
-        "flex cursor-pointer flex-col gap-2 rounded-lg border px-3 py-2.5 text-left outline-none transition-[background-color,border-color,box-shadow] ",
-        selected
-          ? "border-transparent bg-(--bg-active)"
-          : enabled
-            ? "border-transparent bg-transparent hover:bg-(--bg-hover)"
-            : "border-transparent bg-transparent text-muted-foreground hover:bg-(--bg-hover)",
-      )}
-    >
-      <div className="flex items-start gap-2">
-        <span
-          className={cn(
-            "mt-1.5 size-2 shrink-0 rounded-full",
-            enabled
-              ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.14)]"
-              : "bg-(--border-default)",
-          )}
-          aria-hidden
-        />
-        <div className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-foreground">
-            {skill.name}
-          </span>
-          {skill.triggers?.length > 0 && (
-            <p className="mt-1 truncate text-xs text-muted-foreground">
-              {t("skillTriggers")}: {skill.triggers.join(", ")}
-            </p>
-          )}
-        </div>
-        <div className="ml-auto flex max-w-[58%] shrink-0 flex-wrap justify-end gap-1">
-          {skill.version && skill.version !== "0.0.0" && (
-            <Badge
-              variant="outline"
-              className="h-5 rounded-md px-1.5 text-[11px]"
-            >
-              v{skill.version}
-            </Badge>
-          )}
-          {skill.mode && (
-            <span
-              className={cn(
-                "inline-flex h-5 items-center rounded-md px-1.5 text-[11px] font-medium",
-                modeBadgeClass(mode),
-              )}
-            >
-              {t(`skillMode_${mode}`)}
-            </span>
-          )}
-          {author && (
-          <Badge
-              variant="secondary"
-              className="h-5 rounded-md px-1.5 text-[11px]"
-          >
-              {author}
-          </Badge>
-          )}
+    <div className="resource-row">
+      <div role="button" tabIndex={0} onClick={() => onSelect(skill)}
+        onKeyDown={event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSelect(skill);
+          }
+        }}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md">
+        <span className="hidden size-10 shrink-0 place-items-center rounded-lg border border-(--border-default) bg-(--bg-primary) sm:grid"><Icon size={18} /></span>
+        <div className="min-w-0">
+          <div className="truncate resource-name" title={skill.name}>{skill.name}</div>
+          <p className="resource-description line-clamp-2">{skill.description || skill.triggers?.join(", ") || t("noDescription")}</p>
         </div>
       </div>
+      <Switch checked={isEnabled(skill)} aria-label={skill.name} onCheckedChange={enabled => onToggle(skill, enabled)} />
+      <SkillActions label={t("resourceMore") + " · " + skill.name}>
+        {!isBuiltin(skill) && !skillPackageIsUpdatable(skill) && (
+          <DropdownMenu.Item onSelect={() => onSelect(skill, "edit")}><PencilSimple />{t("edit")}</DropdownMenu.Item>
+        )}
+        <DropdownMenu.Item onSelect={() => onSelect(skill, "routing")}><SlidersHorizontal />{t("skillRoutingSettings")}</DropdownMenu.Item>
+        {!isBuiltin(skill) && <SkillDeleteAction label={t("delete")} onDelete={() => onDelete(skill)} />}
+      </SkillActions>
     </div>
   );
 }
 
-function SkillCards({ items, selectedSkill, onSelect }) {
-  return items.map((skill) => (
-    <SkillCard
-      key={skillKey(skill)}
-      skill={skill}
-      selected={skillKey(skill) === skillKey(selectedSkill)}
-      onSelect={onSelect}
-    />
-  ));
-}
-
-function SkillPackageActions({ updating, disabled, onEdit, onUpdate, onDelete }) {
-  const [open, setOpen] = useState(false);
-  const run = (action) => {
-    setOpen(false);
-    action();
-  };
+function SkillActions({ label, children }) {
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) cursor-pointer hover:bg-(--bg-hover) hover:text-(--text-primary)"
-          aria-label={t("skillPackageActions")}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <DotsThree size={14} />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="w-40 rounded-md p-1"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <button
-          type="button"
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
-          onClick={() => run(onEdit)}
-        >
-          <PencilSimple size={14} />
-          <span>{t("skillPackageBatchEdit")}</span>
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary) disabled:cursor-wait disabled:opacity-60"
-          onClick={() => run(onUpdate)}
-        >
-          <ArrowsClockwise size={14} className={updating ? "animate-spin" : undefined} />
-          <span>{t("updateSkillPackage")}</span>
-        </button>
-        <button
-          type="button"
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--accent-red) hover:bg-(--accent-red-bg)"
-          onClick={() => run(onDelete)}
-        >
-          <Trash size={14} />
-          <span>{t("deleteSkillPackage")}</span>
-        </button>
-      </PopoverContent>
-    </Popover>
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger type="button" className="skill-more" aria-label={label}>
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+          {[3.5, 9, 14.5].map(x => <circle key={x} cx={x} cy="9" r="1.35" />)}
+        </svg>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className="skill-actions" align="end" sideOffset={5} collisionPadding={12}>
+          {children}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }
 
-function SkillGroupHeader({ name, count, collapsed, title, onClick, actions }) {
+function SkillDeleteAction({ label, onDelete }) {
   return (
-    <div className="flex h-8 w-full items-center gap-1 rounded-lg px-1 text-[12px] font-medium text-foreground hover:bg-muted/50">
-    <button
-      type="button"
-      onClick={onClick}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left"
-      title={title}
+    <>
+      <DropdownMenu.Separator />
+      <DropdownMenu.Item className="skill-delete" onSelect={onDelete}><Trash />{label}</DropdownMenu.Item>
+    </>
+  );
+}
+
+function SkillPackageActions({
+  updating,
+  disabled,
+  onEdit,
+  onUpdate,
+  onDelete,
+  allowUpdate = true,
+  label,
+  deleteLabel,
+}) {
+  return (
+    <SkillActions label={label || t("skillPackageActions")}>
+      <DropdownMenu.Item onSelect={onEdit}><PencilSimple />{t("skillPackageBatchEdit")}</DropdownMenu.Item>
+      {allowUpdate && (
+        <DropdownMenu.Item disabled={disabled} onSelect={onUpdate}>
+          <ArrowsClockwise className={updating ? "animate-spin" : undefined} />{t("updateSkillPackage")}
+        </DropdownMenu.Item>
+      )}
+      <SkillDeleteAction label={deleteLabel || t("deleteSkillPackage")} onDelete={onDelete} />
+    </SkillActions>
+  );
+}
+
+function SkillGroupHeader({
+  name,
+  count,
+  collapsed,
+  title,
+  onClick,
+  actions,
+  sourceKind = "local",
+}) {
+  const SourceIcon = SKILL_SOURCE_ICONS[sourceKind] || Folder;
+  return (
+    <div
+      className="skill-group-header flex h-9 w-full items-center gap-1 text-[13px] font-medium text-foreground hover:bg-(--bg-hover)"
+      data-source={sourceKind}
     >
-      <Folder size={14} className="shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      <span className="shrink-0 text-muted-foreground">{count}</span>
-      {collapsed ? <CaretRight size={13} /> : <CaretDown size={13} />}
-    </button>
-      {actions ? (
-        <div
-          className="flex shrink-0 items-center gap-0.5 pr-0.5"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {actions}
-        </div>
-      ) : null}
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex min-w-0 flex-1 items-center gap-2 py-1 pl-[10px] text-left"
+        aria-expanded={!collapsed}
+        title={title}
+      >
+        <SourceIcon size={14} className="shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        <span className="shrink-0 text-muted-foreground">{count}</span>
+        {collapsed ? <CaretRight size={13} /> : <CaretDown size={13} />}
+      </button>
+      {actions}
     </div>
   );
 }
@@ -1356,6 +1356,8 @@ function PackageBatchDialog({
   const [mode, setMode] = useState("agent_requested");
   const [context, setContext] = useState(defaultContext);
   const [enabled, setEnabled] = useState("keep");
+  const isGroup = packageGroup?.kind === "group";
+  const scopeName = packageGroup?.packageName || "";
 
   useEffect(() => {
     if (!open) return;
@@ -1372,10 +1374,12 @@ function PackageBatchDialog({
         </DialogHeader>
         <div className="flex flex-col gap-4 px-4 pb-6 sm:px-6">
           <SettingsSection
-            description={t("skillPackageBatchEditHint").replace(
-              "{{package}}",
-              packageGroup?.packageName || "",
-            )}
+            description={(isGroup
+              ? t("skillGroupBatchEditHint")
+              : t("skillPackageBatchEditHint")
+            )
+              .replace("{{package}}", scopeName)
+              .replace("{{group}}", scopeName)}
             className="gap-4"
           >
             <SettingsField id="package-batch-mode" label={t("skillMode")}>
@@ -1556,6 +1560,9 @@ export function SkillPanel({ projectDirs = [] }) {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
   const [selectedSkill, setSelectedSkill] = useState(null);
+  const dropRef = useRef(null);
+  const [detailMode, setDetailMode] = useState("view");
+  // Skill groups start collapsed; only explicitly expanded keys render their cards.
   const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const [activeTab, setActiveTab] = useState("global");
   const [query, setQuery] = useState("");
@@ -1641,10 +1648,10 @@ export function SkillPanel({ projectDirs = [] }) {
     setPendingDelete({ kind: "skill", skill, items: [skill] });
   };
 
-  const handleDeletePackage = (packageGroup) => {
+  const handleDeleteGroup = (packageGroup) => {
     if (!packageGroup?.items?.length) return;
     setPendingDelete({
-      kind: "package",
+      kind: packageGroup.kind === "group" ? "group" : "package",
       packageName: packageGroup.packageName,
       items: packageGroup.items,
       representative: packageGroup.representative,
@@ -1685,6 +1692,7 @@ export function SkillPanel({ projectDirs = [] }) {
 
   const handleSave = () => {
     setEditing(null);
+    setSelectedSkill(null);
     loadSkills();
   };
 
@@ -1819,7 +1827,10 @@ export function SkillPanel({ projectDirs = [] }) {
           metadata.mode = patch.mode;
           metadata.disableModelInvocation = false;
         }
-        if (patch.enabled !== undefined) metadata.enabled = patch.enabled;
+        // Builtin skills keep their own routing config; enabled isn't writable for them.
+        if (patch.enabled !== undefined && !isBuiltin(skill)) {
+          metadata.enabled = patch.enabled;
+        }
         await api.updateSkillMetadata(skill.name, metadata);
       }
       setPendingBatchPackage(null);
@@ -1831,51 +1842,46 @@ export function SkillPanel({ projectDirs = [] }) {
     }
   };
 
-  const enabledCount = skills.filter(isEnabled).length;
-  const customCount = skills.filter((skill) => !isBuiltin(skill)).length;
+  const scopedSkills = useMemo(
+    () => skills.filter((skill) => skillMatchesTab(skill, activeTab)),
+    [skills, activeTab],
+  );
+  const activeFilter = SKILL_FILTERS.find(option => option.id === filter);
   const filteredSkills = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return skills.filter((skill) => {
-      if (!skillMatchesTab(skill, activeTab)) return false;
-      if (filter === "custom") {
-        if (skill.scope === "builtin" || skillPackageIsUpdatable(skill)) {
-          return false;
-        }
-      }
-      if (filter === "remote" && !skillPackageIsUpdatable(skill)) return false;
+    return scopedSkills.filter((skill) => {
+      if (!activeFilter.match(skill)) return false;
       if (!needle) return true;
       return (
         skill.name.toLowerCase().includes(needle) ||
+        String(skill.description || "").toLowerCase().includes(needle) ||
         String(skill.packageName || "")
           .toLowerCase()
           .includes(needle) ||
         String(skillAuthorLabel(skill)).toLowerCase().includes(needle)
       );
     });
-  }, [skills, query, filter, activeTab]);
+  }, [scopedSkills, query, activeFilter]);
 
   const packageGroupedSkills = useMemo(
     () => groupSkillsByPackage(filteredSkills),
     [filteredSkills],
   );
 
-  useEffect(() => {
-    if (filteredSkills.length === 0) {
-      setSelectedSkill(null);
-      return;
-    }
-    const refreshedSelection = selectedSkill
-      ? filteredSkills.find(
-          (skill) => skillKey(skill) === skillKey(selectedSkill),
-        )
-      : null;
-    if (refreshedSelection) {
-      if (refreshedSelection !== selectedSkill)
-        setSelectedSkill(refreshedSelection);
-      return;
-    }
-      setSelectedSkill(filteredSkills[0]);
-  }, [filteredSkills, selectedSkill]);
+  // 未分组 is not a cloned package: batch edit applies, package update does not.
+  const ungroupedBatchGroup = {
+    key: UNGROUPED_GROUP_KEY,
+    kind: "group",
+    packageName: t("skillUngrouped"),
+    packageSource: "",
+    items: packageGroupedSkills.ungrouped.filter((skill) => !isBuiltin(skill)),
+  };
+
+  const detailSkill = selectedSkill && scopedSkills.find(item => skillKey(item) === skillKey(selectedSkill));
+  const renderCards = items => items.map(skill => (
+    <SkillCard key={skillKey(skill)} skill={skill} onDelete={handleDelete} onToggle={handleToggle}
+      onSelect={(item, mode = "view") => { setSelectedSkill(item); setDetailMode(mode); }} />
+  ));
 
   const toggleSkillGroup = useCallback((key) => {
     setExpandedGroups((current) => {
@@ -1888,7 +1894,7 @@ export function SkillPanel({ projectDirs = [] }) {
 
   const renderSkillList = () => (
     <>
-      {skills.length === 0 && !editing && (
+      {scopedSkills.length === 0 && !editing && (
         <Empty className="rounded-lg py-8">
           <EmptyDescription className="text-[13px] text-(--text-primary)">
             {t("noSkills")}
@@ -1899,183 +1905,122 @@ export function SkillPanel({ projectDirs = [] }) {
         </Empty>
       )}
 
-      {skills.length > 0 && filteredSkills.length === 0 && (
+      {scopedSkills.length > 0 && filteredSkills.length === 0 && (
         <div className="py-8 text-center text-[12px] text-(--text-muted)">
           {t("noMatches")}
         </div>
       )}
 
-      {skills.length > 0 && filteredSkills.length > 0 && (
+      {scopedSkills.length > 0 && filteredSkills.length > 0 && (
         <div className="grid gap-2">
-            {packageGroupedSkills.packages.map((pkg) => {
-              const collapsed = !expandedGroups.has(pkg.key);
+          {packageGroupedSkills.packages.map((pkg) => {
+            const collapsed = !expandedGroups.has(pkg.key);
             return (
-                <div key={pkg.key} className="grid gap-1">
+              <div key={pkg.key} className="min-w-0">
                 <SkillGroupHeader
-                    name={pkg.packageName}
-                    count={pkg.items.length}
+                  name={pkg.packageName}
+                  count={pkg.items.length}
                   collapsed={collapsed}
-                    title={pkg.packageSource || pkg.key}
-                    onClick={() => toggleSkillGroup(pkg.key)}
-                    actions={
-                      <SkillPackageActions
-                        updating={updatingPackageKey === pkg.key}
-                        disabled={!!updatingPackageKey || installing}
-                        onEdit={() => setPendingBatchPackage(pkg)}
-                        onUpdate={() => handleUpdatePackage(pkg.representative, pkg.key)}
-                        onDelete={() => handleDeletePackage(pkg)}
-                      />
-                    }
-                />
-                {!collapsed && (
-                    <div className="grid gap-2 pl-1">
-                    <SkillCards
-                        items={pkg.items}
-                      selectedSkill={selectedSkill}
-                      onSelect={setSelectedSkill}
+                  title={pkg.packageSource || pkg.key}
+                  sourceKind={pkg.sourceKind}
+                  onClick={() => toggleSkillGroup(pkg.key)}
+                  actions={
+                    <SkillPackageActions
+                      updating={updatingPackageKey === pkg.key}
+                      disabled={!!updatingPackageKey || installing}
+                      onEdit={() => setPendingBatchPackage(pkg)}
+                      onUpdate={() => handleUpdatePackage(pkg.representative, pkg.key)}
+                      onDelete={() => handleDeleteGroup(pkg)}
                     />
-                  </div>
-                )}
+                  }
+                />
+                {!collapsed && <div>{renderCards(pkg.items)}</div>}
               </div>
             );
           })}
-            {packageGroupedSkills.ungrouped.length > 0 && (
-              <div className="grid gap-1">
-                <SkillGroupHeader
-                  name={t("skillUngrouped")}
-                  count={packageGroupedSkills.ungrouped.length}
-                  collapsed={!expandedGroups.has("ungrouped")}
-                  title="ungrouped"
-                  onClick={() => toggleSkillGroup("ungrouped")}
-                />
-                {expandedGroups.has("ungrouped") && (
-                  <div className="grid gap-2">
-                    <SkillCards
-                      items={packageGroupedSkills.ungrouped}
-                      selectedSkill={selectedSkill}
-                      onSelect={setSelectedSkill}
+          {packageGroupedSkills.ungrouped.length > 0 && (
+            <div className="min-w-0">
+              <SkillGroupHeader
+                name={t("skillUngrouped")}
+                count={packageGroupedSkills.ungrouped.length}
+                collapsed={!expandedGroups.has(UNGROUPED_GROUP_KEY)}
+                title={t("skillUngrouped")}
+                sourceKind="local"
+                onClick={() => toggleSkillGroup(UNGROUPED_GROUP_KEY)}
+                actions={
+                  ungroupedBatchGroup.items.length > 0 ? (
+                    <SkillPackageActions
+                      label={t("skillGroupActions")}
+                      deleteLabel={t("deleteSkillGroup")}
+                      allowUpdate={false}
+                      disabled={!!updatingPackageKey || installing}
+                      onEdit={() => setPendingBatchPackage(ungroupedBatchGroup)}
+                      onDelete={() => handleDeleteGroup(ungroupedBatchGroup)}
                     />
-                  </div>
-                )}
-              </div>
-            )}
+                  ) : undefined
+                }
+              />
+              {expandedGroups.has(UNGROUPED_GROUP_KEY) && (
+                <div>{renderCards(packageGroupedSkills.ungrouped)}</div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </>
   );
 
-  if (loading) {
-    return (
-      <div className="py-8 text-center text-[12px] text-(--text-muted)">
-        {t("loading")}...
-      </div>
-    );
-  }
+  const startInstall = () => {
+    window.clearTimeout(skillSelectTimerRef.current);
+    setInstallError("");
+    setInstallTarget(activeTab);
+    setInstallOpen(true);
+  };
+
+  const pendingDeleteCopy = deleteConfirmCopy(pendingDelete, activeTab);
 
   return (
     <>
-      <Tabs
-        value={activeTab}
-        onValueChange={setActiveTab}
-        className="h-full min-h-0 gap-0"
-      >
-        <div className="flex shrink-0 items-center border-b border-(--border-default) px-3 py-2">
-          <TabsList variant="line" className="h-8">
-            {SKILL_TABS.map((tabValue) => (
-              <TabsTrigger key={tabValue} value={tabValue}>
-                {skillTabLabel(tabValue)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </div>
-        <TabsContent value={activeTab} className="min-h-0 flex-1">
-      <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <div className="flex min-h-0 flex-col gap-3 border-b border-(--border-default) p-3 lg:border-b-0 lg:border-r">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            {skills.length > 0 && (
-              <p className="text-[12px] text-(--text-muted)">
-                {enabledCount}/{skills.length} {t("enabled")} · {customCount}{" "}
-                {t("custom")}
-              </p>
-            )}
-            <div className="flex items-center gap-2 sm:ml-auto">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  window.clearTimeout(skillSelectTimerRef.current);
-                  setInstallError("");
-                  setInstallTarget(activeTab || "global");
-                  setInstallOpen(true);
-                }}
-              >
-                <Download size={13} />
-                {t("installSkill")}
-              </Button>
-              <Button onClick={() => setEditing("new")}>
-                <Plus size={13} />
-                {t("addSkill")}
-              </Button>
+      <ResourceLayout
+        tabs={SKILL_TABS.map(id => ({ id, label: skillTabLabel(id) }))}
+        value={activeTab} onChange={tab => { setSelectedSkill(null); setActiveTab(tab); }}
+        query={query} onQueryChange={detailSkill ? undefined : setQuery} placeholder={t("searchSkills")}
+        onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+        onDrop={event => {
+          if (installing || installOpen || !event.dataTransfer.types.includes("Files")) return;
+          startInstall();
+          dropRef.current?.handleDrop(event);
+        }}
+        sidebar={<ResourceNav value={filter} onChange={id => { setSelectedSkill(null); setFilter(id); }}
+          options={SKILL_FILTERS.map(option => ({
+            ...option, label: t(option.label), count: scopedSkills.filter(option.match).length,
+            group: option.id === "builtin" ? t("resourceSource") : undefined,
+          }))} />}
+        footer={!detailSkill && <>
+          <span className="mr-auto hidden items-center gap-2 resource-caption text-(--text-muted) sm:flex"><FolderOpen size={16} />{t("skillListDrop")}</span>
+          <Button variant="outline" onClick={() => setEditing("new")}>{t("newSkill")}</Button>
+          <Button onClick={startInstall}><Plus size={14} />{t("installSkill")}</Button>
+        </>}>
+        {actionError && <p role="alert" className="text-xs text-(--accent-red)">{actionError}</p>}
+        {detailSkill ? (
+          <>
+            <Button variant="ghost" size="sm" className="self-start" onClick={() => setSelectedSkill(null)}><ArrowLeft />{t("resourceBack")}</Button>
+            <div className="min-h-0 flex-1">
+              <SkillDetailPane skill={detailSkill} initialMode={detailMode} onSave={handleSave} onDelete={handleDelete} onToggle={handleToggle} />
             </div>
-          </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="relative min-w-0 flex-1">
-                <MagnifyingGlass
-                  size={13}
-                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-(--text-muted)"
-                />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t("searchSkills")}
-                  className="h-9 pl-8 text-[13px]"
-                />
-              </div>
-              <SettingsSegmentedControl
-                idPrefix="skill-filter"
-                value={filter}
-                onValueChange={setFilter}
-                options={FILTERS.map((item) => ({
-                  value: item,
-                  label: t(`filter_${item}`),
-                }))}
-                className="w-full shrink-0 [&_button]:truncate [&_button]:text-[11px] sm:[&_button]:text-[12px]"
-              />
+          </>
+        ) : (
+          <>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-[16px] font-semibold">{t(activeFilter.label)}</h3>
+              <Button variant="outline" size="sm" className="min-h-8 text-[13px]" onClick={() => setIndexPreviewOpen(true)}><ListBullets />{t("previewSkillIndex")}</Button>
             </div>
-
-          {actionError ? (
-            <div className="rounded-md border border-(--accent-red) bg-(--accent-red-bg) px-3 py-2 text-[12px] text-(--accent-red)">
-              {actionError}
+            <div className="resource-scroll" key={activeTab + filter}>
+              {loading ? <Empty>{t("loading")}</Empty> : renderSkillList()}
             </div>
-          ) : null}
-
-          <div className="min-h-[220px] flex-1 overflow-y-auto scroll-smooth pr-2 [scrollbar-gutter:stable]">
-            {renderSkillList()}
-          </div>
-          <div className="flex shrink-0 items-center border-t border-(--border-default) pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-8 px-2 text-[12px] text-(--text-secondary)"
-              onClick={() => setIndexPreviewOpen(true)}
-            >
-              <ListBullets size={13} />
-              {t("previewSkillIndex")}
-            </Button>
-          </div>
-        </div>
-        <div className="hidden min-h-0 bg-(--bg-primary) lg:block">
-          <SkillDetailPane
-            skill={selectedSkill}
-            onSave={handleSave}
-            onDelete={handleDelete}
-            onToggle={handleToggle}
-          />
-        </div>
-      </div>
-        </TabsContent>
-      </Tabs>
+          </>
+        )}
+      </ResourceLayout>
 
       <SkillIndexPreviewDialog
         open={indexPreviewOpen}
@@ -2093,6 +2038,7 @@ export function SkillPanel({ projectDirs = [] }) {
         }}
       />
       <InstallDialog
+        dropRef={dropRef}
         open={installOpen}
         onOpenChange={setInstallOpen}
         installSource={installSource}
@@ -2140,31 +2086,8 @@ export function SkillPanel({ projectDirs = [] }) {
       />
       <ConfirmDialog
         open={!!pendingDelete}
-        title={
-          pendingDelete?.kind === "package"
-            ? t("deleteSkillPackageConfirm")
-            : t("deleteSkillConfirm")
-        }
-        description={
-          pendingDelete?.kind === "package"
-            ? t("deleteSkillPackageDescriptionFromTab")
-                .replace("{{context}}", skillTabLabel(activeTab))
-                .replace(
-                  "{{package}}",
-                  pendingDelete.packageName ||
-                    pendingDelete.representative?.name ||
-                    "",
-                )
-                .replace(
-                  "{{skills}}",
-                  (pendingDelete.items || []).map((item) => item.name).join(", "),
-                )
-            : pendingDelete?.skill
-              ? t("deleteSkillDescriptionFromTab")
-                  .replace("{{context}}", skillTabLabel(activeTab))
-                  .replace("{{name}}", pendingDelete.skill.name)
-              : ""
-        }
+        title={pendingDeleteCopy.title}
+        description={pendingDeleteCopy.description}
         loading={deleting}
         onOpenChange={(open) => !open && !deleting && setPendingDelete(null)}
         onConfirm={confirmDeleteSkill}

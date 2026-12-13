@@ -290,7 +290,7 @@ test('headless review auto-denies commands that need approval', async () => {
   // The denied tool result is in messages; confirm the loop still finished.
   const toolMsg = result.messages?.find((message) => message.role === 'tool');
   assert.ok(toolMsg, 'expected a tool result');
-  assert.match(String(toolMsg.content), /nobody is present|needs approval/i);
+  assert.match(String(toolMsg.content), /needs tool approval from a person/i);
 });
 
 test('always-allow remembers the arity prefix for later commands in the same session', async () => {
@@ -312,10 +312,10 @@ test('always-allow remembers the arity prefix for later commands in the same ses
     requestCompletion: async () => {
       completions += 1;
       if (completions === 1) {
-        return { text: '', toolCalls: [{ id: 'a', name: 'run', arguments: JSON.stringify({ command: 'npm install lodash' }) }] };
+        return { text: '', toolCalls: [{ id: 'a', name: 'run', arguments: JSON.stringify({ command: 'custom-inspect lodash' }) }] };
       }
       if (completions === 2) {
-        return { text: '', toolCalls: [{ id: 'b', name: 'run', arguments: JSON.stringify({ command: 'npm install underscore' }) }] };
+        return { text: '', toolCalls: [{ id: 'b', name: 'run', arguments: JSON.stringify({ command: 'custom-inspect underscore' }) }] };
       }
       return { text: 'done', toolCalls: [] };
     },
@@ -327,9 +327,9 @@ test('always-allow remembers the arity prefix for later commands in the same ses
     },
   });
   assert.equal(result.text, 'done');
-  assert.deepEqual(executed, ['npm install lodash', 'npm install underscore']);
-  assert.ok(sessionAllows.some((rule) => rule.action === 'shell' && rule.resource === 'npm install *' && rule.effect === 'allow'));
-  assert.ok(persisted.some((rule) => rule.resource === 'npm install *'));
+  assert.deepEqual(executed, ['custom-inspect lodash', 'custom-inspect underscore']);
+  assert.ok(sessionAllows.some((rule) => rule.action === 'shell' && rule.resource === 'custom-inspect *' && rule.effect === 'allow'));
+  assert.ok(persisted.some((rule) => rule.resource === 'custom-inspect *'));
 });
 
 test('coding mode adds no permission overlay to the default rules', () => {

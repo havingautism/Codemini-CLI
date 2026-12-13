@@ -1,38 +1,34 @@
-/* A small, soft lift marks focus without adding another visible rim. */
 :root {
   --focus-indicator: color-mix(in srgb, var(--text-primary) 65%, var(--bg-primary));
-  --focus-shadow: 0 2px 8px color-mix(in srgb, black 12%, transparent);
-}
-
-:root[data-theme="dark"] {
-  --focus-shadow: 0 2px 8px color-mix(in srgb, black 32%, transparent);
 }
 
 :is(button, a, select, summary, [tabindex], [role="button"], [role="option"]):focus-visible {
-  outline: none;
-  box-shadow: var(--focus-shadow);
+  outline: 1px solid var(--focus-indicator);
+  outline-offset: -1px;
 }
 
-/* Keep the existing field edge and add only a soft shadow. */
 :root[data-theme] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]):focus {
-  outline: none;
-  box-shadow: var(--focus-shadow);
+  outline: 1px solid var(--focus-indicator);
+  outline-offset: -1px;
+  box-shadow: none;
 }
 
 :root[data-theme] :is(input, textarea, select)[aria-invalid="true"]:focus {
+  outline-color: var(--accent-red);
   border-color: var(--accent-red);
 }
 
-/* The composer owns its original halo; search wrappers use the shared shadow.
-   Inner text fields never add a second focus treatment. */
+/* Draw focus on the search shell so the icon and text share one edge. */
+.panel-search-field:focus-within,
 .scrapbook-picker-search-shell:focus-within,
 .action-skill-palette-search-shell:focus-within {
-  outline: none;
-  box-shadow: var(--focus-shadow);
+  outline: 1px solid var(--focus-indicator);
+  outline-offset: -1px;
 }
 
 /* A shell is the only surface. Hover and focus stay on that shell. */
 :is(
+  .panel-search-field,
   .project-picker-address,
   .project-picker-search,
   .codemini-sidebar-search-field,
@@ -46,7 +42,7 @@
   box-shadow: none;
 }
 
-:root[data-theme] :is(.codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell, .project-picker-address, .project-picker-search, .codemini-sidebar-search-field) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
+:root[data-theme] :is(.panel-search-field, .codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell, .project-picker-address, .project-picker-search, .codemini-sidebar-search-field) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
   outline: none;
   box-shadow: none;
 }
@@ -79,13 +75,14 @@
 
   :root[data-theme] :is(input, textarea, select):focus,
   :root[data-theme] .codemini-input-shell:has(textarea:focus),
+  .panel-search-field:focus-within,
   .scrapbook-picker-search-shell:focus-within,
   .action-skill-palette-search-shell:focus-within {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
 
-  :root[data-theme] :is(.codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
+  :root[data-theme] :is(.panel-search-field, .codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
     outline: none;
   }
 }

@@ -84,11 +84,8 @@ export function getSandboxModeOptions({ sandboxMode, availability = null } = {})
       description: t("sandboxDangerFullAccessModeDesc"),
       icon: Warning,
     },
-  ].filter((option) =>
-    option.value === "danger-full-access"
-    || (availability?.confineAvailable !== false
-      && (option.value !== "workspace-write" || sandboxMode !== "danger-full-access")),
-  );
+  ].filter((option) => option.value === sandboxMode || option.value === "danger-full-access"
+    || availability?.confineAvailable !== false);
 }
 
 export function getProviderOptions() {

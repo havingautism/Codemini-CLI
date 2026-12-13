@@ -19,15 +19,15 @@ export function findGatewayPreset(id, protocol, baseUrl) {
     || catalog.providers.find(matches);
 }
 
-const fieldShellClass = "flex min-h-9 w-full min-w-0 items-center rounded-lg border border-(--border-strong) bg-(--bg-input) text-[13px] font-normal text-(--text-primary) transition-[border-color,background-color] outline-none hover:border-(--control-border-hover) hover:bg-(--bg-primary)";
+const fieldShellClass = "flex min-h-9 w-full min-w-0 items-center rounded-(--radius-control) border border-(--border-strong) bg-(--bg-input) text-[13px] font-normal text-(--text-primary) transition-[border-color,background-color] outline-none hover:border-(--control-border-hover) hover:bg-(--bg-primary)";
 
-const menuItemClass = "relative z-1 flex min-h-8 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] text-(--text-primary) outline-none transition-colors data-[selected=true]:bg-(--bg-hover) data-[disabled=true]:cursor-default data-[disabled=true]:text-(--text-muted) data-[disabled=true]:opacity-60";
+const menuItemClass = "relative z-1 flex min-h-8 cursor-pointer items-center gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-[13px] text-(--text-primary) outline-none transition-colors data-[selected=true]:bg-(--bg-hover) data-[disabled=true]:cursor-default data-[disabled=true]:text-(--text-muted) data-[disabled=true]:opacity-60";
 
 const popoverSearchInputClass = "min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-(--text-primary) outline-none placeholder:text-(--text-muted)";
 
 function PopoverSearchBar({ value, onValueChange, label, placeholder }) {
   return (
-    <div className="mb-1.5 flex h-8 items-center gap-2 rounded-lg bg-(--bg-hover) px-2.5 text-(--text-muted)">
+    <div className="mb-1.5 flex h-8 items-center gap-2 rounded-(--radius-control) bg-(--bg-hover) px-2.5 text-(--text-muted)">
       <MagnifyingGlass size={14} aria-hidden="true" className="shrink-0" />
       <Command.Input
         value={value}
@@ -152,7 +152,6 @@ export function GatewayModelField({ id, value, models = [], placeholder, disable
   const filtered = search
     ? models.filter((modelId) => modelId.toLowerCase().includes(search))
     : models;
-  const showSearch = models.length > 6;
 
   const choose = (modelId) => {
     onChange(modelId);
@@ -221,15 +220,13 @@ export function GatewayModelField({ id, value, models = [], placeholder, disable
         </div>
       </PopoverAnchor>
       <PopoverContent align="start" sideOffset={6} className="w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-1.5">
-        <Command label={t("gatewayChooseModel")} shouldFilter={false}>
-          {showSearch && (
+        <Command label={t("gatewayChooseModel")} defaultValue={value} shouldFilter={false}>
             <PopoverSearchBar
               value={query}
               onValueChange={setQuery}
               label={t("gatewayModelSearch")}
               placeholder={t("gatewayModelSearch")}
             />
-          )}
           <Command.List className="max-h-64 scroll-py-1 overflow-y-auto overscroll-contain">
             <GlideMenu className="flex flex-col gap-0.5">
               {!filtered.length && (

@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef, useImperativeHandle } from 'react';
 import {
   ArrowClockwise,
   CheckCircle,
-  Folder,
-  PencilSimple,
+  Globe,
   PlugsConnected,
   Plus,
   Trash,
   WarningCircle,
 } from '@/lib/icons';
-import { ResourceLibraryDialog } from '@/components/ResourceLibraryDialog.jsx';
+import { ResourceLibraryDialog, ResourceLayout, ResourceNav } from '@/components/ResourceLibraryDialog.jsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.jsx';
+import { StringListField } from "@/components/settings/StringListField.jsx";
 import { SettingsField } from '@/components/settings/SettingsField.jsx';
 import {
   Dialog,
@@ -95,25 +95,15 @@ function serverSubtitle(server) {
   return [server.command, ...(server.args || [])].filter(Boolean).join(' ') || t('mcpStdio');
 }
 
-function McpServerEditorDialog({ open, server, onOpenChange, onSaved }) {
+function McpServerEditor({ server, guard, layout, onCancel, onSaved }) {
   const [editor, setEditor] = useState(() => createEditor(server));
-  const [baseline, setBaseline] = useState('');
+  const [baseline] = useState(() => JSON.stringify(editor));
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [confirmClose, setConfirmClose] = useState(false);
+  const [pending, setPending] = useState(null);
   const originalId = String(server?.id || '');
-
-  useEffect(() => {
-    if (!open) return;
-    const next = createEditor(server);
-    setEditor(next);
-    setBaseline(JSON.stringify(next));
-    setError('');
-    setNotice('');
-    setConfirmClose(false);
-  }, [open, server]);
 
   const dirty = JSON.stringify(editor) !== baseline;
   const tools = editor.cachedTools || [];
@@ -124,13 +114,11 @@ function McpServerEditorDialog({ open, server, onOpenChange, onSaved }) {
     setNotice('');
   };
 
-  const requestClose = (nextOpen) => {
-    if (!nextOpen && dirty) {
-      setConfirmClose(true);
-      return;
-    }
-    onOpenChange(nextOpen);
-  };
+  useImperativeHandle(guard, () => (proceed) => {
+    if (saving || testing) return;
+    if (dirty) setPending(() => proceed);
+    else proceed();
+  });
 
   const testConnection = async () => {
     setTesting(true);
@@ -175,14 +163,17 @@ function McpServerEditorDialog({ open, server, onOpenChange, onSaved }) {
 
   return (
     <>
-      <Dialog open={open} onOpenChange={requestClose}>
-        <DialogContent className="flex max-h-[88vh] w-[calc(100vw-2rem)] max-w-[780px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[780px]">
-          <DialogHeader className="shrink-0 border-b border-(--border-default) px-6">
-            <DialogTitle>{originalId ? t('mcpEditServer') : t('mcpNewServer')}</DialogTitle>
-            <DialogDescription>{t('mcpEditorHint')}</DialogDescription>
-          </DialogHeader>
-
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+      <ResourceLayout {...layout} footer={<>
+            <Button variant="ghost" className="mr-auto" onClick={onCancel} disabled={saving || testing}>{t('cancel')}</Button>
+            <Button variant="outline" onClick={testConnection} disabled={saving || testing}>
+              {testing ? t('mcpTesting') : t('mcpTestConnection')}
+            </Button>
+            <Button onClick={save} disabled={saving || testing || !dirty}>
+              {saving ? t('saving') : t('save')}
+            </Button>
+          </>}>
+          <div className="resource-scroll">
+            <h3 className="mb-3 text-[15px] font-medium">{originalId ? server.name : t('mcpNewServer')}</h3>
             <div className="grid gap-5">
               {error ? <Alert variant="destructive"><WarningCircle /><AlertDescription>{error}</AlertDescription></Alert> : null}
               {notice ? <Alert><CheckCircle /><AlertDescription>{notice}</AlertDescription></Alert> : null}
@@ -193,21 +184,21 @@ function McpServerEditorDialog({ open, server, onOpenChange, onSaved }) {
                   <div className="text-[13px] font-medium">{t('enabled')}</div>
                   <p className="text-[11px] text-(--text-muted)">{t('mcpEnableHint')}</p>
                 </div>
-                <Switch checked={editor.enabled} onCheckedChange={(enabled) => update({ enabled })} disabled={saving || testing} />
+                <Switch aria-label={t('enabled')} checked={editor.enabled} onCheckedChange={(enabled) => update({ enabled })} disabled={saving || testing} />
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <SettingsField id="mcp-name" label={t('name')}>
-                  <Input value={editor.name} onChange={(event) => update({ name: event.target.value })} onBlur={() => {
+                  <Input id="mcp-name" value={editor.name} onChange={(event) => update({ name: event.target.value })} onBlur={() => {
                     if (!editor.id && editor.name) update({ id: editor.name.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '') });
                   }} />
                 </SettingsField>
                 <SettingsField id="mcp-id" label={t('mcpServerId')} description={t('mcpServerIdHint')}>
-                  <Input value={editor.id} className="font-mono" onChange={(event) => update({ id: event.target.value })} />
+                  <Input id="mcp-id" value={editor.id} className="font-mono" onChange={(event) => update({ id: event.target.value })} />
                 </SettingsField>
                 <SettingsField id="mcp-transport" label={t('mcpTransport')} className="sm:col-span-2">
                   <Select value={editor.transport} onValueChange={(transport) => update({ transport })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger id="mcp-transport"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="stdio">{t('mcpStdio')} · {t('mcpStdioHint')}</SelectItem>
                       <SelectItem value="http">{t('mcpHttp')} · {t('mcpHttpHint')}</SelectItem>
@@ -219,31 +210,31 @@ function McpServerEditorDialog({ open, server, onOpenChange, onSaved }) {
               {editor.transport === 'stdio' ? (
                 <div className="grid gap-4 rounded-xl border border-(--border-default) bg-(--bg-subtle)/40 p-4">
                   <SettingsField id="mcp-command" label={t('mcpCommand')} description={t('mcpCommandHint')}>
-                    <Input value={editor.command} className="font-mono" placeholder="npx" onChange={(event) => update({ command: event.target.value })} />
+                    <Input id="mcp-command" value={editor.command} className="font-mono" placeholder="npx" onChange={(event) => update({ command: event.target.value })} />
                   </SettingsField>
                   <SettingsField id="mcp-args" label={t('mcpArguments')} description={t('mcpJsonArrayHint')}>
-                    <Textarea value={editor.argsText} className="min-h-24 font-mono text-[12px]" onChange={(event) => update({ argsText: event.target.value })} />
+                    <StringListField id="mcp-args" label={t('mcpArguments')} value={editor.argsText} disabled={saving || testing} onChange={argsText => update({ argsText })} />
                   </SettingsField>
                   <SettingsField id="mcp-cwd" label={t('mcpWorkingDirectory')}>
-                    <Input value={editor.cwd} className="font-mono" onChange={(event) => update({ cwd: event.target.value })} />
+                    <Input id="mcp-cwd" value={editor.cwd} className="font-mono" onChange={(event) => update({ cwd: event.target.value })} />
                   </SettingsField>
                   <SettingsField id="mcp-env" label={t('mcpEnvironment')} description={t('mcpEnvHint')}>
-                    <Textarea value={editor.envText} className="min-h-24 font-mono text-[12px]" onChange={(event) => update({ envText: event.target.value })} />
+                    <Textarea id="mcp-env" value={editor.envText} className="min-h-24 font-mono text-[12px]" onChange={(event) => update({ envText: event.target.value })} />
                   </SettingsField>
                 </div>
               ) : (
                 <div className="grid gap-4 rounded-xl border border-(--border-default) bg-(--bg-subtle)/40 p-4">
                   <SettingsField id="mcp-url" label={t('mcpUrl')} description={t('mcpUrlHint')}>
-                    <Input value={editor.url} className="font-mono" placeholder="https://example.com/mcp" onChange={(event) => update({ url: event.target.value })} />
+                    <Input id="mcp-url" value={editor.url} className="font-mono" placeholder="https://example.com/mcp" onChange={(event) => update({ url: event.target.value })} />
                   </SettingsField>
                   <SettingsField id="mcp-headers" label={t('mcpHeaders')} description={t('mcpHeadersHint')}>
-                    <Textarea value={editor.headersText} className="min-h-24 font-mono text-[12px]" onChange={(event) => update({ headersText: event.target.value })} />
+                    <Textarea id="mcp-headers" value={editor.headersText} className="min-h-24 font-mono text-[12px]" onChange={(event) => update({ headersText: event.target.value })} />
                   </SettingsField>
                 </div>
               )}
 
               <SettingsField id="mcp-timeout" label={t('mcpTimeout')} description={t('mcpTimeoutHint')}>
-                <Input type="number" min="1000" step="1000" value={editor.timeoutMs} onChange={(event) => update({ timeoutMs: event.target.value })} />
+                <Input id="mcp-timeout" type="number" min="1000" step="1000" value={editor.timeoutMs} onChange={(event) => update({ timeoutMs: event.target.value })} />
               </SettingsField>
 
               <div className="rounded-xl border border-(--border-default) p-4">
@@ -277,24 +268,16 @@ function McpServerEditorDialog({ open, server, onOpenChange, onSaved }) {
             </div>
           </div>
 
-          <DialogFooter className="shrink-0 border-t border-(--border-default) px-5 py-4 sm:px-6">
-            <Button variant="outline" onClick={testConnection} disabled={saving || testing}>
-              {testing ? t('mcpTesting') : t('mcpTestConnection')}
-            </Button>
-            <Button onClick={save} disabled={saving || testing || !dirty}>
-              {saving ? t('saving') : t('save')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      </ResourceLayout>
       <ConfirmDialog
-        open={confirmClose}
+        open={!!pending}
         title={t('mcpDiscardChanges')}
         description={t('mcpDiscardChangesHint')}
         confirmLabel={t('discard')}
+        cancelLabel={t('keepEditing')}
         confirmVariant="destructive"
-        onOpenChange={setConfirmClose}
-        onConfirm={() => { setConfirmClose(false); onOpenChange(false); }}
+        onOpenChange={open => { if (!open) setPending(null); }}
+        onConfirm={() => { setPending(null); pending?.(); }}
       />
     </>
   );
@@ -362,7 +345,8 @@ function McpToolSyncDialog({ preview, selectedNames, applying, onSelectedNamesCh
   );
 }
 
-function McpPanel() {
+function McpPanel({ guard }) {
+  const [query, setQuery] = useState("");
   const [servers, setServers] = useState([]);
   const [selectedServerId, setSelectedServerId] = useState('');
   const [editorServer, setEditorServer] = useState(null);
@@ -420,6 +404,7 @@ function McpPanel() {
   };
 
   const saveServerPatch = async (server, patch) => {
+    setSaving(true);
     const previous = servers;
     const updated = { ...server, ...patch };
     setServers((current) => current.map((item) => item.id === server.id ? updated : item));
@@ -430,6 +415,8 @@ function McpPanel() {
     } catch (err) {
       setServers(previous);
       setError(err?.message || t('mcpSaveFailed'));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -439,6 +426,20 @@ function McpPanel() {
         tool.name === toolName ? { ...tool, enabled } : tool,
       ),
     });
+  };
+
+  const testSavedConnection = async () => {
+    setSaving(true);
+    setNotice('');
+    setError('');
+    try {
+      const result = await api.testMcpServer(selectedServer);
+      setNotice(t('mcpSavedTestResult').replace('{{count}}', String(result.tools?.length || 0)));
+    } catch (err) {
+      setError(err?.message || t('mcpTestFailed'));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const previewToolUpdate = async (server) => {
@@ -493,137 +494,94 @@ function McpPanel() {
   const selectedTools = selectedServer?.cachedTools || [];
   const selectedEnabledTools = selectedTools.filter((tool) => tool.enabled !== false).length;
 
+  const navigate = action => guard.current ? guard.current(action) : action();
+  const showTools = () => navigate(() => setEditorServer(null));
+  const busy = loading || saving || !!syncingServerId;
+  const layout = {
+    tabs: [
+      { id: 'tools', label: t('resourceTools') },
+      { id: 'connection', label: t('resourceConnection'), disabled: !selectedServer && !editorServer },
+    ],
+    value: editorServer ? 'connection' : 'tools',
+    onChange: tab => {
+      if (tab === 'tools') showTools();
+      else if (!editorServer && !busy) setEditorServer(selectedServer);
+    },
+    sidebar: servers.length > 0 && (
+      <ResourceNav value={editorServer ? editorServer.id : selectedServerId}
+        options={servers.map(server => ({
+          id: server.id, label: server.name, title: serverSubtitle(server),
+          icon: server.transport === 'http' ? Globe : PlugsConnected, disabled: busy,
+        }))}
+        onChange={id => {
+          if (id === (editorServer ? editorServer.id : selectedServerId)) return;
+          navigate(() => {
+            setSelectedServerId(id);
+            setQuery('');
+            setNotice('');
+            setError('');
+            if (editorServer) setEditorServer(servers.find(server => server.id === id));
+          });
+        }} />
+    ),
+  };
+
+  if (editorServer) return (
+    <McpServerEditor key={editorServer.id} server={editorServer} guard={guard} layout={layout}
+      onCancel={showTools} onSaved={handleSaved} />
+  );
+
+  const matches = selectedTools.filter(tool =>
+    [tool.name, tool.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(220px,42%)_minmax(0,1fr)] lg:grid-cols-[360px_minmax(0,1fr)] lg:grid-rows-1">
-        <div className="flex min-h-0 flex-col border-b border-(--border-default) lg:border-b-0 lg:border-r">
-          <div className="flex shrink-0 items-start justify-between gap-3 border-b border-(--border-default) px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-[13px] font-medium text-(--text-primary)">{t('mcpServers')}</div>
-              <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-(--text-muted)">{t('mcpServersHint')}</p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button variant="ghost" size="icon-sm" onClick={() => load()} disabled={loading || saving} title={t('refresh')}>
-                <ArrowClockwise className={cn(loading && 'animate-spin')} />
-              </Button>
-              <Button size="sm" onClick={() => setEditorServer(emptyServer())} disabled={saving}>
-                <Plus />{t('mcpAddServer')}
-              </Button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3 [scrollbar-gutter:stable]">
-            <div className="grid min-w-0 gap-2">
-              {error ? <Alert variant="destructive"><WarningCircle /><AlertDescription>{error}</AlertDescription></Alert> : null}
-              {notice ? <Alert><CheckCircle /><AlertDescription>{notice}</AlertDescription></Alert> : null}
-              {loading ? (
-                <Empty className="py-12"><EmptyDescription>{t('loading')}...</EmptyDescription></Empty>
-              ) : servers.length === 0 ? (
-                <Empty className="rounded-xl border border-dashed border-(--border-default) py-12">
-                  <PlugsConnected size={28} className="text-(--text-muted)" />
-                  <EmptyDescription>{t('mcpNoServers')}</EmptyDescription>
-                  <Button size="sm" variant="outline" onClick={() => setEditorServer(emptyServer())}><Plus />{t('mcpAddServer')}</Button>
-                </Empty>
-              ) : servers.map((server) => {
-                const tools = server.cachedTools || [];
-                const enabledTools = tools.filter((tool) => tool.enabled !== false).length;
-                const selected = server.id === selectedServerId;
-                return (
-                  <button
-                    key={server.id}
-                    type="button"
-                    onClick={() => setSelectedServerId(server.id)}
-                    className={cn(
-                      'flex w-full min-w-0 max-w-full items-start gap-3 rounded-lg border border-transparent px-3 py-3 text-left outline-none transition-[background-color,border-color,box-shadow] ',
-                      selected ? 'bg-(--bg-active)' : 'hover:bg-(--bg-hover)',
-                      !server.enabled && 'text-(--text-muted)',
-                    )}
-                    aria-pressed={selected}
-                    title={serverSubtitle(server)}
-                  >
-                    <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', server.enabled ? 'bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.14)]' : 'bg-(--border-default)')} aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-2">
-                        <span className="truncate text-[13px] font-semibold text-(--text-primary)">{server.name}</span>
-                        <Badge variant="outline" className="h-5 shrink-0 rounded-md px-1.5 text-[10px]">{server.transport === 'http' ? t('mcpHttp') : t('mcpStdio')}</Badge>
-                      </span>
-                      <span className="mt-1 block truncate font-mono text-[10px] text-(--text-muted)">{serverSubtitle(server)}</span>
-                      <span className="mt-1.5 block text-[11px] text-(--text-muted)">{t('mcpEnabledToolCount').replace('{{enabled}}', String(enabledTools)).replace('{{count}}', String(tools.length))}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex min-h-0 flex-col bg-(--bg-primary)">
-          {selectedServer ? (
-            <>
-              <div className="flex shrink-0 items-start gap-4 border-b border-(--border-default) px-5 py-4">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--bg-subtle) text-(--text-secondary)">
-                  <Folder size={17} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="truncate text-[17px] font-semibold leading-6 text-(--text-primary)">{selectedServer.name}</h3>
-                    <Badge variant="secondary" className="h-6 rounded-md px-2 text-[11px]">{selectedServer.transport === 'http' ? t('mcpHttp') : t('mcpStdio')}</Badge>
-                  </div>
-                  <p className="mt-1 truncate font-mono text-[11px] leading-5 text-(--text-muted)" title={serverSubtitle(selectedServer)}>{serverSubtitle(selectedServer)}</p>
-                  <p className="mt-1 text-[11px] text-(--text-muted)">{t('mcpEnabledToolCount').replace('{{enabled}}', String(selectedEnabledTools)).replace('{{count}}', String(selectedTools.length))}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button variant="outline" onClick={() => previewToolUpdate(selectedServer)} disabled={!!syncingServerId || saving}>
-                    <ArrowClockwise size={14} className={cn(syncingServerId === selectedServer.id && 'animate-spin')} />
-                    {t('mcpUpdateTools')}
-                  </Button>
-                  <Button variant="outline" onClick={() => setEditorServer(selectedServer)}><PencilSimple size={14} />{t('edit')}</Button>
-                  <Button variant="ghost" size="icon-sm" className="text-(--accent-red) hover:bg-(--accent-red-bg) hover:text-(--accent-red)" onClick={() => setPendingDelete({ id: selectedServer.id, name: selectedServer.name })} title={t('delete')} disabled={saving}><Trash size={15} /></Button>
-                  <Switch checked={selectedServer.enabled} aria-label={`${selectedServer.name} ${t('enabled')}`} onCheckedChange={(enabled) => saveServerPatch(selectedServer, { enabled })} disabled={saving} />
-                </div>
-              </div>
-
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]">
-                <div className="mb-3 flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[13px] font-medium text-(--text-primary)">{t('mcpDiscoveredTools')}</div>
-                    <p className="mt-0.5 text-[11px] leading-4 text-(--text-muted)">{t('mcpDefaultToolsHint')}</p>
-                  </div>
-                  <Badge variant="secondary">{selectedTools.length}</Badge>
-                </div>
-                {selectedTools.length ? (
-                  <div className="grid gap-2 xl:grid-cols-2">
-                    {selectedTools.map((tool) => (
-                      <div key={tool.name} className="flex min-w-0 items-start gap-3 rounded-xl border border-(--border-default) bg-(--bg-subtle)/30 px-3 py-3 transition-colors hover:bg-(--bg-hover)">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-mono text-[12px] font-medium">{tool.name}</div>
-                          <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-(--text-muted)">{tool.description || t('mcpNoDescription')}</p>
-                        </div>
-                        <Switch checked={tool.enabled !== false} aria-label={tool.name} onCheckedChange={(enabled) => toggleTool(selectedServer, tool.name, enabled)} disabled={!selectedServer.enabled || saving} />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <Empty className="rounded-xl border border-dashed border-(--border-default) py-14">
-                    <PlugsConnected size={26} className="text-(--text-muted)" />
-                    <EmptyDescription>{t('mcpTestToDiscover')}</EmptyDescription>
-                    <Button variant="outline" size="sm" onClick={() => setEditorServer(selectedServer)}>{t('mcpTestConnection')}</Button>
-                  </Empty>
-                )}
-              </div>
-            </>
+    <>
+      <ResourceLayout {...layout} query={query} onQueryChange={selectedServer ? setQuery : undefined}
+        placeholder={t('searchMcpTools')}
+        footer={<>
+          {selectedServer && <Button variant="ghost" className="mr-auto" onClick={() => setEditorServer(emptyServer())} disabled={busy}>
+            <Plus />{t('mcpAddServer')}
+          </Button>}
+          <Button variant="ghost" size="icon-sm" onClick={() => load()} disabled={busy} aria-label={t('refresh')} title={t('refresh')}>
+            <ArrowClockwise className={cn(loading && 'animate-spin')} />
+          </Button>
+          {selectedServer && <Button variant="outline" onClick={testSavedConnection} disabled={busy}>{t('mcpTestConnection')}</Button>}
+        </>}>
+        <div className="resource-scroll" key={selectedServerId}>
+          {error && <Alert variant="destructive"><WarningCircle /><AlertDescription>{error}</AlertDescription></Alert>}
+          {notice && <Alert><CheckCircle /><AlertDescription>{notice}</AlertDescription></Alert>}
+          {!selectedServer ? (
+            <Empty className="h-full">
+              <PlugsConnected size={28} className="text-(--text-muted)" />
+              <EmptyDescription>{loading ? t('loading') : t('mcpNoServers')}</EmptyDescription>
+              {!loading && <Button onClick={() => setEditorServer(emptyServer())}><Plus />{t('mcpAddServer')}</Button>}
+            </Empty>
           ) : (
-            <Empty className="h-full"><PlugsConnected size={28} className="text-(--text-muted)" /><EmptyDescription>{t('mcpSelectServer')}</EmptyDescription></Empty>
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="min-w-0 truncate text-[17px] font-semibold">{selectedServer.name}</h3>
+                <Badge className="hidden sm:inline-flex" variant="outline">{selectedServer.transport === 'http' ? t('mcpHttp') : t('mcpStdio')}</Badge>
+                <Switch checked={selectedServer.enabled} aria-label={selectedServer.name} onCheckedChange={enabled => saveServerPatch(selectedServer, { enabled })} disabled={busy} />
+                <Button className="ml-auto" size="sm" variant="outline" onClick={() => previewToolUpdate(selectedServer)} disabled={busy}>
+                  <ArrowClockwise className={cn(syncingServerId && 'animate-spin')} />{t('mcpUpdateTools')}
+                </Button>
+                <Button variant="ghost" size="icon-sm" aria-label={t('delete')} title={t('delete')} onClick={() => setPendingDelete(selectedServer)} disabled={busy}><Trash /></Button>
+              </div>
+              <p className="my-2 resource-caption text-(--text-muted)" title={serverSubtitle(selectedServer)}>
+                {!selectedServer.enabled && t('disabled') + ' · '}{t('mcpEnabledToolCount').replace('{{enabled}}', String(selectedEnabledTools)).replace('{{count}}', String(selectedTools.length))}
+              </p>
+              {matches.length ? matches.map(tool => (
+                <div className="resource-row" key={tool.name}>
+                  <div className="min-w-0 flex-1">
+                    <div className="resource-name">{tool.name}</div>
+                    <p className="resource-description line-clamp-2" title={tool.description}>{tool.description || t('mcpNoDescription')}</p>
+                  </div>
+                  <Switch checked={tool.enabled !== false} aria-label={tool.name} onCheckedChange={enabled => toggleTool(selectedServer, tool.name, enabled)} disabled={!selectedServer.enabled || busy} />
+                </div>
+              )) : <Empty><EmptyDescription>{selectedTools.length ? t('noMatches') : t('mcpTestToDiscover')}</EmptyDescription></Empty>}
+            </>
           )}
         </div>
-      </div>
-
-      <McpServerEditorDialog
-        open={!!editorServer}
-        server={editorServer}
-        onOpenChange={(nextOpen) => { if (!nextOpen) setEditorServer(null); }}
-        onSaved={handleSaved}
-      />
+      </ResourceLayout>
       <McpToolSyncDialog
         preview={syncPreview}
         selectedNames={selectedSyncTools}
@@ -642,19 +600,23 @@ function McpPanel() {
         onOpenChange={(open) => !open && setPendingDelete(null)}
         onConfirm={remove}
       />
-    </div>
+    </>
   );
 }
 
 export function McpDialog({ open, onOpenChange }) {
+  const guard = useRef(null);
   return (
     <ResourceLibraryDialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={next => {
+        if (!next && guard.current) guard.current(() => onOpenChange(false));
+        else onOpenChange(next);
+      }}
       title={t('mcp')}
       description={t('mcpDialogHint')}
     >
-      <McpPanel />
+      <McpPanel guard={guard} />
     </ResourceLibraryDialog>
   );
 }

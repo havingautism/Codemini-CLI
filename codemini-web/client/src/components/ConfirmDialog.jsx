@@ -15,6 +15,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel,
   loadingLabel,
   loading = false,
   confirmVariant = "destructive",
@@ -36,6 +37,11 @@ export function ConfirmDialog({
           ) : null}
         </DialogHeader>
         <DialogFooter className="border-t-0 pt-0">
+          {cancelLabel && (
+            <Button type="button" variant="outline" disabled={loading} onClick={() => onOpenChange?.(false)}>
+              {cancelLabel}
+            </Button>
+          )}
           <Button
             type="button"
             variant={confirmVariant}

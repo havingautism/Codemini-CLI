@@ -20,7 +20,7 @@ import {
   resolveExecutionModeAllowedTools,
   resolveSubAgentToolAllowList,
 } from '../src/core/chat-runtime.js';
-import { buildDefaultSystemPrompt, } from '../src/core/default-system-prompt.js';
+import { getToolCallConventionsBlock } from '../src/core/default-system-prompt.js';
 import {
   buildSubAgentRuntimeNote,
   buildSubAgentShellRulesPrompt,
@@ -28,7 +28,7 @@ import {
   resolveShellContext,
 } from '../src/core/shell-profile.js';
 import { canonicalShellToolName, toolNameAllowed } from '../src/core/shell-tool-name.js';
-import { getSearchFewShotBlock, getWebToolGuidance, normalizeToolPolicy } from '../src/core/provider/search-tool-registry.js';
+import { getWebToolGuidance, normalizeToolPolicy } from '../src/core/provider/search-tool-registry.js';
 import { createCodingTurnPolicy, isCodingTurnToolAllowed, buildCodingTurnPolicyBlock } from '../src/core/coding-turn-policy.js';
 import { buildCrewModePromptBlock } from '../src/core/crew-store.js';
 import {
@@ -83,16 +83,13 @@ function toolSection(shellPrompt) {
 
 function parentToolPrompt({ platform, config, mode, crewActive }) {
   const shellContext = resolveShellContext(config, { platform, cwd: AUDIT_CWD });
-  const full = buildDefaultSystemPrompt(config, { platform, workspaceRoot: AUDIT_CWD });
   const shell = getShellSystemPrompt(shellContext.shell, shellContext.commandPlatform);
   const blocks = {
     toolDiscipline: toolSection(shell),
-    toolExamples: full.includes('# Tool call examples')
-      ? full.slice(full.indexOf('# Tool call examples'), full.indexOf('# Web tools')).trim()
-      : '',
+    toolExamples: getToolCallConventionsBlock(shellContext.commandPlatform),
     webTools: getWebToolGuidance(config),
-    searchFewShot: getSearchFewShotBlock(config),
-    executionMode: mode === 'crew' ? '' : buildExecutionModePromptBlock(mode, shellContext.commandPlatform, shellContext.shell),
+    // Daily mode already includes the search example.
+    executionMode: mode === 'crew' ? '' : buildExecutionModePromptBlock(mode, shellContext.commandPlatform, shellContext.shell, config),
     crewMode: crewActive ? buildCrewModePromptBlock({ active: true, base: 'main' }) : '',
     codingTurn: buildCodingTurnPolicyBlock(createCodingTurnPolicy({ text: '', crewActive })),
   };
@@ -100,8 +97,8 @@ function parentToolPrompt({ platform, config, mode, crewActive }) {
   return { blocks, tokens: countTokens(text), text };
 }
 
-function subagentToolPrompt({ config, role, allow }) {
-  const shell = buildSubAgentShellRulesPrompt(allow, {
+async function subagentToolPrompt({ config, role, allow }) {
+  const shell = await buildSubAgentShellRulesPrompt(allow, {
     shell: config?.shell?.default,
     workspaceRoot: AUDIT_CWD,
     config,
@@ -254,7 +251,7 @@ export function measureParentModes() {
   return modes;
 }
 
-function pushRole(roles, host, role, bundle, { crewSession = false, idPrefix = host.id } = {}) {
+async function pushRole(roles, host, role, bundle, { crewSession = false, idPrefix = host.id } = {}) {
   const allow = resolveSubAgentToolAllowList({
     role,
     config: host.config,
@@ -263,7 +260,7 @@ function pushRole(roles, host, role, bundle, { crewSession = false, idPrefix = h
   });
   const visible = hideDormantPlanTools(bundle);
   const split = splitSent(visible, allow);
-  const prompt = subagentToolPrompt({ config: host.config, role, allow });
+  const prompt = await subagentToolPrompt({ config: host.config, role, allow });
   const activeWire = sumWire(split.sent);
   roles.push({
     id: `${idPrefix}:${role}`,
@@ -280,7 +277,7 @@ function pushRole(roles, host, role, bundle, { crewSession = false, idPrefix = h
   });
 }
 
-export function measureRoles() {
+export async function measureRoles() {
   const roles = [];
   for (const host of HOSTS.filter((item) => item.id !== 'win32-vm').map(hostContext)) {
     const bundle = loadBundle({
@@ -297,10 +294,10 @@ export function measureRoles() {
       workspaceRoot: CREW_WORKER_CWD,
     });
     for (const role of Object.keys(ROLE_TOOL_POLICY)) {
-      pushRole(roles, host, role, bundle);
+      await pushRole(roles, host, role, bundle);
     }
     for (const role of ['coder', 'survey', 'reviewer']) {
-      pushRole(roles, host, role, workerBundle, { crewSession: true, idPrefix: `${host.id}:crew-worker` });
+      await pushRole(roles, host, role, workerBundle, { crewSession: true, idPrefix: `${host.id}:crew-worker` });
     }
   }
   return roles;
@@ -379,7 +376,7 @@ export function measureMcpWrapperOverhead() {
   };
 }
 
-export function measureAll() {
+export async function measureAll() {
   const linux = HOSTS[0];
   const win = HOSTS[1];
   return {
@@ -394,7 +391,7 @@ export function measureAll() {
       win32: measureLegacy(win.platform, win.config),
     },
     modes: measureParentModes(),
-    roles: measureRoles(),
+    roles: await measureRoles(),
     research: measureResearch(),
     mcpWrapper: measureMcpWrapperOverhead(),
   };
@@ -469,7 +466,7 @@ function printReport(report) {
 
 const invokedDirectly = process.argv[1] && process.argv[1].endsWith('measure-tool-tokens.mjs');
 if (invokedDirectly) {
-  const report = measureAll();
+  const report = await measureAll();
   const jsonFlag = process.argv.indexOf('--json');
   if (jsonFlag !== -1) {
     const target = process.argv[jsonFlag + 1] && !process.argv[jsonFlag + 1].startsWith('--')

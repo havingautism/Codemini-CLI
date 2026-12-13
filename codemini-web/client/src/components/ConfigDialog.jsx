@@ -1,3 +1,6 @@
+import { resourceDialogClass } from "./ResourceLibraryDialog.jsx";
+import { MagnifyingGlass, PlugsConnected, SlidersHorizontal, Brain, Globe, Database, Sun, CaretDown } from "@/lib/icons";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SettingsSecretField } from '@/components/settings/SettingsSecretField.jsx';
 import { hasConfiguredSecret, secretSettingWrite } from '@/lib/secret-settings.js';
 import { getDecisionProviderStatus } from '@/lib/decision-provider-status.js';
@@ -35,8 +38,10 @@ import {
   getSettingsOptions,
   usesWindowsHostShell,
 } from "@/lib/settings-options.js";
+import { StringListField } from "@/components/settings/StringListField.jsx";
 import { SettingsField } from "@/components/settings/SettingsField.jsx";
 import { WindowsSandboxSetup } from "@/components/settings/WindowsSandboxSetup.jsx";
+import { SettingsExternalPaths } from "@/components/settings/SettingsExternalPaths.jsx";
 import { SettingsSection } from "@/components/settings/SettingsSection.jsx";
 import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmentedControl.jsx";
 import { SettingsChoiceList } from "@/components/settings/SettingsChoiceList.jsx";
@@ -114,6 +119,7 @@ function getBaselineValue(path, config, fieldsByPath) {
   }
   const field = fieldsByPath.get(path);
   const raw = getNestedValue(config, path);
+  if (path === "policy.shell_denies") return Array.isArray(raw) ? raw.join("\n") : "";
   if (field && isSwitchField(field)) {
     if (field.onValue != null) return raw === field.onValue ? field.onValue : field.offValue;
     return raw === true || raw === "true";
@@ -149,10 +155,45 @@ function pruneChanges(changes, config, fieldsByPath) {
   return next;
 }
 
+const settingsTab = id => SETTINGS_TABS.find(tab => tab.id === id);
+const groupIcons = { connection: PlugsConnected, execution: SlidersHorizontal, context: Brain, web: Globe, storage: Database, appearance: Sun };
+const groups = [
+  { labelKey: "modelsAndApi", ids: ["connection", "model"] },
+  { labelKey: "executionAndAccess", ids: ["execution", "decision", "policy", "shell"] },
+  ...["context", "web", "storage", "appearance"].map(id => ({ labelKey: settingsTab(id).labelKey, ids: [id] })),
+];
+const advanced = field => ["gateway.timeout_ms", "gateway.max_retries"].includes(field.path);
+
+function ConnectionCheck({ changed }) {
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState(null);
+  async function check() {
+    setChecking(true);
+    setResult(null);
+    try {
+      setResult(await api.testSavedConnection());
+    } catch {
+      setResult({ ok: false });
+    } finally {
+      setChecking(false);
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-(--text-muted)">
+      <Button variant="outline" size="sm" onClick={check} disabled={checking || changed}>
+        {t(checking ? "checkingModel" : "checkSavedModel")}
+      </Button>
+      <span role="status">{changed ? t("saveBeforeTest") : result?.ok
+        ? `${t("modelConnected")} · ${result.elapsedMs} ms` : result ? t("modelCheckFailed") : ""}</span>
+    </div>
+  );
+}
+
 export function ConfigDialog({
   open,
   onOpenChange,
   status = null,
+  sessionId = "",
   sandboxAvailability = null,
   sandboxMode: runtimeSandboxMode = "",
   onSaved,
@@ -169,6 +210,9 @@ export function ConfigDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [activeTab, setActiveTab] = useState("connection");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const group = groups.find(item => item.ids.includes(activeTab));
   const [compactLayout, setCompactLayout] = useState(() => window.matchMedia("(max-width: 639px)").matches);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 639px)");
@@ -192,6 +236,9 @@ export function ConfigDialog({
     setPowerShellVersions(null);
     setSaveError("");
     setActiveTab("connection");
+    setSearch("");
+    setConfirmDiscard(false);
+    setSearchOpen(false);
     const appearance = readAppearance();
     setAppearanceBaseline(appearance);
     setAppearanceDraft(appearance);
@@ -245,6 +292,7 @@ export function ConfigDialog({
 
   const getValue = (path) => {
     if (path in changes) return changes[path];
+    if (path === "policy.shell_denies") return getBaselineValue(path, config, fieldsByPath) ?? "";
     const value = config ? getNestedValue(config, path) : "";
     if (Array.isArray(value) || (value && typeof value === "object")) {
       return JSON.stringify(value);
@@ -307,6 +355,7 @@ export function ConfigDialog({
   const hasAppearanceChanges = Object.keys(appearanceDraft).some(
     (key) => appearanceDraft[key] !== appearanceBaseline[key],
   );
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const hasChanges = hasConfigChanges || hasAppearanceChanges;
   const shouldShowField = (field) =>
     !(field.path === "sandbox.powershell_version" && (!windowsHost || !powerShellVersions)) &&
@@ -356,7 +405,11 @@ export function ConfigDialog({
         const result = await api.setModelConnection(connection);
         if (result?.config) savedConfig = result.config;
       }
-      for (const [path, value] of Object.entries(pendingChanges)) {
+      // Persist new deny rules before enabling unrestricted commands if both changed.
+      const entries = Object.entries(pendingChanges);
+      const enableAll = entries.findIndex(([key, value]) => key === "policy.no_review_allow_all_commands" && value === true);
+      if (enableAll >= 0) entries.push(...entries.splice(enableAll, 1));
+      for (const [path, value] of entries) {
         if (MODEL_CONNECTION_KEYS.includes(path)) continue;
         let normalizedValue = value;
         if (path.endsWith("reasoning_enabled")) {
@@ -374,9 +427,11 @@ export function ConfigDialog({
             : field?.control === "number" || field?.control === "percent"
               ? numberFieldValue(field, value)
               : value;
-          if (path === "policy.allowed_paths") {
+          if (path === "policy.shell_denies") {
+            normalizedValue = [...new Set(value.split(/\r?\n/).map(line => line.trim()).filter(Boolean))];
+          } else if (path === "policy.allowed_paths") {
             const parsed = typeof normalizedValue === "string" ? JSON.parse(normalizedValue || "[]") : normalizedValue;
-            normalizedValue = Array.isArray(parsed) ? parsed : [];
+            normalizedValue = parsed;
           }
         }
         if (fieldsByPath.get(path)?.type === "password") {
@@ -517,6 +572,11 @@ export function ConfigDialog({
       );
     }
 
+    if (field.path === "policy.allowed_paths") {
+      return <StringListField id={field.path} label={field.label} value={value}
+        onChange={next => handleChange(field.path, next)} disabled={disabled} />;
+    }
+
     if (field.control === "textarea") {
       return (
         <Textarea
@@ -577,8 +637,9 @@ export function ConfigDialog({
         key={field.path}
         id={field.path}
         label={field.label}
-        help={field.help}
+        help={field.showHelpInline ? undefined : field.help}
         description={(() => {
+          if (field.showHelpInline) return field.help;
           if (field.path === "gateway.base_url" && lockedGatewayPreset) return t("gatewayPresetLocked");
           if (field.path === "gateway.api_key" && hasConfiguredSecret(config, field.path) && modelConnectionChanged(config, changes)) {
             return t("gatewayPresetKeyRequired");
@@ -656,18 +717,84 @@ export function ConfigDialog({
             <GatewayPresetField id="model-gateway-preset" value={lockedGatewayPreset} disabled={saving || !config} onSelect={setGatewayPreset} />
           </SettingsField>
         )}
-        {fields.map(renderField)}
+        {tabId === "connection" ? (
+          <>
+            {fields.filter(field => !advanced(field)).map(renderField)}
+            <ConnectionCheck changed={tabHasChanges("connection")} />
+            <details className="text-sm">
+              <summary className="flex cursor-pointer list-none items-center justify-between border-t border-(--border-default) py-3 text-(--text-secondary)">{t("advancedConnection")}<CaretDown size={14} /></summary>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">{fields.filter(advanced).map(renderField)}</div>
+            </details>
+          </>
+        ) : fields.map(renderField)}
         {tabId === "shell" && <WindowsSandboxSetup availability={availability} disabled={saving} />}
+        {tabId === "policy" && sessionId && (
+          <SettingsExternalPaths key={sessionId} sessionId={sessionId} active={activeTab === "policy"} />
+        )}
 
       </SettingsSection>
     );
   };
 
+  const needle = search.trim().toLowerCase();
+  const matches = SETTINGS_TABS.filter(tab => {
+    const labels = [t(tab.labelKey), ...SETTINGS_FIELDS.filter(field => field.tab === tab.id)
+      .flatMap(field => [field.label, field.path])];
+    if (tab.id === "model") labels.push(t("reasoningControls"), t("liteModelSettings"));
+    if (tab.id === "connection") labels.push(t("gatewayPreset"));
+    return labels.join(" ").toLowerCase().includes(needle);
+  });
+
+  const sections = (
+    <div className="settings-sections">
+      {group.ids.length > 1 ? group.ids.map(id => (
+        <button key={id} type="button" aria-pressed={id === activeTab}
+          onClick={() => setActiveTab(id)}>
+          {t(settingsTab(id).labelKey)}
+          {tabHasChanges(id) && <span aria-label={t("settingsUnsavedChanges")}>•</span>}
+        </button>
+      )) : <span className="hidden sm:block">{t(group.labelKey)}</span>}
+    </div>
+  );
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="codemini-settings sm:max-w-[720px] h-[666px] max-h-[85dvh] flex flex-col p-0 gap-0">
-        <DialogHeader className="shrink-0 px-6">
-          <DialogTitle>{t("settingsTitle")}</DialogTitle>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (!next && saving) return;
+      if (!next && hasChanges) setConfirmDiscard(true);
+      else onOpenChange(next);
+    }}>
+      <DialogContent className={`${resourceDialogClass} config-library`}>
+        <DialogHeader className="settings-heading">
+          <div className="settings-heading-row">
+            <DialogTitle>{t("settingsTitle")}</DialogTitle>
+            {!compactLayout && sections}
+            <Popover open={searchOpen} onOpenChange={next => {
+              setSearchOpen(next);
+              if (!next) setSearch("");
+            }}>
+              <PopoverTrigger asChild>
+                <button type="button" className="settings-search-trigger" aria-label={t("searchSettingFields")} title={t("searchSettingFields")}>
+                  <MagnifyingGlass size={16} />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] p-2">
+                <Input type="search" value={search} onChange={e => setSearch(e.target.value)}
+                  aria-label={t("searchSettingFields")} placeholder={t("searchSettingFields")} />
+                <div className="mt-1 max-h-[40dvh] overflow-y-auto">
+                  {!matches.length && <p role="status" className="p-3 text-sm text-(--text-muted)">{t("noMatches")}</p>}
+                  {matches.map(tab => (
+                    <button key={tab.id} type="button"
+                      className="block w-full rounded-(--radius-control) px-3 py-2 text-left text-sm hover:bg-(--bg-hover) focus-visible:bg-(--bg-hover)"
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        setSearchOpen(false);
+                        setSearch("");
+                      }}>{t(tab.labelKey)}</button>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          </div>
         </DialogHeader>
 
         {status?.setupRequired && activeTab !== "appearance" && (
@@ -680,54 +807,48 @@ export function ConfigDialog({
         )}
 
         <Tabs
-          value={activeTab}
+          value={group.ids[0]}
           onValueChange={setActiveTab}
           orientation={compactLayout ? "horizontal" : "vertical"}
-          className="codemini-settings-layout flex min-h-0 flex-1 flex-row gap-0 px-6 pb-4"
+          className="codemini-settings-layout resource-body"
         >
           <TabsList
             variant="line"
-            className="settings-nav-tabs h-auto w-[100px] sm:w-[148px] shrink-0 flex-col items-stretch justify-start gap-1 border-r border-(--border-default) bg-transparent pr-3"
+            className="settings-nav-tabs resource-nav group-data-[orientation=vertical]/tabs:h-auto shrink-0 items-stretch justify-start bg-transparent"
           >
-            {SETTINGS_TABS.map((tab) => (
-              <TabsTrigger
-                key={tab.id}
-                value={tab.id}
-                className="settings-nav-trigger h-9 justify-start px-2.5 text-[13px] data-[state=active]:font-medium"
-              >
-                <span className="min-w-0 truncate">{t(tab.labelKey)}</span>
-                {tab.badge ? (
-                  <span className="ml-1 shrink-0 rounded-full bg-(--bg-hover) px-1 py-0.5 text-[10px] font-medium uppercase leading-none tracking-[0.04em] text-(--text-muted)">
-                    {tab.badge}
-                  </span>
-                ) : null}
-                {tabHasChanges(tab.id) && (
-                  <span
-                    className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--input-shell-accent)]"
-                    aria-label={t("settingsUnsavedChanges")}
-                  />
-                )}
-              </TabsTrigger>
-            ))}
+            {groups.map(tab => {
+              const Icon = groupIcons[tab.ids[0]];
+              return (
+                <TabsTrigger
+                  key={tab.ids[0]}
+                  value={tab.ids[0]}
+                  className="settings-nav-trigger h-[40px] justify-start px-2.5 text-[13px] data-[state=active]:font-medium"
+                >
+                  <Icon size={15} className="shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{t(tab.labelKey)}</span>
+                  {tab.ids.some(tabHasChanges) && (
+                    <span
+                      className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--input-shell-accent)]"
+                      aria-label={t("settingsUnsavedChanges")}
+                    />
+                  )}
+                </TabsTrigger>
+              );
+            })}
           </TabsList>
+          {compactLayout && group.ids.length > 1 && sections}
 
-          <div className="codemini-settings-body min-h-0 min-w-0 flex-1 overflow-y-auto pl-4 scroll-smooth pr-3 [scrollbar-gutter:stable]">
-            {SETTINGS_TABS.map((tab) => (
-              <TabsContent
-                key={tab.id}
-                value={tab.id}
-                className="mt-0 focus-visible:outline-none"
-              >
-                {configLoading && tab.id !== "appearance" ? (
-                  <div className="flex items-center justify-center py-16"><Spinner /></div>
-                ) : renderTabContent(tab.id)}
-              </TabsContent>
-            ))}
+          <div key={activeTab} className="codemini-settings-body min-h-0 min-w-0 flex-1 overflow-y-auto scroll-smooth px-0.5">
+            <TabsContent value={group.ids[0]} className="mt-0 focus-visible:outline-none">
+              {configLoading && activeTab !== "appearance" ? (
+                <div className="flex items-center justify-center py-16"><Spinner /></div>
+              ) : renderTabContent(activeTab)}
+            </TabsContent>
           </div>
         </Tabs>
 
         {saveError ? <p role="alert" className="px-6 py-2 text-sm text-(--accent-red)">{saveError}</p> : null}
-        <DialogFooter className="gap-2 shrink-0 border-t border-(--border-default) px-6 py-4">
+        <DialogFooter className="resource-footer shrink-0">
           {hasChanges && (
             <span className="mr-auto text-[12px] text-(--text-muted)">
               {t("settingsUnsavedChanges")}
@@ -738,6 +859,17 @@ export function ConfigDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog
+        open={confirmDiscard}
+        title={t("discardSettings")}
+        cancelLabel={t("keepEditing")}
+        confirmLabel={t("discard")}
+        onOpenChange={setConfirmDiscard}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onOpenChange(false);
+        }}
+      />
       <ConfirmDialog
         open={!!pendingWarning}
         title={pendingWarning?.title}

@@ -7,6 +7,7 @@ import { probeWindowsPowerShellVersion, resolveShell } from './shell.js';
 import { getWebToolGuidance } from './provider/search-tool-registry.js';
 
 const DEFAULT_SHELL = 'bash';
+export const DEFAULT_BLOCKED_COMMAND_PATTERNS = Object.freeze(['rm -rf /', 'format c:', 'del /f /s /q C:\\']);
 
 function uniqueStrings(items = []) {
   const out = [];
@@ -125,7 +126,7 @@ const SHELL_PROFILES = {
       'mkdir',
       'pwd'
     ],
-    blocked_commands: ['rm', 'sudo', 'su', 'dd', 'mkfs', 'mount', 'umount', 'chmod', 'chown'],
+    blocked_commands: ['rm', 'rmdir', 'sudo', 'su', 'dd', 'mkfs', 'mount', 'umount', 'chmod', 'chown'],
     blocked_path_patterns: ['/etc/', '/bin/', '/usr/', '/var/', '/sys/', '/proc/', '/system/', '/library/']
   }
 };
@@ -208,13 +209,12 @@ export function getShellSystemPrompt(value, platform, { split = false } = {}) {
   const core = `You are Codemini CLI, an AI assistant in a ${profile.label} shell environment.
 
 # Tool discipline
-- Prefer ${sourceTools} over ${commandToolName} for source work; use ${commandToolName} for tests, builds, scripts, package commands, git inspection, and servers.
-- Load deferred capabilities with tool_search instead of assuming they are unavailable.
-- Inspect relevant source before editing. ${editRule}
-- Resolve relative paths from the working directory and preserve unrelated user changes. Keep destructive commands explicit and narrowly scoped.
-- Use tasks for multi-step, multi-file, debugging, or implementation-plus-verification work; keep one item in_progress and settle it before a completion claim.
-- Before substantial tool work, send one short progress update. If a tool fails, inspect the error; if the user declines a command, do not retry it unless asked.
-- Verify with the narrowest relevant check and state anything not verified. Do not broaden the requested scope.`;
+- Prefer ${sourceTools} over ${commandToolName} for source work. Use ${commandToolName} for tests, builds, scripts, packages, git and servers.
+- Load deferred tools via tool_search. Inspect before editing. ${editRule}
+- Resolve paths from the working directory. Preserve unrelated changes. Scope destructive commands narrowly.
+- Use tasks for multi-step or multi-file work, debugging and implementation with verification. Finish tracking before reporting completion.
+- Give a brief update before substantial work. Investigate errors. Never retry declined commands unless asked.
+- Stay in scope. Run focused checks and disclose verification gaps.`;
   if (split) return { core, platformGuide };
   return `${core}\n\n${platformGuide}`;
 }

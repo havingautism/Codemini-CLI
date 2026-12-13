@@ -146,10 +146,12 @@ export function resolveFileChangePreviewLines(patch, action = "edit") {
 export const FILE_CHANGE_OVERVIEW_LIMIT = 5;
 const LARGE_FILE_CHANGE_DIFF_CHARS = 500_000;
 
-export function visibleFileChanges(changes = [], showAll = false) {
+export function fileChangePage(changes, requestedPage = 1) {
   const list = Array.isArray(changes) ? changes : [];
-  if (showAll || list.length <= FILE_CHANGE_OVERVIEW_LIMIT) return list;
-  return list.slice(0, FILE_CHANGE_OVERVIEW_LIMIT);
+  const pageCount = Math.max(1, Math.ceil(list.length / FILE_CHANGE_OVERVIEW_LIMIT));
+  const page = Math.min(pageCount, Math.max(1, requestedPage));
+  const start = (page - 1) * FILE_CHANGE_OVERVIEW_LIMIT;
+  return { page, pageCount, files: list.slice(start, start + FILE_CHANGE_OVERVIEW_LIMIT) };
 }
 
 export function splitFileChangePath(pathText) {

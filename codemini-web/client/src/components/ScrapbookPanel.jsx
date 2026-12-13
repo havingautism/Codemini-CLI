@@ -209,7 +209,7 @@ function ScrapbookLibraryCard({
             <button
               type="button"
               onClick={(event) => event.stopPropagation()}
-              className="flex size-8 items-center justify-center rounded-full text-(--text-secondary) transition hover:bg-black/10 hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="flex size-8 items-center justify-center rounded-(--radius-control) text-(--text-secondary) transition hover:bg-black/10 hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
               aria-label={t("scrapbookNotebookActions")}
             >
               <DotsThreeVertical size={18} weight="bold" />
@@ -219,7 +219,7 @@ function ScrapbookLibraryCard({
             <button
               type="button"
               onClick={() => onDelete(entry)}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] text-accent-red hover:bg-(--accent-red-bg)"
+              className="flex w-full items-center gap-2 rounded-(--radius-control) px-3 py-2 text-left text-[12px] text-accent-red hover:bg-(--accent-red-bg)"
             >
               <Trash size={14} />
               {t("scrapbookDelete")}
@@ -608,7 +608,7 @@ export function ScrapbookPanel() {
                   key={filter}
                   type="button"
                   onClick={() => setActiveFilter(filter)}
-                  className={`shrink-0 rounded-full px-4 py-2 text-[12px] font-medium transition ${
+                  className={`shrink-0 rounded-(--radius-control) px-4 py-2 text-[12px] font-medium transition ${
                     activeFilter === filter
                       ? "bg-primary/16 text-(--text-primary)"
                       : "text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
@@ -622,7 +622,7 @@ export function ScrapbookPanel() {
 
             <div className="flex flex-wrap items-center gap-2">
               <div
-                className={`flex h-10 items-center overflow-hidden rounded-full border border-(--border-strong) bg-(--bg-primary) transition-[width,border-color] ${
+                className={`panel-search-field flex h-10 items-center overflow-hidden rounded-(--radius-control) border border-(--border-strong) bg-(--bg-primary) transition-[width,border-color] ${
                   searchOpen || query ? "w-full sm:w-56" : "w-10"
                 }`}
               >
@@ -646,7 +646,7 @@ export function ScrapbookPanel() {
                 ) : null}
               </div>
 
-              <div className="inline-flex h-10 overflow-hidden rounded-full border border-(--border-strong)">
+              <div className="inline-flex h-10 overflow-hidden rounded-(--radius-control) border border-(--border-strong)">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
@@ -681,7 +681,7 @@ export function ScrapbookPanel() {
               >
                 <SelectTrigger
                   aria-label={t("scrapbookSortLabel")}
-                  className="h-10 rounded-full border border-(--border-strong) bg-(--bg-primary) pl-4 pr-3 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
+                  className="h-10 rounded-(--radius-control) border border-(--border-strong) bg-(--bg-primary) pl-4 pr-3 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -697,7 +697,7 @@ export function ScrapbookPanel() {
                   setError("");
                   setComposerOpen(true);
                 }}
-                className="inline-flex h-10 items-center gap-2 rounded-full bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) shadow-sm transition hover:opacity-90"
+                className="inline-flex h-10 items-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) transition hover:opacity-90"
               >
                 <Plus size={15} weight="bold" />
                 {t("scrapbookNewNotebook")}
@@ -742,7 +742,7 @@ export function ScrapbookPanel() {
               <button
                 type="button"
                 onClick={() => setComposerOpen(true)}
-                className="mt-4 inline-flex items-center gap-2 rounded-full bg-(--text-primary) px-4 py-2 text-[12px] font-semibold text-(--bg-primary)"
+                className="mt-4 inline-flex items-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-4 py-2 text-[12px] font-semibold text-(--bg-primary)"
               >
                 <Plus size={14} />
                 {t("scrapbookNewNotebook")}
@@ -815,7 +815,7 @@ export function ScrapbookPanel() {
           </DialogHeader>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pb-3 sm:px-6 lg:absolute lg:right-14 lg:top-4 lg:z-10 lg:p-0">
-            <div className="flex min-w-0 flex-1 rounded-xl bg-(--bg-secondary) p-1 lg:hidden">
+            <div className="flex min-w-0 flex-1 rounded-(--radius-card) bg-(--bg-secondary) p-1 lg:hidden">
               {[
                 ["sources", t("scrapbookSources")],
                 ["summary", t("scrapbookOverview")],
@@ -825,9 +825,9 @@ export function ScrapbookPanel() {
                   key={pane}
                   type="button"
                   onClick={() => setDetailPane(pane)}
-                  className={`min-w-0 flex-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                  className={`min-w-0 flex-1 rounded-(--radius-control) px-2 py-1.5 text-[11px] font-medium transition ${
                     detailPane === pane
-                      ? "bg-(--bg-primary) text-(--text-primary) shadow-sm"
+                      ? "bg-(--bg-primary) text-(--text-primary)"
                       : "text-(--text-muted)"
                   }`}
                 >
@@ -870,14 +870,14 @@ export function ScrapbookPanel() {
                       if (event.key === "Enter") void handleAddUrlSource();
                     }}
                     placeholder="https://"
-                    className="h-9 min-w-0 flex-1 rounded-lg bg-(--bg-secondary) px-3 text-[12px] text-(--text-primary) outline-none ring-1 ring-transparent transition focus:ring-primary/40"
+                    className="h-9 min-w-0 flex-1 rounded-(--radius-control) bg-(--bg-secondary) px-3 text-[12px] text-(--text-primary) outline-none ring-1 ring-transparent transition focus:ring-primary/40"
                   />
                   <button
                     type="button"
                     onClick={handleAddUrlSource}
                     disabled={sourceAdding || !sourceDraft.trim()}
                     aria-label={t("scrapbookAddSource")}
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--text-primary) text-(--bg-primary) disabled:opacity-40"
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-(--radius-control) bg-(--text-primary) text-(--bg-primary) disabled:opacity-40"
                   >
                     {sourceAdding ? (
                       <CircleNotch size={14} className="animate-spin" />
@@ -886,7 +886,7 @@ export function ScrapbookPanel() {
                     )}
                   </button>
                 </div>
-                <label className="mt-2 flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--bg-secondary) text-[12px] font-medium text-(--text-secondary) transition hover:bg-(--bg-hover) hover:text-(--text-primary)">
+                <label className="mt-2 flex h-9 cursor-pointer items-center justify-center gap-2 rounded-(--radius-control) bg-(--bg-secondary) text-[12px] font-medium text-(--text-secondary) transition hover:bg-(--bg-hover) hover:text-(--text-primary)">
                   <UploadSimple size={14} />
                   {t("scrapbookUploadDocuments")}
                   <input
@@ -923,7 +923,7 @@ export function ScrapbookPanel() {
                   return (
                     <div
                       key={source.id}
-                      className="group flex items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-(--bg-hover)"
+                      className="group flex items-center gap-2 rounded-(--radius-control) px-2 py-2.5 hover:bg-(--bg-hover)"
                     >
                       <button
                         type="button"
@@ -951,7 +951,7 @@ export function ScrapbookPanel() {
                           <button
                             type="button"
                             aria-label={t("scrapbookSourceActions")}
-                            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-(--text-muted) opacity-0 transition hover:bg-(--bg-secondary) hover:text-(--text-primary) group-hover:opacity-100 focus:opacity-100"
+                            className="inline-flex size-7 shrink-0 items-center justify-center rounded-(--radius-control) text-(--text-muted) opacity-0 transition hover:bg-(--bg-secondary) hover:text-(--text-primary) group-hover:opacity-100 focus:opacity-100"
                           >
                             <DotsThreeVertical size={14} weight="bold" />
                           </button>
@@ -971,7 +971,7 @@ export function ScrapbookPanel() {
                                   "noopener,noreferrer",
                                 )
                               }
-                              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
+                              className="flex w-full items-center gap-2 rounded-(--radius-control) px-3 py-2 text-left text-[12px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
                             >
                               <ArrowSquareOut size={14} />
                               {t("scrapbookJumpToOriginalLink")}
@@ -986,7 +986,7 @@ export function ScrapbookPanel() {
                                   jumpMessageId,
                                 )
                               }
-                              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
+                              className="flex w-full items-center gap-2 rounded-(--radius-control) px-3 py-2 text-left text-[12px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
                             >
                               <ArrowSquareOut size={14} />
                               {t("scrapbookJumpToMessage")}
@@ -995,7 +995,7 @@ export function ScrapbookPanel() {
                           <button
                             type="button"
                             onClick={() => void handleRemoveSource(source.id)}
-                            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] text-accent-red hover:bg-(--accent-red-bg)"
+                            className="flex w-full items-center gap-2 rounded-(--radius-control) px-3 py-2 text-left text-[12px] text-accent-red hover:bg-(--accent-red-bg)"
                           >
                             <Trash size={14} />
                             {t("scrapbookDelete")}
@@ -1049,7 +1049,7 @@ export function ScrapbookPanel() {
                         onClick={handleSummarize}
                         disabled={!selectedEntry || summaryBusy}
                         aria-label={t("scrapbookResummarize")}
-                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) disabled:opacity-40"
+                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-(--radius-control) text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) disabled:opacity-40"
                       >
                         <ArrowsClockwise
                           size={15}
@@ -1117,7 +1117,7 @@ export function ScrapbookPanel() {
                       key={kind}
                       type="button"
                       onClick={() => setStudioKind(kind)}
-                      className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-left text-[12px] font-medium transition ${
+                      className={`flex items-center gap-2 rounded-(--radius-control) px-3 py-2.5 text-left text-[12px] font-medium transition ${
                         studioKind === kind
                           ? "bg-primary/12 text-primary ring-1 ring-primary/25"
                           : "bg-(--bg-secondary) text-(--text-secondary) hover:bg-(--bg-hover)"
@@ -1145,7 +1145,7 @@ export function ScrapbookPanel() {
                         aria-label={t("scrapbookExpandMindMap")}
                         title={t("scrapbookExpandMindMap")}
                         data-scrapbook-mindmap-action="expand"
-                        className="absolute right-8 top-[19px] z-20 inline-flex size-7 items-center justify-center rounded-md text-(--text-secondary) transition hover:bg-(--bg-hover) hover:text-(--text-primary)"
+                        className="absolute right-8 top-[19px] z-20 inline-flex size-7 items-center justify-center rounded-(--radius-control) text-(--text-secondary) transition hover:bg-(--bg-hover) hover:text-(--text-primary)"
                       >
                         <ArrowsOutSimple size={16} />
                       </button>
@@ -1184,7 +1184,7 @@ export function ScrapbookPanel() {
                   type="button"
                   onClick={() => void handleGenerateStudio(studioKind)}
                   disabled={!selectedEntry || studioGenerating || summaryBusy}
-                  className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-(--text-primary) text-[12px] font-semibold text-(--bg-primary) transition hover:opacity-90 disabled:opacity-40"
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-(--radius-control) bg-(--text-primary) text-[12px] font-semibold text-(--bg-primary) transition hover:opacity-90 disabled:opacity-40"
                 >
                   {studioGenerating ? (
                     <CircleNotch size={15} className="animate-spin" />
@@ -1313,7 +1313,7 @@ export function ScrapbookPanel() {
                   }))
                 }
                 placeholder={t("scrapbookGeneratedTitleHint")}
-                className="h-11 w-full rounded-xl border border-(--border-default) bg-(--bg-primary) px-3.5 text-[13px] text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
+                className="h-11 w-full rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 text-[13px] text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
                 autoFocus
               />
             </label>
@@ -1333,7 +1333,7 @@ export function ScrapbookPanel() {
                 placeholder={
                   "https://example.com/article\nhttps://example.com/report"
                 }
-                className="min-h-24 w-full resize-y rounded-xl border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 font-mono text-[12px] leading-5 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
+                className="min-h-24 w-full resize-y rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 font-mono text-[12px] leading-5 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
               />
             </label>
 
@@ -1341,7 +1341,7 @@ export function ScrapbookPanel() {
               <span className="text-[12px] font-medium text-(--text-secondary)">
                 {t("scrapbookDocuments")}
               </span>
-              <label className="flex min-h-20 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-(--border-default) bg-(--bg-secondary) px-4 py-3 text-center text-[12px] text-(--text-muted) transition hover:border-(--border-strong) hover:bg-(--bg-hover) hover:text-(--text-secondary)">
+              <label className="flex min-h-20 cursor-pointer flex-col items-center justify-center gap-2 rounded-(--radius-control) border border-dashed border-(--border-default) bg-(--bg-secondary) px-4 py-3 text-center text-[12px] text-(--text-muted) transition hover:border-(--border-strong) hover:bg-(--bg-hover) hover:text-(--text-secondary)">
                 <UploadSimple size={18} />
                 <span>{t("scrapbookChooseMultipleDocuments")}</span>
                 <input
@@ -1379,7 +1379,7 @@ export function ScrapbookPanel() {
                           )
                         }
                         aria-label={t("scrapbookRemoveSource")}
-                        className="inline-flex size-6 items-center justify-center rounded-md text-(--text-muted) hover:bg-(--accent-red-bg) hover:text-accent-red"
+                        className="inline-flex size-6 items-center justify-center rounded-(--radius-control) text-(--text-muted) hover:bg-(--accent-red-bg) hover:text-accent-red"
                       >
                         <Trash size={12} />
                       </button>
@@ -1402,7 +1402,7 @@ export function ScrapbookPanel() {
                   }))
                 }
                 placeholder={t("scrapbookOptionalNotePlaceholder")}
-                className="min-h-24 w-full resize-y rounded-xl border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 text-[13px] leading-6 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
+                className="min-h-24 w-full resize-y rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 text-[13px] leading-6 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
               />
             </label>
 
@@ -1423,7 +1423,7 @@ export function ScrapbookPanel() {
               <button
                 type="submit"
                 disabled={createDisabled}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus size={14} weight="bold" />
                 {saving ? t("scrapbookSaving") : t("scrapbookCreate")}

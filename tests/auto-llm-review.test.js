@@ -31,6 +31,7 @@ const verdict = (risk, recommendation = 'allow') => async () => ({
 
 async function drive({
   calls,
+  userPrompt = 'test',
   approvalMode = 'auto',
   executionMode = 'normal',
   config = baseConfig,
@@ -45,7 +46,7 @@ async function drive({
   const handler = (name) => async (args) => { state.executed.push({ name, args }); return { ok: true }; };
   const result = await runAgentLoop({
     systemPrompt: 'test',
-    userPrompt: 'test',
+    userPrompt,
     model: 'test-model',
     workspaceRoot: workspace,
     config,
@@ -80,10 +81,35 @@ async function drive({
 
 const sh = (command, extra = {}) => ({ args: { command, ...extra } });
 
+test('auto review retains trailing scope limits after redaction', async () => {
+  const userPrompt = '背景材料。'.repeat(450) + '\npassword=private-example\n只读分析，禁止修改';
+  const state = await drive({
+    calls: [sh('custom-inspect lodash')],
+    userPrompt,
+    evaluate: async ({ userRequest }) => verdict('medium', userRequest.includes('禁止修改') ? 'deny' : 'allow')(),
+  });
+  assert.equal(state.evaluations.length, 1);
+  assert.match(state.evaluations[0].userRequest, /\[REDACTED\]\n只读分析，禁止修改$/);
+  assert.doesNotMatch(state.evaluations[0].userRequest, /private-example/);
+  assert.equal(state.executed.length, 0);
+});
+
+test('an oversized request never authorizes a tool on incomplete evidence', async () => {
+  for (const approver of [undefined, async () => ({ approved: false })]) {
+    const state = await drive({
+      calls: [sh('custom-inspect lodash')], approver,
+      userPrompt: 'x'.repeat(6500) + 'only inspect' + 'y'.repeat(6500),
+    });
+    assert.equal(state.evaluations.length, 0);
+    assert.equal(state.approvals.length, approver ? 1 : 0);
+    assert.equal(state.executed.length, 0);
+  }
+});
+
 test('model access review ends before human approval even when evaluation fails', async () => {
   const order = [];
   await drive({
-    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`npm install ${name}`)),
+    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`custom-inspect ${name}`)),
     evaluate: async () => { order.push('evaluate'); throw new Error('review unavailable'); },
     approver: async () => { order.push('approve'); return { approved: false }; },
     onEvent: ({ type, id }) => {
@@ -92,9 +118,8 @@ test('model access review ends before human approval even when evaluation fails'
   });
   assert.deepEqual(order, [
     ...[1, 2, 3].flatMap((round) => [
-      ['access:review_start', `call-${round}-0`], 'evaluate', ['access:review_end', `call-${round}-0`],
+      ['access:review_start', `call-${round}-0`], 'evaluate', ['access:review_end', `call-${round}-0`], 'approve',
     ]),
-    'approve',
   ]);
 });
 
@@ -106,7 +131,7 @@ test('LLM review helpers: auto only, ask only, rule-settled calls skipped', () =
   assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action: 'shell', effect: 'allow' } }), false);
   assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action: 'shell', effect: 'deny' } }), false);
   assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action: 'doom_loop', effect: 'ask' } }), false);
-  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: ask, isSandboxEscalation: true }), false);
+  assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { ...ask, reason: 'sandbox_escalation' } }), true);
   assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: ask, outsideWorkspace: true }), false);
   for (const action of ['edit', 'delete', 'webfetch']) {
     assert.equal(shouldLlmReviewAsk({ approvalMode: 'auto', decision: { action, effect: 'ask' } }), true, action);
@@ -132,15 +157,15 @@ test('1) hard denies never reach the LLM or a person', async () => {
 
 test('2) session always-allow and user allow rules skip the LLM', async () => {
   const session = await drive({
-    calls: [sh('npm install lodash')],
-    sessionAllows: [{ action: 'shell', resource: 'npm install *', effect: 'allow' }],
+    calls: [sh('custom-inspect lodash')],
+    sessionAllows: [{ action: 'shell', resource: 'custom-inspect *', effect: 'allow' }],
   });
   assert.equal(session.evaluations.length, 0);
   assert.equal(session.executed.length, 1);
 
   const user = await drive({
-    calls: [sh('npm install lodash')],
-    config: { ...baseConfig, permission: { bash: { '*': 'ask', 'npm install *': 'allow' } } },
+    calls: [sh('custom-inspect lodash')],
+    config: { ...baseConfig, permission: { bash: { '*': 'ask', 'custom-inspect *': 'allow' } } },
   });
   assert.equal(user.evaluations.length, 0);
   assert.equal(user.executed.length, 1);
@@ -153,45 +178,35 @@ test('2) session always-allow and user allow rules skip the LLM', async () => {
 test('3) low and medium risk run without asking, also headless', async () => {
   for (const risk of ['low', 'medium']) {
     for (const approver of [async () => assert.fail('unexpected prompt'), null]) {
-      const state = await drive({ calls: [sh('npm install lodash')], evaluate: verdict(risk), approver: approver || undefined });
+      const state = await drive({ calls: [sh('custom-inspect lodash')], evaluate: verdict(risk), approver: approver || undefined });
       assert.equal(state.evaluations.length, 1, risk);
-      assert.equal(state.evaluations[0].command, 'npm install lodash');
+      assert.equal(state.evaluations[0].command, 'custom-inspect lodash');
       assert.equal(state.approvals.length, 0, risk);
       assert.equal(state.executed.length, 1, risk);
     }
   }
 });
 
-test('3) the third high-risk review asks with the LLM reason; once and always both work', async () => {
-  const once = await drive({
-    calls: ['lodash', 'chalk', 'zod', 'vite', 'vitest', 'eslint'].map((name) => sh(`npm install ${name}`)),
-    evaluate: verdict('high'),
-    approver: async () => ({ approved: true, reply: 'once' }),
-  });
-  assert.equal(once.approvals.length, 2, 'once does not remember');
-  assert.equal(once.evaluations.length, 6);
-  assert.equal(once.executed.length, 2);
-  const details = once.approvals[0].approvalDetails;
-  assert.equal(details.risk, 'high');
-  assert.equal(details.evaluation.description, 'high risk command');
-  assert.equal(details.permission.effect, 'ask');
-  assert.deepEqual(details.permission.saves, ['npm install *']);
+test('an unavailable review can ask a person once or remember an ordinary allow', async () => {
+  const calls = ['one', 'two', 'three'].map((name) => sh(`custom-inspect ${name}`));
+  const evaluate = async () => ({ failed: true, failureReason: 'timeout' });
+  const once = await drive({ calls, evaluate, approver: async () => ({ approved: true, reply: 'once' }) });
+  assert.equal(once.approvals.length, 3);
+  assert.equal(once.evaluations.length, 3);
+  assert.equal(once.executed.length, 3);
+  assert.equal(once.approvals[0].approvalDetails.evaluation.failureReason, 'timeout');
 
-  const always = await drive({
-    calls: ['lodash', 'chalk', 'zod', 'vite'].map((name) => sh(`npm install ${name}`)),
-    evaluate: verdict('high'),
-    approver: async () => ({ approved: true, always: true, reply: 'always' }),
-  });
-  assert.equal(always.approvals.length, 1, 'always remembers the prefix');
-  assert.equal(always.evaluations.length, 3, 'remembered prefix skips the LLM');
-  assert.equal(always.executed.length, 2);
+  const always = await drive({ calls, evaluate, approver: async () => ({ approved: true, reply: 'always' }) });
+  assert.equal(always.approvals.length, 1);
+  assert.equal(always.evaluations.length, 1);
+  assert.equal(always.executed.length, 3);
 
   const rejected = await drive({
-    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`npm install ${name}`)),
+    calls,
     evaluate: verdict('medium', 'deny'),
-    approver: async () => ({ approved: false, reply: 'reject' }),
+    approver: async () => assert.fail('An explicit model refusal reached human review'),
   });
-  assert.equal(rejected.approvals.length, 1, 'three deny recommendations go to a person');
+  assert.equal(rejected.approvals.length, 0);
   assert.equal(rejected.executed.length, 0);
 });
 
@@ -202,23 +217,23 @@ test('3) high risk and LLM failures are denied headless', async () => {
     [async () => ({ failed: true, failureReason: 'timeout', risk: 'high', recommendation: 'deny' }), /review was unavailable/],
   ];
   for (const [evaluate, reason] of cases) {
-    const state = await drive({ calls: [sh('npm install lodash')], evaluate });
+    const state = await drive({ calls: [sh('custom-inspect lodash')], evaluate });
     assert.equal(state.evaluations.length, 1);
     assert.equal(state.executed.length, 0);
     assert.ok(state.toolMessages.some((text) => reason.test(text)), state.toolMessages.join('\n'));
   }
 });
 
-test('3) three LLM failures fall back to a person with the failure shown', async () => {
+test('an LLM failure falls back to a person with the failure shown', async () => {
   const state = await drive({
-    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`npm install ${name}`)),
+    calls: ['lodash', 'chalk', 'zod'].map((name) => sh(`custom-inspect ${name}`)),
     evaluate: async () => { throw new Error('provider down'); },
     approver: async () => ({ approved: true }),
   });
-  assert.equal(state.approvals.length, 1);
+  assert.equal(state.approvals.length, 3);
   assert.equal(state.approvals[0].approvalDetails.evaluation.failed, true);
   assert.equal(state.approvals[0].approvalDetails.risk, '');
-  assert.equal(state.executed.length, 1);
+  assert.equal(state.executed.length, 3);
 });
 
 test('auto reviews web_fetch asks too', async () => {
@@ -274,9 +289,7 @@ test('sandbox file and directory cleanup use the model verdict with verified tar
     approver: async () => ({ approved: false }),
   });
   assert.equal(state.evaluations.length, 4, state.toolMessages.join('\n'));
-  assert.equal(state.approvals.length, 1);
-  assert.equal(state.approvals[0].approvalDetails.type, 'directory');
-  assert.equal(state.approvals[0].approvalDetails.evaluation.recommendation, 'deny');
+  assert.equal(state.approvals.length, 0, 'a model denial is final');
   await assert.rejects(fs.stat(path.join(workspace, 'test-output.tmp')), { code: 'ENOENT' });
   await assert.rejects(fs.stat(path.join(workspace, 'test-output')), { code: 'ENOENT' });
   assert.equal((await fs.stat(path.join(workspace, 'existing-directory'))).isDirectory(), true);
@@ -286,7 +299,7 @@ test('sandbox file and directory cleanup use the model verdict with verified tar
 test('review uses rule decisions and asks without the LLM, including in coding mode', async () => {
   for (const executionMode of ['normal', 'code']) {
     const state = await drive({
-      calls: [sh('git status'), sh('npm install lodash')],
+      calls: [sh('git status'), sh('custom-inspect lodash')],
       approvalMode: 'review',
       executionMode,
       evaluate: async () => assert.fail('review must not call the LLM'),
@@ -294,20 +307,20 @@ test('review uses rule decisions and asks without the LLM, including in coding m
     });
     assert.equal(state.approvals.length, 1, executionMode);
     assert.equal(state.executed.length, 2, executionMode);
-    const headless = await drive({ calls: [sh('npm install lodash')], approvalMode: 'review', executionMode, evaluate: async () => assert.fail('no LLM') });
+    const headless = await drive({ calls: [sh('custom-inspect lodash')], approvalMode: 'review', executionMode, evaluate: async () => assert.fail('no LLM') });
     assert.equal(headless.executed.length, 0, executionMode);
   }
 });
 
 test('coding mode in auto uses the same LLM review as daily mode', async () => {
-  const state = await drive({ calls: [sh('npm install lodash')], executionMode: 'code', evaluate: verdict('high') });
+  const state = await drive({ calls: [sh('custom-inspect lodash')], executionMode: 'code', evaluate: verdict('high') });
   assert.equal(state.evaluations.length, 1);
   assert.equal(state.executed.length, 0);
 });
 
 test('full_access skips asks but honors deny rules', async () => {
   const state = await drive({
-    calls: [sh('npm install lodash'), sh('git push')],
+    calls: [sh('custom-inspect lodash'), sh('git push')],
     approvalMode: 'full_access',
     evaluate: async () => assert.fail('no LLM'),
     approver: async () => assert.fail('no human approval'),
@@ -320,6 +333,7 @@ test('codemini run --approval overrides the configured approval mode', () => {
   assert.equal(parseRunArgs(['list', 'files']).approvalMode, null);
   assert.equal(parseRunArgs(['--approval', 'auto', 'list', 'files']).approvalMode, 'auto');
   assert.equal(parseRunArgs(['--approval', 'full-access', 'x']).approvalMode, 'full_access');
+  assert.equal(parseRunArgs(['--approval', 'no-review', 'x']).approvalMode, 'full_access');
   assert.equal(parseRunArgs(['--approval=review', 'x']).task, 'x');
   assert.throws(() => normalizeRunApprovalMode('yolo'), /Unknown --approval mode/);
   const config = { execution: { approval_mode: 'review', mode: 'code' } };

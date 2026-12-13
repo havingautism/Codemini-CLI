@@ -1,3 +1,5 @@
+import { getLocale } from '../i18n/index.js';
+
 export function formatDuration(ms) {
   const value = Number(ms);
   if (!Number.isFinite(value) || value < 0) return '';
@@ -12,7 +14,8 @@ export function formatTimestamp(date) {
   const d = typeof date === 'string' ? new Date(date) : date;
   const now = new Date();
   const isToday = d.toDateString() === now.toDateString();
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const locale = getLocale() === 'zh' ? 'zh-CN' : 'en-US';
+  const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   if (isToday) return time;
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + time;
+  return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' }) + ' ' + time;
 }

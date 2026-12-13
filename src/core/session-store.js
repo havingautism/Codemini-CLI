@@ -8,6 +8,8 @@ import { normalizeCrewState } from './crew-store.js';
 import { ensureSessionTitleEmoji, stripInternalTitleContext } from './session-title.js';
 import { sanitizeTiming } from './usage-timing.js';
 import { stripStoredMemoryBlocks } from './turn-context.js';
+import { isShellToolName } from './shell-tool-name.js';
+import { redactReviewText, storedShellInput } from './permission/privacy.js';
 import {
   deleteSessionFromSqlite,
   listSessionsFromSqlite,
@@ -46,7 +48,11 @@ function sanitizeToolCall(tc, index) {
   const id = String(tc?.id || `tc-${index + 1}`);
   const fnName = String(tc?.function?.name || tc?.name || '').trim();
   const fnArgsRaw = tc?.function?.arguments ?? tc?.arguments ?? '{}';
-  const fnArgs = typeof fnArgsRaw === 'string' ? fnArgsRaw : JSON.stringify(fnArgsRaw);
+  let fnArgs = typeof fnArgsRaw === 'string' ? fnArgsRaw : JSON.stringify(fnArgsRaw);
+  if (isShellToolName(fnName)) {
+    try { fnArgs = JSON.stringify(storedShellInput(JSON.parse(fnArgs), tc.status)); }
+    catch { fnArgs = '{}'; }
+  }
   if (!fnName) return null;
   const out = {
     id,
@@ -57,7 +63,7 @@ function sanitizeToolCall(tc, index) {
     }
   };
   if (Number.isFinite(Number(tc?.durationMs))) out.durationMs = Number(tc.durationMs);
-  if (typeof tc?.summary === 'string' && tc.summary.trim()) out.summary = tc.summary.trim();
+  if (typeof tc?.summary === 'string' && tc.summary.trim()) out.summary = redactReviewText(tc.summary.trim());
   if (typeof tc?.status === 'string' && tc.status.trim()) out.status = tc.status.trim();
   if (tc?.resultMeta && typeof tc.resultMeta === 'object' && !Array.isArray(tc.resultMeta)) {
     out.resultMeta = { ...tc.resultMeta };
@@ -274,8 +280,16 @@ function sanitizeMessage(msg) {
   }
   if (msg?.tool_call_id) out.tool_call_id = String(msg.tool_call_id);
   if (Number.isFinite(Number(msg?.tool_duration_ms))) out.tool_duration_ms = Number(msg.tool_duration_ms);
-  if (typeof msg?.tool_summary === 'string' && msg.tool_summary.trim()) out.tool_summary = msg.tool_summary.trim();
+  if (typeof msg?.tool_summary === 'string' && msg.tool_summary.trim()) out.tool_summary = redactReviewText(msg.tool_summary.trim());
   if (typeof msg?.tool_status === 'string' && msg.tool_status.trim()) out.tool_status = msg.tool_status.trim();
+  const permission = msg?.tool_permission;
+  if (['rule', 'policy', 'model', 'human', 'guard', 'hook', 'no_review'].includes(permission?.source)) {
+    out.tool_permission = {
+      source: permission.source,
+      reason: /^[a-z_]{1,40}$/.test(permission.reason || '') ? permission.reason : '',
+      executed: permission.executed === true,
+    };
+  }
   if (msg?.tool_result_meta && typeof msg.tool_result_meta === 'object' && !Array.isArray(msg.tool_result_meta)) {
     out.tool_result_meta = { ...msg.tool_result_meta };
   }
@@ -307,7 +321,11 @@ function sanitizeMessage(msg) {
   if (msg?.role === 'assistant' && Array.isArray(msg.anthropic_content)) {
     out.anthropic_content = msg.anthropic_content
       .filter((block) => block && typeof block === 'object')
-      .map((block) => ({ ...block }));
+      .map((block) => {
+        if (block.type !== 'tool_use' || !isShellToolName(block.name)) return { ...block };
+        const call = msg.tool_calls?.find((item) => item.id === block.id);
+        return { ...block, input: storedShellInput(block.input, call?.status) };
+      });
   }
 
   if (Array.isArray(msg?.tool_calls)) {

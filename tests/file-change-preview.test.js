@@ -11,7 +11,7 @@ import {
   resolveFileChangePreviewLines,
   splitFileChangePath,
   unifiedPatchToPreviewLines,
-  visibleFileChanges,
+  fileChangePage,
 } from '../codemini-web/client/src/lib/file-change-preview.js';
 
 test('file change sequences collapse to their net action', () => {
@@ -159,15 +159,14 @@ test('unified parser keeps source lines that resemble file headers', () => {
   );
 });
 
-test('overview lists five files until show all', () => {
-  const changes = Array.from({ length: 6 }, (_, index) => ({ path: `src/f${index}.js` }));
+test('overview pages five files at a time and clamps after changes disappear', () => {
+  const changes = Array.from({ length: 11 }, (_, index) => ({ path: `src/f${index}.js` }));
   assert.equal(FILE_CHANGE_OVERVIEW_LIMIT, 5);
-  assert.deepEqual(
-    visibleFileChanges(changes, false).map((change) => change.path),
-    changes.slice(0, 5).map((change) => change.path),
-  );
-  assert.equal(visibleFileChanges(changes, true).length, 6);
-  assert.equal(visibleFileChanges(changes.slice(0, 5), false).length, 5);
+  assert.deepEqual(fileChangePage(changes), { page: 1, pageCount: 3, files: changes.slice(0, 5) });
+  assert.deepEqual(fileChangePage(changes, 2).files, changes.slice(5, 10));
+  assert.deepEqual(fileChangePage(changes, 3).files, changes.slice(10));
+  assert.deepEqual(fileChangePage(changes.slice(0, 5), 3), { page: 1, pageCount: 1, files: changes.slice(0, 5) });
+  assert.deepEqual(fileChangePage([], 2).files, []);
 });
 
 test('file change paths split into a dim directory and a filename', () => {

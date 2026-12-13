@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ProjectSelector } from '@/components/ProjectSelector.jsx';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { projectOptions, timeZoneOptions } from '@/lib/workspace-picker';
@@ -15,11 +16,13 @@ import { cn } from '@/lib/utils';
 import { getApprovalModeOptions } from '@/lib/settings-options';
 import { splitEmojiTitle } from '@/lib/emoji-title';
 import {
-  createScheduledTaskForm, latestScheduledRuns, scheduledFrequencyLabel, scheduledTaskFormPayload,
+  createScheduledTaskForm, latestScheduledRuns, scheduledFrequencyLabel, scheduledTaskFormPayload, scheduledGoalError,
   scheduledTaskNeedsReschedule, scheduledTaskState, scheduledTaskTone, visibleScheduledRuns, visibleScheduledTasks, scheduledAttentionKey,
 } from '@/lib/scheduled-task-ui';
 import * as api from '@/hooks/use-api';
 import { getLocale, t } from '../../i18n/index.js';
+import { nextTaskTime, normalizeTaskSchedule } from '@core/task-schedule.js';
+import { DEFAULT_GOAL_ROUND_LIMIT } from '../../../../src/core/goal-rounds.js';
 
 const FILTERS = ['all', 'enabled', 'paused', 'attention', 'history'];
 const dateLabel = value => value ? new Date(value).toLocaleString(undefined, {
@@ -28,6 +31,7 @@ const dateLabel = value => value ? new Date(value).toLocaleString(undefined, {
 const fullDateLabel = value => value ? new Date(value).toLocaleString() : '—';
 const frequencyLabel = schedule => scheduledFrequencyLabel(schedule, t, dateLabel);
 const isActive = run => ['queued', 'running'].includes(run?.status);
+const modeLabel = task => [t(`scheduledMode_${task.mode}`), task.goalOptions && 'Goal'].filter(Boolean).join(' · ');
 
 function TaskStatus({ status }) {
   const Icon = status === 'completed' ? CheckCircle
@@ -54,7 +58,7 @@ function TaskChoice({ id, value, onChange, options }) {
   );
 }
 
-function TaskEditor({ task, projectDir, busy, error, onSave }) {
+function TaskEditor({ task, projectDir, busy, error, onSave, workerRunning }) {
   const prefix = useId();
   const [form, setForm] = useState(() => createScheduledTaskForm(task, projectDir));
   const [validationError, setValidationError] = useState('');
@@ -71,6 +75,18 @@ function TaskEditor({ task, projectDir, busy, error, onSave }) {
   const zones = useMemo(() => timeZoneOptions(locale, form.timeZone), [locale, form.timeZone]);
   const workspaces = [{ value: '', label: t('scheduledGeneral') }, ...projectOptions(projects, form.projectDir)];
   const set = (key, value) => setForm(current => ({ ...current, [key]: value }));
+  const goalError = scheduledGoalError(form);
+  const preview = useMemo(() => {
+    if (task?.enabled === false) return null;
+    try {
+      const schedule = normalizeTaskSchedule(scheduledTaskFormPayload(form, task).schedule);
+      if (task?.nextRunAt && JSON.stringify(schedule) === JSON.stringify(task.schedule)) return task.nextRunAt;
+      const next = nextTaskTime(schedule);
+      return Date.parse(next) > Date.now() ? next : null;
+    } catch {
+      return null;
+    }
+  }, [task, form.type, form.time, form.at, form.minutes, form.days, form.timeZone, goalError]);
   const field = (key, label, control) => (
     <div className="min-w-0 space-y-1.5">
       <label htmlFor={`${prefix}-${key}`} className="text-[12px] font-medium text-(--text-secondary)">{label}</label>
@@ -79,6 +95,7 @@ function TaskEditor({ task, projectDir, busy, error, onSave }) {
   );
   const submit = event => {
     event.preventDefault();
+    if (goalError) return;
     setValidationError('');
     try { onSave(scheduledTaskFormPayload(form, task)); }
     catch { setValidationError(t('scheduledInvalidTime')); }
@@ -87,8 +104,35 @@ function TaskEditor({ task, projectDir, busy, error, onSave }) {
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <fieldset disabled={busy} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-6 pt-1">
         {(error || validationError) && <p role="alert" className="rounded-xl bg-(--accent-red-bg) px-4 py-3 text-[12px] text-(--accent-red)">{validationError || error}</p>}
-        {field('prompt', t('scheduledPrompt'), <Textarea id={`${prefix}-prompt`} value={form.prompt} rows={5} required autoFocus maxLength={50000} placeholder={t('scheduledPromptHint')} onChange={event => set('prompt', event.target.value)} />)}
-        <p className="text-[12px] leading-5 text-(--text-muted)">{t('scheduledAutoTitleHint')}</p>
+        <div className="space-y-1.5">
+          {field('prompt', t('scheduledPrompt'), <Textarea id={`${prefix}-prompt`} value={form.prompt} rows={5} required autoFocus maxLength={form.goalEnabled ? 4000 : 50000} aria-invalid={goalError === 'scheduledGoalTooLong'} placeholder={t(form.goalEnabled ? 'goalObjectiveExample' : 'scheduledPromptHint')} onChange={event => set('prompt', event.target.value)} />)}
+          <p className="text-[12px] leading-5 text-(--text-muted)">{t('scheduledAutoTitleHint')}</p>
+        </div>
+        <div className="space-y-3">
+          <div className="flex items-start gap-2.5">
+            <Checkbox className="mt-0.5 focus-visible:ring-2 focus-visible:ring-primary/50" id={`${prefix}-goal`}
+              checked={form.goalEnabled} onCheckedChange={checked => set('goalEnabled', checked === true)}
+              aria-describedby={`${prefix}-goal-hint`} />
+            <div className="min-w-0">
+              <label htmlFor={`${prefix}-goal`} className="block cursor-pointer text-[13px] font-medium leading-5 text-(--text-primary)">{t('scheduledGoalEnable')}</label>
+              <p id={`${prefix}-goal-hint`} className="text-[12px] leading-5 text-(--text-muted)">{t('scheduledGoalHint')}</p>
+            </div>
+          </div>
+          {form.goalEnabled && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {['criteria', 'constraints'].map(key => {
+                const label = key === 'criteria' ? 'goalCriteria' : 'goalConstraints';
+                return <div key={key}>{field(key, t(label), <Textarea id={`${prefix}-${key}`} rows={3} maxLength={2000} value={form[key]} placeholder={t(`${label}Example`)} onChange={event => set(key, event.target.value)} />)}</div>;
+              })}
+              {field('roundMode', t('goalRoundLimit'), <TaskChoice id={`${prefix}-roundMode`} value={form.roundMode} onChange={value => set('roundMode', value)}
+                options={[['default', t('goalDefaultRounds').replace('{limit}', DEFAULT_GOAL_ROUND_LIMIT)], ['custom', t('goalCustomRounds')], ['unlimited', t('goalUnlimitedRounds')]]} />)}
+              {form.roundMode === 'custom' && field('customRounds', t('goalCustomRoundValue'), <Input id={`${prefix}-customRounds`} required inputMode="numeric" maxLength={16} value={form.customRounds}
+                aria-invalid={!!form.customRounds && goalError === 'scheduledGoalInvalidRounds'}
+                onChange={event => { if (/^\d*$/.test(event.target.value)) set('customRounds', event.target.value); }} />)}
+              {goalError && (goalError === 'scheduledGoalTooLong' || form.customRounds) && <p role="alert" className="text-xs text-(--accent-red) sm:col-span-2">{t(goalError)}</p>}
+            </div>
+          )}
+        </div>
         {field('approval', t('approvalMode'), <TaskChoice id={`${prefix}-approval`} value={form.approvalMode} onChange={value => set('approvalMode', value)} options={getApprovalModeOptions().map(option => [option.value, option.label])} />)}
         <p className="text-[12px] leading-5 text-(--text-muted)">{getApprovalModeOptions().find(option => option.value === form.approvalMode)?.description} {t('scheduledApprovalHint')}</p>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -122,7 +166,11 @@ function TaskEditor({ task, projectDir, busy, error, onSave }) {
       {projectError && <p role="status" className="px-6 pb-2 text-[12px] text-(--accent-orange)">{t('projectListFailed')} {projectError}</p>}
       <ProjectSelector open={projectPickerOpen} initialPath={form.projectDir} onOpenChange={setProjectPickerOpen} onOpenProject={path => { set('projectDir', path); }} />
       <DialogFooter className="shrink-0 px-6 py-4">
-        <Button type="submit" disabled={busy || (form.type === 'weekly' && !form.days.length)}>{busy ? t('loading') : t('save')}</Button>
+        <span role="status" className="mr-auto self-center text-xs text-(--text-muted)">
+          {preview && <span className="mr-3">{t('scheduledNext')} · {dateLabel(preview)}</span>}
+          {t(workerRunning ? 'scheduledWorkerActiveShort' : 'scheduledWorkerIdleShort')}
+        </span>
+        <Button type="submit" disabled={busy || !!goalError || (form.type === 'weekly' && !form.days.length)}>{busy ? t('loading') : t('save')}</Button>
       </DialogFooter>
     </form>
   );
@@ -145,7 +193,7 @@ function TaskCard({ task, run, viewMode, busy, menuOpen, onMenuChange, onOpen, o
         <div className={cn('min-w-0 flex-1', !list && 'mt-auto')}>
           <h2 className={cn('line-clamp-2 break-words font-medium tracking-[-0.015em] text-(--text-primary)', list ? 'text-[15px] leading-5' : 'text-[18px] leading-6')}>{titleParts.title}</h2>
           <p className="mt-1.5 line-clamp-1 text-[12px] leading-5 text-(--text-secondary)">{task.prompt}</p>
-          <p className="mt-3 truncate text-[11px] text-(--text-muted)" title={frequencyLabel(task.schedule)}>{t(`scheduledMode_${task.mode}`)} · {frequencyLabel(task.schedule)}</p>
+          <p className="mt-3 truncate text-[11px] text-(--text-muted)" title={frequencyLabel(task.schedule)}>{modeLabel(task)} · {frequencyLabel(task.schedule)}</p>
           <p className="mt-1 text-[11px] text-(--text-muted)">{task.nextRunAt ? t('scheduledNext') : run ? t('scheduledLastRun') : t('scheduledPaused')} · {dateLabel(task.nextRunAt || run?.finishedAt || run?.createdAt)}</p>
         </div>
         <div className={cn('shrink-0', !list && 'mt-1')}><TaskStatus status={state} /></div>
@@ -182,8 +230,8 @@ function RunList({ runs, onOpenSession }) {
         <article key={run.id} className="flex flex-wrap items-start gap-3 py-4">
           <div className="min-w-0 flex-1 basis-40">
             <h3 className="break-words text-[13px] font-medium text-(--text-primary)">{run.task.name}</h3>
-            <p className="mt-1 text-[11px] leading-5 text-(--text-muted)">{fullDateLabel(run.startedAt || run.createdAt)} · {t(`scheduledMode_${run.task.mode}`)}</p>
-            {run.error && run.status !== 'continued' && <p className={cn('mt-2 whitespace-pre-wrap break-words text-[12px] leading-5', run.status === 'needs_attention' ? 'text-(--text-secondary)' : 'text-(--accent-red)')}>{run.status === 'needs_attention' ? t(scheduledAttentionKey(run.error)) : run.error}</p>}
+            <p className="mt-1 text-[11px] leading-5 text-(--text-muted)">{fullDateLabel(run.startedAt || run.createdAt)} · {modeLabel(run.task)}</p>
+            {run.error && run.status !== 'continued' && <p className={cn('mt-2 whitespace-pre-wrap break-words text-[12px] leading-5', run.status === 'needs_attention' ? 'text-(--text-secondary)' : 'text-(--accent-red)')}>{run.status === 'needs_attention' ? t(scheduledAttentionKey(run.error, run.task.goalOptions)) : run.error}</p>}
           </div>
           <TaskStatus status={run.status} />
           {run.sessionId && !isActive(run) && <Button variant={run.status === 'needs_attention' ? 'default' : 'ghost'} size="sm" onClick={() => onOpenSession(run.sessionId)}>{t(run.status === 'needs_attention' ? 'scheduledHandleRun' : 'scheduledOpenSession')}</Button>}
@@ -217,7 +265,7 @@ function TaskDetail({ task, recentRun, revision, busy, error, onOpenSession, onR
       {(error || loadError) && <p role="alert" className="mb-4 rounded-xl bg-(--accent-red-bg) px-4 py-3 text-[12px] text-(--accent-red)">{error || loadError}</p>}
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <TaskStatus status={scheduledTaskState(task, latestScheduledRuns(runs).get(task.id))} />
-        <span className="text-[12px] text-(--text-muted)">{t(`scheduledMode_${task.mode}`)}</span>
+        <span className="text-[12px] text-(--text-muted)">{modeLabel(task)}</span>
         <div className="ml-auto flex flex-wrap gap-1">
           <Button size="sm" disabled={busy || loading || active} onClick={() => onRun(task)}><Play size={13} />{t('scheduledRunNow')}</Button>
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => onToggle(task)}>{t(task.enabled ? 'scheduledPause' : scheduledTaskNeedsReschedule(task) ? 'scheduledReschedule' : 'scheduledResume')}</Button>
@@ -225,8 +273,13 @@ function TaskDetail({ task, recentRun, revision, busy, error, onOpenSession, onR
         </div>
       </div>
       <section className="mb-6">
-        <h3 className="mb-2 text-[12px] font-medium text-(--text-muted)">{t('scheduledPrompt')}</h3>
+        <h3 className="mb-2 text-[12px] font-medium text-(--text-muted)">{t(task.goalOptions ? 'goalCardTitle' : 'scheduledPrompt')}</h3>
         <p className="whitespace-pre-wrap break-words text-[14px] leading-7 text-(--text-primary)">{task.prompt}</p>
+        {task.goalOptions && <dl className="mt-3 grid gap-3 text-[13px] leading-5 sm:grid-cols-2">
+          {task.goalOptions.criteria && <div><dt className="text-(--text-muted)">{t('goalCriteria')}</dt><dd className="whitespace-pre-wrap break-words">{task.goalOptions.criteria}</dd></div>}
+          {task.goalOptions.constraints && <div><dt className="text-(--text-muted)">{t('goalConstraints')}</dt><dd className="whitespace-pre-wrap break-words">{task.goalOptions.constraints}</dd></div>}
+          <div><dt className="text-(--text-muted)">{t('goalRoundLimit')}</dt><dd>{task.goalOptions.roundLimit === null ? t('goalUnlimitedRounds') : t('scheduledGoalRounds').replace('{limit}', task.goalOptions.roundLimit)}</dd></div>
+        </dl>}
       </section>
       <dl className="grid gap-4 border-y border-(--separator) py-5 text-[12px] sm:grid-cols-2">
         {[
@@ -376,7 +429,7 @@ export default function ScheduledTasksPanel({ projectDir = '', onOpenSession, re
       <Dialog open={editor !== undefined} onOpenChange={open => { if (!open && !busy) { setEditor(undefined); setError(''); } }}>
         <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[640px]">
           <DialogHeader className="px-6" showCloseButton={!busy}><DialogTitle>{editor ? t('scheduledEdit') : t('scheduledCreate')}</DialogTitle><DialogDescription>{t('scheduledEditorDescription')}</DialogDescription></DialogHeader>
-          {editor !== undefined && <TaskEditor key={editor?.id || 'new'} task={editor} projectDir={projectDir} busy={busy} error={error} onSave={save} onCancel={() => { setEditor(undefined); setError(''); }} />}
+          {editor !== undefined && <TaskEditor workerRunning={data.worker.running} key={editor?.id || 'new'} task={editor} projectDir={projectDir} busy={busy} error={error} onSave={save} onCancel={() => { setEditor(undefined); setError(''); }} />}
         </DialogContent>
       </Dialog>
       <Dialog open={Boolean(selectedTask)} onOpenChange={open => { if (!open) { setSelectedId(''); setError(''); } }}>

@@ -556,7 +556,7 @@ function ResearchLibraryCard({
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="flex size-8 items-center justify-center rounded-full text-(--text-secondary) transition hover:bg-black/10 hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="flex size-8 items-center justify-center rounded-(--radius-control) text-(--text-secondary) transition hover:bg-black/10 hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
               aria-label={t("deepResearchMore")}
             >
               <DotsThreeVertical size={16} weight="bold" />
@@ -569,7 +569,7 @@ function ResearchLibraryCard({
                 onMenuOpenChange("");
                 onDelete(session);
               }}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[12px] text-accent-red hover:bg-(--accent-red-bg)"
+              className="flex w-full items-center gap-2 rounded-(--radius-control) px-3 py-2 text-left text-[12px] text-accent-red hover:bg-(--accent-red-bg)"
             >
               <Trash size={14} />
               {t("deepResearchDelete")}
@@ -601,7 +601,7 @@ function Stepper({ phase, focusStep, onFocusStep }) {
   return (
     <nav
       aria-label={t("deepResearchProgress")}
-      className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-(--bg-secondary) p-1"
+      className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-(--radius-card) bg-(--bg-secondary) p-1"
     >
       {STEPS.map((step, index) => {
         const done = index < activeIdx;
@@ -609,9 +609,9 @@ function Stepper({ phase, focusStep, onFocusStep }) {
         const reachable = researchStepReachable(phase, step.id);
         const interactive = reachable && typeof onFocusStep === "function";
         const className = cn(
-          "shrink-0 rounded-lg px-3.5 py-1.5 text-[11px] font-medium transition",
+          "shrink-0 rounded-(--radius-control) px-3.5 py-1.5 text-[11px] font-medium transition",
           current &&
-            "bg-(--bg-primary) text-(--text-primary) shadow-sm ring-1 ring-(--border-default)/70",
+            "bg-(--bg-primary) text-(--text-primary) ring-1 ring-(--border-default)/70",
           done &&
             !current &&
             "text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)",
@@ -718,14 +718,14 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
             <textarea
               autoFocus
               rows={4}
-              className="min-h-[124px] w-full resize-none rounded-2xl border border-(--border-default) bg-(--bg-primary) px-4 py-3.5 text-[15px] leading-6 text-(--text-primary) outline-none transition-[border-color,box-shadow,background-color] placeholder:text-(--text-muted) hover:border-(--border-strong) focus:border-primary/45 focus:bg-(--bg-primary) focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--primary)_12%,transparent)]"
+              className="min-h-[124px] w-full resize-none rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-4 py-3.5 text-[15px] leading-6 text-(--text-primary) outline-none transition-[border-color,box-shadow,background-color] placeholder:text-(--text-muted) hover:border-(--border-strong) focus:border-primary/45 focus:bg-(--bg-primary)"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder={t("deepResearchQuestionPlaceholder")}
             />
           </label>
 
-          <div className="mt-4 overflow-hidden rounded-2xl border border-(--border-default) bg-(--bg-subtle)">
+          <div className="mt-4 overflow-hidden rounded-(--radius-control) border border-(--border-default) bg-(--bg-subtle)">
             <button
               type="button"
               aria-expanded={contextOpen}
@@ -766,7 +766,7 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
                     {t("deepResearchGoal")}
                   </span>
                   <input
-                    className="h-10 rounded-xl border border-(--border-default) bg-(--bg-primary) px-3 text-[13px] text-(--text-primary) outline-none transition focus:border-primary/45 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--primary)_10%,transparent)]"
+                    className="h-10 rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3 text-[13px] text-(--text-primary) outline-none transition focus:border-primary/45"
                     value={goal}
                     onChange={(e) => setGoal(e.target.value)}
                     placeholder={t("deepResearchGoalPlaceholder")}
@@ -778,7 +778,7 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
                   </span>
                   <textarea
                     rows={3}
-                    className="min-h-[84px] resize-none rounded-xl border border-(--border-default) bg-(--bg-primary) px-3 py-2.5 text-[13px] leading-5 text-(--text-primary) outline-none transition placeholder:text-(--text-muted) focus:border-primary/45 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--primary)_10%,transparent)]"
+                    className="min-h-[84px] resize-none rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3 py-2.5 text-[13px] leading-5 text-(--text-primary) outline-none transition placeholder:text-(--text-muted) focus:border-primary/45"
                     value={constraints}
                     onChange={(e) => setConstraints(e.target.value)}
                     placeholder={t("deepResearchConstraintsPlaceholder")}
@@ -790,7 +790,7 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
                   </span>
                   <textarea
                     rows={3}
-                    className="min-h-[84px] resize-none rounded-xl border border-(--border-default) bg-(--bg-primary) px-3 py-2.5 text-[13px] leading-5 text-(--text-primary) outline-none transition placeholder:text-(--text-muted) focus:border-primary/45 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--primary)_10%,transparent)]"
+                    className="min-h-[84px] resize-none rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3 py-2.5 text-[13px] leading-5 text-(--text-primary) outline-none transition placeholder:text-(--text-muted) focus:border-primary/45"
                     value={seedText}
                     onChange={(e) => setSeedText(e.target.value)}
                     placeholder={t("deepResearchSeedPlaceholder")}
@@ -840,7 +840,7 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
             <button
               type="button"
               disabled={busy || !trimmedQuestion}
-              className="inline-flex h-9 min-w-[112px] items-center justify-center gap-2 rounded-full bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-9 min-w-[112px] items-center justify-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               onClick={handleSubmit}
             >
               {busy ? (
@@ -932,7 +932,7 @@ function PlanPane({
               <button
                 type="button"
                 disabled={busy}
-                className="mt-4 inline-flex h-9 items-center rounded-full bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
+                className="mt-4 inline-flex h-9 items-center rounded-(--radius-control) bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
                 onClick={onReplan}
               >
                 {t("deepResearchRetryPlanning")}
@@ -978,7 +978,7 @@ function PlanPane({
           </p>
         ) : (
           <input
-            className="h-10 w-full rounded-lg border border-(--border-default) bg-(--bg-primary) px-3 text-[13px] text-(--text-primary) outline-none focus:border-primary/40"
+            className="h-10 w-full rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3 text-[13px] text-(--text-primary) outline-none focus:border-primary/40"
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
           />
@@ -1001,7 +1001,7 @@ function PlanPane({
                 </h4>
               ) : (
                 <textarea
-                  className="min-h-[72px] w-full resize-y rounded-lg border border-(--border-default) bg-(--bg-primary) px-3 py-2.5 text-[13px] leading-5 text-(--text-primary) outline-none focus:border-primary/40"
+                  className="min-h-[72px] w-full resize-y rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3 py-2.5 text-[13px] leading-5 text-(--text-primary) outline-none focus:border-primary/40"
                   value={q.text || ""}
                   onChange={(e) => {
                     const value = e.target.value;
@@ -1079,7 +1079,7 @@ function PlanPane({
           <button
             type="button"
             disabled={busy}
-            className="inline-flex h-9 items-center rounded-lg border border-(--border-default) px-3.5 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover) disabled:opacity-40"
+            className="inline-flex h-9 items-center rounded-(--radius-control) border border-(--border-default) px-3.5 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover) disabled:opacity-40"
             onClick={() => onSave(draft)}
           >
             {t("deepResearchSavePlan")}
@@ -1087,7 +1087,7 @@ function PlanPane({
           <button
             type="button"
             disabled={busy}
-            className="inline-flex h-9 items-center rounded-lg bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
+            className="inline-flex h-9 items-center rounded-(--radius-control) bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
             onClick={() => onConfirm(draft)}
           >
             {t("deepResearchApproveAndStart")}
@@ -1095,7 +1095,7 @@ function PlanPane({
           <button
             type="button"
             disabled={busy}
-            className="inline-flex h-9 items-center rounded-lg border border-(--border-default) px-3.5 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover) disabled:opacity-40"
+            className="inline-flex h-9 items-center rounded-(--radius-control) border border-(--border-default) px-3.5 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover) disabled:opacity-40"
             onClick={onReplan}
           >
             {t("deepResearchReplan")}
@@ -2261,7 +2261,7 @@ function EvidenceList({ evidence = [], title, countLabel }) {
                 type="button"
                 disabled={safePage <= 0}
                 onClick={() => setPage(safePage - 1)}
-                className="inline-flex size-8 items-center justify-center rounded-full border border-(--border-default) bg-(--bg-primary) text-(--text-secondary) hover:bg-(--bg-hover) disabled:pointer-events-none disabled:opacity-35"
+                className="inline-flex size-8 items-center justify-center rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) text-(--text-secondary) hover:bg-(--bg-hover) disabled:pointer-events-none disabled:opacity-35"
                 aria-label="Previous page"
               >
                 <CaretLeft size={14} />
@@ -2273,7 +2273,7 @@ function EvidenceList({ evidence = [], title, countLabel }) {
                 type="button"
                 disabled={safePage >= totalPages - 1}
                 onClick={() => setPage(safePage + 1)}
-                className="inline-flex size-8 items-center justify-center rounded-full border border-(--border-default) bg-(--bg-primary) text-(--text-secondary) hover:bg-(--bg-hover) disabled:pointer-events-none disabled:opacity-35"
+                className="inline-flex size-8 items-center justify-center rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) text-(--text-secondary) hover:bg-(--bg-hover) disabled:pointer-events-none disabled:opacity-35"
                 aria-label="Next page"
               >
                 <CaretRight size={14} />
@@ -2468,7 +2468,7 @@ function DetailBody({
               <button
                 type="button"
                 disabled={busy}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-(--border-default) px-3 text-[12px] font-medium hover:bg-(--bg-hover)"
+                className="inline-flex h-9 items-center gap-1.5 rounded-(--radius-control) border border-(--border-default) px-3 text-[12px] font-medium hover:bg-(--bg-hover)"
                 onClick={onAbort}
               >
                 <Stop size={14} />
@@ -2482,7 +2482,7 @@ function DetailBody({
                 <button
                   type="button"
                   disabled={busy}
-                  className="inline-flex h-9 items-center rounded-full border border-(--border-default) px-3 text-[12px] font-medium hover:bg-(--bg-hover) disabled:opacity-40"
+                  className="inline-flex h-9 items-center rounded-(--radius-control) border border-(--border-default) px-3 text-[12px] font-medium hover:bg-(--bg-hover) disabled:opacity-40"
                   onClick={onContinue}
                 >
                   {t("deepResearchContinue")}
@@ -2492,7 +2492,7 @@ function DetailBody({
                 <button
                   type="button"
                   disabled={busy}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-(--radius-control) bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
                   onClick={onWrite}
                 >
                   <BookOpen size={14} weight="bold" />
@@ -2570,7 +2570,7 @@ function DetailBody({
                   type="button"
                   disabled={busy}
                   onClick={onWrite}
-                  className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-(--text-primary) px-3 text-[11px] font-semibold text-(--bg-primary) hover:opacity-90 disabled:opacity-40"
+                  className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-(--radius-control) bg-(--text-primary) px-3 text-[11px] font-semibold text-(--bg-primary) hover:opacity-90 disabled:opacity-40"
                 >
                   <BookOpen size={14} />
                   {t("deepResearchWriteReport")}
@@ -2673,7 +2673,7 @@ function DetailBody({
                       type="button"
                       disabled={busy}
                       onClick={onWrite}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-full bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-(--radius-control) bg-(--text-primary) px-4 text-[12px] font-semibold text-(--bg-primary) disabled:opacity-40"
                     >
                       <BookOpen size={14} />
                       {t("deepResearchRetryWriting")}
@@ -2704,7 +2704,7 @@ function DetailBody({
                 </div>
                 <button
                   type="button"
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-(--border-default) bg-(--bg-primary) px-3 text-[11px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3 text-[11px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
                   onClick={() => setFocusStep("investigate")}
                 >
                   <ListBullets size={14} />
@@ -3507,7 +3507,7 @@ export function ResearchPanel() {
                   type="button"
                   onClick={() => setActiveFilter(filter)}
                   className={cn(
-                    "shrink-0 rounded-full px-4 py-2 text-[12px] font-medium transition",
+                    "shrink-0 rounded-(--radius-control) px-4 py-2 text-[12px] font-medium transition",
                     activeFilter === filter
                       ? "bg-primary/16 text-(--text-primary)"
                       : "text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)",
@@ -3522,7 +3522,7 @@ export function ResearchPanel() {
             <div className="flex flex-wrap items-center gap-2">
               <div
                 className={cn(
-                  "flex h-10 items-center overflow-hidden rounded-full border border-(--border-strong) bg-(--bg-primary) transition-[width,border-color]",
+                  "panel-search-field flex h-10 items-center overflow-hidden rounded-(--radius-control) border border-(--border-strong) bg-(--bg-primary) transition-[width,border-color]",
                   searchOpen || query ? "w-full sm:w-56" : "w-10",
                 )}
               >
@@ -3545,7 +3545,7 @@ export function ResearchPanel() {
                 ) : null}
               </div>
 
-              <div className="inline-flex h-10 overflow-hidden rounded-full border border-(--border-strong)">
+              <div className="inline-flex h-10 overflow-hidden rounded-(--radius-control) border border-(--border-strong)">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
@@ -3584,7 +3584,7 @@ export function ResearchPanel() {
               >
                 <SelectTrigger
                   aria-label={t("deepResearchSortLabel")}
-                  className="h-10 rounded-full border border-(--border-strong) bg-(--bg-primary) pl-4 pr-3 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
+                  className="h-10 rounded-(--radius-control) border border-(--border-strong) bg-(--bg-primary) pl-4 pr-3 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -3600,7 +3600,7 @@ export function ResearchPanel() {
                   setError("");
                   setComposerOpen(true);
                 }}
-                className="inline-flex h-10 items-center gap-2 rounded-full bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) shadow-sm transition hover:opacity-90"
+                className="inline-flex h-10 items-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) transition hover:opacity-90"
               >
                 <Plus size={15} weight="bold" />
                 {t("deepResearchNew")}
@@ -3645,7 +3645,7 @@ export function ResearchPanel() {
               <button
                 type="button"
                 onClick={() => setComposerOpen(true)}
-                className="mt-4 inline-flex items-center gap-2 rounded-full bg-(--text-primary) px-4 py-2 text-[12px] font-semibold text-(--bg-primary)"
+                className="mt-4 inline-flex items-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-4 py-2 text-[12px] font-semibold text-(--bg-primary)"
               >
                 <Plus size={14} />
                 {t("deepResearchNew")}
@@ -3811,7 +3811,7 @@ export function ResearchPanel() {
                   <span>{error || t("deepResearchSessionUnavailable")}</span>
                   <button
                     type="button"
-                    className="inline-flex h-9 items-center rounded-full border border-(--border-default) px-4 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
+                    className="inline-flex h-9 items-center rounded-(--radius-control) border border-(--border-default) px-4 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
                     onClick={() => actions.openResearchHome()}
                   >
                     {t("deepResearchBackToLibrary")}

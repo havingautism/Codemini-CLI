@@ -13,7 +13,7 @@ const { getSandboxModeOptions, getShellOptions, getSettingsOptions } = await imp
   "../codemini-web/client/src/lib/settings-options.js"
 );
 
-test("unavailable sandbox modes are hidden and host mode omits workspace write", () => {
+test("available sandbox modes can be re-enabled after selecting Off", () => {
   const unavailable = getSandboxModeOptions({
     availability: { backend: "none", confineAvailable: false },
   });
@@ -23,7 +23,7 @@ test("unavailable sandbox modes are hidden and host mode omits workspace write",
   );
   assert.deepEqual(
     getSandboxModeOptions({ sandboxMode: "danger-full-access" }).map((option) => option.value),
-    ["read-only", "danger-full-access"],
+    ["read-only", "workspace-write", "danger-full-access"],
   );
 
   const seatbelt = getSandboxModeOptions({

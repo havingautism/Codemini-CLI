@@ -1,7 +1,20 @@
 import { normalizeMemoryText, segmentSearchText } from './memory-policy.js';
 
 const EXPANSION_GROUPS = Object.freeze([
-  ['test', 'tests', 'testing', 'unit-test', 'unittest', '单测', '测试', 'vitest', 'jest'],
+  ['test', 'tests', 'testing', 'unit-test', 'unittest', '单测', '测试', '用例', 'vitest', 'jest'],
+  ['commit', 'commits', '提交'],
+  ['deploy', 'deployment', 'release', '部署', '上线', '发布'],
+  ['rollback', 'revert', '回滚', '回退'],
+  ['cache', 'caching', '缓存'],
+  ['migration', 'migrations', '迁移'],
+  ['database', '数据库'],
+  ['login', 'signin', '登录', '登入'],
+  ['image', 'images', '图片', '图像', '照片'],
+  ['upload', '上传'],
+  ['timeout', '超时'],
+  ['port', '端口'],
+  ['log', 'logs', 'logging', '日志'],
+  ['encoding', '编码', '乱码'],
   ['install', 'dependency', 'dependencies', 'package', '安装', '依赖', 'npm', 'pnpm'],
   ['build', 'compile', 'bundle', '构建', '编译', '打包'],
   ['lint', 'format', 'eslint', '格式化', '检查'],
@@ -40,7 +53,9 @@ export function expandMemoryQuery(query, context = {}) {
     seen.add(key);
     expanded.push(normalized);
   };
-  for (const term of terms) add(term);
+  if (!context.aliasesOnly) {
+    for (const term of terms) add(term);
+  }
   for (const term of terms) {
     for (const alias of TERM_TO_GROUP.get(term) || []) add(alias);
   }

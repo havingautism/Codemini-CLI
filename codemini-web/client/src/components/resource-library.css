@@ -1,0 +1,197 @@
+.resource-library {
+  --item-radius: var(--radius-control);
+  --inset: 14px;
+  --rail-width: clamp(164px, 20vw, 184px);
+  --pane-gap: 18px;
+}
+.resource-library [data-slot="dialog-title"] { font-size: 20px; }
+.resource-library .settings-sections { font-size: 15px; }
+.resource-library .resource-name { font-size: 15px; line-height: 22px; font-weight: 500; }
+.resource-library .resource-description {
+  margin-top: 5px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--text-muted);
+}
+.resource-library .codemini-resource-detail-prose,
+.resource-library .codemini-resource-detail-prose .wmde-markdown {
+  font-size: 15px;
+  line-height: 1.75;
+}
+.resource-footer, .resource-library .resource-caption { font-size: 13px; line-height: 20px; }
+.resource-footer [data-slot="button"]:not([data-size^="icon"]) {
+  min-height: 34px;
+  padding-inline: 14px;
+  font-size: 14px;
+}
+@media (min-width: 640px) {
+  .codemini-settings.resource-library .settings-heading { padding-inline: var(--inset) 52px; margin-bottom: 14px; }
+  .codemini-settings.resource-library .settings-heading [data-slot="dialog-close"] { inset-inline-end: var(--inset); }
+  .resource-library .settings-heading-row { min-height: 54px; }
+  .resource-library .settings-sections { gap: 28px; }
+}
+.resource-library .settings-heading-row { grid-template-columns: calc(var(--rail-width) + var(--pane-gap)) minmax(0,1fr) auto; }
+.resource-library .settings-sections { overflow-x: auto; scrollbar-width: none; }
+.resource-library .settings-sections button { white-space: nowrap; flex: none; }
+.resource-library .settings-sections button::after { bottom: 0; }
+.resource-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: var(--pane-gap);
+  padding: 0 var(--pane-gap) 12px var(--inset);
+}
+.resource-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: var(--rail-width);
+  flex: none;
+  padding-right: var(--inset);
+  border-right: 1px solid var(--border-default);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.resource-library .resource-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  width: 100%;
+  min-height: 40px;
+  border: none;
+  border-radius: var(--item-radius);
+  color: var(--text-secondary);
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  cursor: pointer;
+}
+.resource-library .resource-link:hover { background: var(--bg-hover); }
+.resource-library .resource-link[aria-pressed=true] {
+  color: var(--text-primary);
+  background: var(--bg-active);
+  font-weight: 500;
+}
+.resource-scroll { min-height: 0; flex: 1; overflow: auto; overflow-wrap: anywhere; }
+.resource-row { display: flex; align-items: center; gap: 16px; padding: 18px 0; }
+.resource-row + .resource-row { border-top: 1px solid var(--border-default); }
+.resource-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px var(--pane-gap) 10px var(--inset);
+  border-top: 1px solid var(--border-default);
+}
+@media (max-width: 639px) {
+  .resource-library .settings-heading-row { grid-template-columns: 1fr auto; }
+  .resource-library .settings-sections { grid-area: 2 / 1 / 3 / -1; margin: 0 -54px 0 0; border: 0; }
+  .resource-body { flex-direction: column; padding: 0 var(--inset) 8px; gap: 8px; }
+  .resource-nav {
+    flex-direction: row;
+    width: 100%;
+    gap: 4px;
+    padding: 0 0 10px;
+    border: 0;
+    border-bottom: 1px solid var(--border-default);
+    scrollbar-width: none;
+  }
+  .resource-library .resource-link { width: auto; max-width: 200px; min-height: 36px; gap: 5px; padding-inline: 8px; }
+  .resource-footer { padding: 8px var(--inset); gap: 6px; }
+  .resource-row { gap: 6px; padding: 15px 0; }
+}
+
+.resource-library .skill-more {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.resource-library .skill-more:is(:hover, :focus-visible, [data-state="open"]) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.skill-actions {
+  z-index: 60;
+  min-width: 164px;
+  max-width: calc(100vw - 24px);
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow: auto;
+  padding: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 12%), 0 1px 4px rgb(0 0 0 / 5%);
+}
+.skill-actions [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+  outline: none;
+}
+.skill-actions [role="menuitem"] svg { width: 16px; height: 16px; }
+.skill-actions [data-highlighted] { background: var(--bg-hover); }
+.skill-actions [data-disabled] { opacity: 0.5; cursor: wait; }
+.skill-actions [role="separator"] { height: 1px; margin: 4px 6px; background: var(--border-default); }
+.skill-actions .skill-delete { color: var(--accent-red); }
+.skill-actions .skill-delete[data-highlighted] { background: var(--accent-red-bg); }
+
+@media (max-width: 639px) {
+  .resource-library .settings-heading-row { grid-template-rows: 46px auto; }
+  .codemini-settings.resource-library .settings-heading [data-slot="dialog-close"] { top: 23px; }
+  .resource-library .skill-more { width: 34px; height: 34px; }
+  .skill-actions [role="menuitem"] { min-height: 39px; }
+}
+
+.resource-library [data-variant="ghost"][data-size="icon-sm"] {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+}
+.resource-library [data-variant="ghost"][data-size="icon-sm"]:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+}
+
+/* Leave more room for two-line skill descriptions. */
+.skill-library .resource-name { font-size: 14px; line-height: 20px; }
+.skill-library .resource-description { margin-top: 4px; font-size: 13px; line-height: 20px; }
+.skill-library .resource-row { padding-block: 14px; }
+.skill-library .resource-link { font-size: 13px; }
+.skill-library .settings-sections { font-size: 14px; }
+/* Rows end with a trailing control (switch / more); keep it clear of the scroll edge. */
+.skill-library .resource-scroll { padding-inline-end: 10px; }
+.skill-library [data-slot="dialog-title"],
+.config-library [data-slot="dialog-title"] { font-size: 18px; }
+.config-library .settings-sections { font-size: 14px; }
+.config-library .settings-nav-tabs { display: flex; padding-block: 0; padding-left: 0; }
+.resource-library .settings-nav-trigger,
+.resource-library .skill-group-header,
+.resource-library .skill-group-header > button { border-radius: var(--item-radius); }
+@media (min-width: 640px) {
+  .config-library .settings-nav-tabs { height: auto; align-self: stretch; }
+}
+.config-library .settings-nav-trigger[data-state="active"] { background: var(--bg-active); }
+@media (max-width: 639px) {
+  .config-library .settings-heading-row { grid-template-rows: 46px; }
+  .config-library .settings-nav-tabs { margin-bottom: 0; }
+  .config-library .settings-sections { margin: 0 0 4px; border-bottom: 1px solid var(--border-default); }
+}
+@media (min-width: 640px) {
+  .skill-library .resource-row { gap: 12px; }
+}
