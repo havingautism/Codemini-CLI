@@ -77,7 +77,10 @@ export async function listExternalDirectoryGrants(workspaceRoot) {
     group.resources.push(resource);
     groups.set(key, group);
   }
-  return { paths: [...groups.values()].sort((a, b) => a.path.localeCompare(b.path)) };
+  return {
+    paths: [...groups.values()].sort((a, b) => a.path.localeCompare(b.path)),
+    otherSavedGrants: rules.filter(rule => rule.action === 'shell').length,
+  };
 }
 
 export async function removeSavedPermission(workspaceRoot, { action, resource }) {

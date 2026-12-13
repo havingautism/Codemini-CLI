@@ -16,6 +16,7 @@ import {
   CaretUp,
   Check,
   CircleNotch,
+  DotsThree,
   FileText,
   Folder,
   GitLogo,
@@ -902,7 +903,9 @@ function ActionSkillPalette({
                   "action-skill-palette-item w-full border-0 rounded-md px-2.5 py-2 text-left cursor-pointer grid items-center gap-2 text-[12px] transition-colors outline-none shadow-none focus:outline-none focus:shadow-none focus-visible:outline-none focus-visible:shadow-none",
                   isFile
                     ? "grid-cols-[22px_minmax(0,1fr)_auto]"
-                    : "grid-cols-[22px_minmax(96px,180px)_minmax(0,1fr)_auto] items-start",
+                    : item.kind === "action"
+                      ? "grid-cols-[22px_minmax(80px,32%)_minmax(0,1fr)] items-start"
+                      : "grid-cols-[22px_minmax(96px,180px)_minmax(0,1fr)_auto] items-start",
                   item.disabled
                     ? "cursor-not-allowed bg-transparent text-(--text-muted) opacity-45"
                     : isHovered
@@ -968,18 +971,11 @@ function ActionSkillPalette({
                   >
                     Enter
                   </kbd>
-                ) : (
-                  <span
-                    className={cn(
-                      "mt-0.5 rounded-full border px-1.5 py-0.5 text-[10px] uppercase leading-none",
-                      item.kind === "action"
-                        ? "border-(--accent-cyan)/25 text-(--accent-cyan)"
-                        : "border-(--accent-purple)/25 text-(--accent-purple)",
-                    )}
-                  >
+                ) : item.kind !== "action" ? (
+                  <span className="mt-0.5 rounded-full border border-(--accent-purple)/25 px-1.5 py-0.5 text-[10px] uppercase leading-none text-(--accent-purple)">
                     {t(`composerKind_${item.kind}`)}
                   </span>
-                )}
+                ) : null}
               </button>
             );
           })}
@@ -1627,6 +1623,196 @@ export function InputBar({
     [actions],
   );
 
+  const toolbarRef = useRef(null);
+  const [compactTools, setCompactTools] = useState(false);
+  useEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setCompactTools(entry.contentRect.width < 640));
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, []);
+
+  const notePicker = (
+    <Popover
+      open={scrapbookPickerOpen}
+      onOpenChange={(open) => {
+        if (inputLocked) return;
+        setScrapbookPickerOpen(open);
+        if (open) {
+          setScrapbookQuery("");
+          setScrapbookVisibleCount(SCRAPBOOK_PICKER_PAGE_SIZE);
+          loadScrapbookEntries();
+        }
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="border-0 bg-transparent text-(--text-secondary) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-transparent hover:text-(--text-primary) data-[state=open]:bg-transparent data-[state=open]:text-(--text-primary)"
+          title={t("composerAddNote")}
+          aria-label={t("composerAddNote")}
+          disabled={inputLocked}
+        >
+          <Notebook size={14} />
+          {compactTools && <span className="ml-2 text-xs">{t("composerAddNote")}</span>}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="start"
+        sideOffset={8}
+        className="w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-0"
+      >
+        <div className="border-b border-(--border-default) bg-(--bg-primary) px-3 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-[13px] font-medium text-(--text-primary)">
+              {t("scrapbook")}
+            </div>
+            <div className="shrink-0 rounded-full border border-(--border-default) bg-(--bg-subtle) px-2 py-0.5 text-[10px] font-medium text-(--text-muted)">
+              {filteredScrapbookEntries.length}
+            </div>
+          </div>
+          <div className="mt-1 text-[11px] leading-5 text-(--text-muted)">
+            {t("scrapbookPickerHelp")}
+          </div>
+          <label className="group scrapbook-picker-search-shell mt-3 flex items-center gap-2.5 rounded-xl border border-(--border-default) bg-(--bg-secondary) px-3 py-0.5 transition-[border-color,background-color,box-shadow] hover:border-(--border-strong) hover:bg-(--bg-primary) focus-within:border-(--border-strong) focus-within:bg-(--bg-primary) focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--text-primary)_7%,transparent)]">
+            <MagnifyingGlass
+              size={14}
+              className="shrink-0 text-(--text-muted) transition-colors group-focus-within:text-(--text-secondary)"
+            />
+            <input
+              type="text"
+              inputMode="search"
+              autoComplete="off"
+              value={scrapbookQuery}
+              onChange={(event) => {
+                setScrapbookQuery(event.target.value);
+                setScrapbookVisibleCount(SCRAPBOOK_PICKER_PAGE_SIZE);
+              }}
+              placeholder={t("scrapbookSearchPlaceholder")}
+              aria-label={t("scrapbookSearchPlaceholder")}
+              className="scrapbook-picker-search h-9 min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-[12px] text-(--text-primary) shadow-none outline-none ring-0 cursor-text placeholder:text-(--text-muted) focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
+            />
+          </label>
+        </div>
+        <div className="flex max-h-96 flex-col gap-2 overflow-y-auto p-2">
+          {scrapbookLoading ? (
+            <div className="rounded-lg border border-dashed border-(--border-default) px-3 py-6 text-center text-[12px] text-(--text-muted)">
+              {t("scrapbookLoading")}
+            </div>
+          ) : filteredScrapbookEntries.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-(--border-default) px-3 py-6 text-center text-[12px] text-(--text-muted)">
+              {t("scrapbookEmpty")}
+            </div>
+          ) : (
+            <>
+              {visibleScrapbookEntries.map(({ entry, preview }) => {
+                const askBlocked = isScrapbookAskBlocked(entry);
+                return (
+                  <div
+                    key={entry.id}
+                    className={cn(
+                      "group relative flex w-full min-w-0 shrink-0 items-stretch gap-1 overflow-hidden rounded-xl border px-1 py-1 transition-[background-color,box-shadow,transform] duration-150",
+                      askBlocked
+                        ? "opacity-60"
+                        : scrapbookContext?.entryId === entry.id
+                          ? "border-(--border-strong) bg-(--selected-bg)"
+                          : "border-transparent hover:bg-(--bg-hover)",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      disabled={askBlocked}
+                      className={cn(
+                        "flex min-w-0 flex-1 flex-col items-stretch gap-1.5 rounded-lg px-2 py-2 text-left",
+                        askBlocked
+                          ? "cursor-not-allowed"
+                          : "hover:bg-(--bg-hover)",
+                      )}
+                      onClick={() => selectScrapbookEntry(entry.id)}
+                    >
+                      <div className="flex w-full min-w-0 items-start justify-between gap-2">
+                        <span className="min-w-0 flex-1 truncate text-[12px] font-medium leading-5 text-(--text-primary)">
+                          {entry.title ||
+                            entry.sourceUrl ||
+                            t("scrapbookUntitled")}
+                        </span>
+                        {scrapbookContext?.entryId === entry.id ? (
+                          <span className="shrink-0 rounded-full bg-(--bg-hover) px-2 py-0.5 text-[10px] font-medium leading-5 text-(--text-secondary)">
+                            {t("scrapbookPickerActive")}
+                          </span>
+                        ) : askBlocked ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-(--bg-hover) px-2 py-0.5 text-[10px] font-medium leading-5 text-(--text-muted)">
+                            <CircleNotch
+                              size={10}
+                              className="animate-spin"
+                            />
+                            {t("scrapbookSummarizing")}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="min-w-0 w-full truncate text-[12px] leading-5 text-(--text-muted)">
+                        {preview || t("scrapbookNoContent")}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex size-8 shrink-0 items-center justify-center self-center rounded-lg text-(--text-muted) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary)"
+                      title={t("scrapbookOpenEntry")}
+                      aria-label={`${t("scrapbookOpenEntry")}: ${entry.title || entry.sourceUrl || t("scrapbookUntitled")}`}
+                      onClick={() => openScrapbookEntry(entry.id)}
+                    >
+                      <ArrowSquareOut size={15} />
+                    </button>
+                  </div>
+                );
+              })}
+              {hasMoreScrapbookEntries ? (
+                <button
+                  type="button"
+                  className="shrink-0 rounded-xl px-3 py-2 text-[12px] text-(--text-secondary) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary)"
+                  onClick={() =>
+                    setScrapbookVisibleCount(
+                      (current) => current + SCRAPBOOK_PICKER_PAGE_SIZE,
+                    )
+                  }
+                >
+                  {t("scrapbookShowMore")}
+                  {` · ${filteredScrapbookEntries.length - visibleScrapbookEntries.length}`}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+  const secondaryTools = (
+    <>
+      <ReasoningQuickControl
+        enabled={reasoningEnabled}
+        auto={reasoningAuto}
+        effort={reasoningEffort}
+        disabled={inputLocked}
+      />
+      {sandboxUiEnabled || approvalUiEnabled ? (
+        <AccessShuttle
+          sessionId={rs.sessionId}
+          sandboxMode={sandboxMode}
+          sandboxAvailability={rs.sandboxAvailability || null}
+          showSandbox={sandboxUiEnabled}
+          onSandboxChange={actions.setSandboxMode}
+          approvalMode={approvalMode}
+          showApproval={approvalUiEnabled}
+          disabled={inputLocked}
+        />
+      ) : null}
+
+      <SoulQuickSwitch disabled={inputLocked} mode={mode} soulsRevision={soulsRevision} />
+    </>
+  );
+
   return (
     <div className="w-full relative">
       <ActionSkillPalette
@@ -1920,8 +2106,8 @@ export function InputBar({
             style={{ height: "auto" }}
           />
         </div>
-        <div className="flex items-end gap-1.5 min-h-8 flex-wrap">
-          <div className="flex min-w-0 flex-1 basis-full sm:basis-auto items-end gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+        <div ref={toolbarRef} className="flex items-end gap-1.5 min-h-8 flex-wrap">
+          <div className="flex min-w-0 flex-1 basis-auto items-end gap-1.5 flex-wrap">
             <button
               type="button"
               className="border-0 bg-transparent text-(--text-secondary) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-transparent hover:text-(--text-primary)"
@@ -1947,158 +2133,7 @@ export function InputBar({
             >
               <Paperclip size={14} />
             </button>
-            <Popover
-              open={scrapbookPickerOpen}
-              onOpenChange={(open) => {
-                if (inputLocked) return;
-                setScrapbookPickerOpen(open);
-                if (open) {
-                  setScrapbookQuery("");
-                  setScrapbookVisibleCount(SCRAPBOOK_PICKER_PAGE_SIZE);
-                  loadScrapbookEntries();
-                }
-              }}
-            >
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="border-0 bg-transparent text-(--text-secondary) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-transparent hover:text-(--text-primary) data-[state=open]:bg-transparent data-[state=open]:text-(--text-primary)"
-                  title={t("composerAddNote")}
-                  aria-label={t("composerAddNote")}
-                  disabled={inputLocked}
-                >
-                  <Notebook size={14} />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent
-                side="top"
-                align="start"
-                sideOffset={8}
-                className="w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-0"
-              >
-                <div className="border-b border-(--border-default) bg-(--bg-primary) px-3 py-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="text-[13px] font-medium text-(--text-primary)">
-                      {t("scrapbook")}
-                    </div>
-                    <div className="shrink-0 rounded-full border border-(--border-default) bg-(--bg-subtle) px-2 py-0.5 text-[10px] font-medium text-(--text-muted)">
-                      {filteredScrapbookEntries.length}
-                    </div>
-                  </div>
-                  <div className="mt-1 text-[11px] leading-5 text-(--text-muted)">
-                    {t("scrapbookPickerHelp")}
-                  </div>
-                  <label className="group scrapbook-picker-search-shell mt-3 flex items-center gap-2.5 rounded-xl border border-(--border-default) bg-(--bg-secondary) px-3 py-0.5 transition-[border-color,background-color,box-shadow] hover:border-(--border-strong) hover:bg-(--bg-primary) focus-within:border-(--border-strong) focus-within:bg-(--bg-primary) focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--text-primary)_7%,transparent)]">
-                    <MagnifyingGlass
-                      size={14}
-                      className="shrink-0 text-(--text-muted) transition-colors group-focus-within:text-(--text-secondary)"
-                    />
-                    <input
-                      type="text"
-                      inputMode="search"
-                      autoComplete="off"
-                      value={scrapbookQuery}
-                      onChange={(event) => {
-                        setScrapbookQuery(event.target.value);
-                        setScrapbookVisibleCount(SCRAPBOOK_PICKER_PAGE_SIZE);
-                      }}
-                      placeholder={t("scrapbookSearchPlaceholder")}
-                      aria-label={t("scrapbookSearchPlaceholder")}
-                      className="scrapbook-picker-search h-9 min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-[12px] text-(--text-primary) shadow-none outline-none ring-0 cursor-text placeholder:text-(--text-muted) focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
-                    />
-                  </label>
-                </div>
-                <div className="flex max-h-96 flex-col gap-2 overflow-y-auto p-2">
-                  {scrapbookLoading ? (
-                    <div className="rounded-lg border border-dashed border-(--border-default) px-3 py-6 text-center text-[12px] text-(--text-muted)">
-                      {t("scrapbookLoading")}
-                    </div>
-                  ) : filteredScrapbookEntries.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-(--border-default) px-3 py-6 text-center text-[12px] text-(--text-muted)">
-                      {t("scrapbookEmpty")}
-                    </div>
-                  ) : (
-                    <>
-                      {visibleScrapbookEntries.map(({ entry, preview }) => {
-                        const askBlocked = isScrapbookAskBlocked(entry);
-                        return (
-                          <div
-                            key={entry.id}
-                            className={cn(
-                              "group relative flex w-full min-w-0 shrink-0 items-stretch gap-1 overflow-hidden rounded-xl border px-1 py-1 transition-[background-color,box-shadow,transform] duration-150",
-                              askBlocked
-                                ? "opacity-60"
-                                : scrapbookContext?.entryId === entry.id
-                                  ? "border-(--border-strong) bg-(--selected-bg)"
-                                  : "border-transparent hover:bg-(--bg-hover)",
-                            )}
-                          >
-                            <button
-                              type="button"
-                              disabled={askBlocked}
-                              className={cn(
-                                "flex min-w-0 flex-1 flex-col items-stretch gap-1.5 rounded-lg px-2 py-2 text-left",
-                                askBlocked
-                                  ? "cursor-not-allowed"
-                                  : "hover:bg-(--bg-hover)",
-                              )}
-                              onClick={() => selectScrapbookEntry(entry.id)}
-                            >
-                              <div className="flex w-full min-w-0 items-start justify-between gap-2">
-                                <span className="min-w-0 flex-1 truncate text-[12px] font-medium leading-5 text-(--text-primary)">
-                                  {entry.title ||
-                                    entry.sourceUrl ||
-                                    t("scrapbookUntitled")}
-                                </span>
-                                {scrapbookContext?.entryId === entry.id ? (
-                                  <span className="shrink-0 rounded-full bg-(--bg-hover) px-2 py-0.5 text-[10px] font-medium leading-5 text-(--text-secondary)">
-                                    {t("scrapbookPickerActive")}
-                                  </span>
-                                ) : askBlocked ? (
-                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-(--bg-hover) px-2 py-0.5 text-[10px] font-medium leading-5 text-(--text-muted)">
-                                    <CircleNotch
-                                      size={10}
-                                      className="animate-spin"
-                                    />
-                                    {t("scrapbookSummarizing")}
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="min-w-0 w-full truncate text-[12px] leading-5 text-(--text-muted)">
-                                {preview || t("scrapbookNoContent")}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              className="inline-flex size-8 shrink-0 items-center justify-center self-center rounded-lg text-(--text-muted) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary)"
-                              title={t("scrapbookOpenEntry")}
-                              aria-label={`${t("scrapbookOpenEntry")}: ${entry.title || entry.sourceUrl || t("scrapbookUntitled")}`}
-                              onClick={() => openScrapbookEntry(entry.id)}
-                            >
-                              <ArrowSquareOut size={15} />
-                            </button>
-                          </div>
-                        );
-                      })}
-                      {hasMoreScrapbookEntries ? (
-                        <button
-                          type="button"
-                          className="shrink-0 rounded-xl px-3 py-2 text-[12px] text-(--text-secondary) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary)"
-                          onClick={() =>
-                            setScrapbookVisibleCount(
-                              (current) => current + SCRAPBOOK_PICKER_PAGE_SIZE,
-                            )
-                          }
-                        >
-                          {t("scrapbookShowMore")}
-                          {` · ${filteredScrapbookEntries.length - visibleScrapbookEntries.length}`}
-                        </button>
-                      ) : null}
-                    </>
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
+            {!compactTools && notePicker}
             <GoalComposer
               key={sessionId}
               disabled={composerLocked || busy}
@@ -2120,26 +2155,21 @@ export function InputBar({
               crewDirtyCount={rs.crewDirtyCount || 0}
               disabled={inputLocked}
             />
-            <ReasoningQuickControl
-              enabled={reasoningEnabled}
-              auto={reasoningAuto}
-              effort={reasoningEffort}
-              disabled={inputLocked}
-            />
-            {sandboxUiEnabled || approvalUiEnabled ? (
-              <AccessShuttle
-                sessionId={rs.sessionId}
-                sandboxMode={sandboxMode}
-                sandboxAvailability={rs.sandboxAvailability || null}
-                showSandbox={sandboxUiEnabled}
-                onSandboxChange={actions.setSandboxMode}
-                approvalMode={approvalMode}
-                showApproval={approvalUiEnabled}
-                disabled={inputLocked}
-              />
-            ) : null}
-
-            <SoulQuickSwitch disabled={inputLocked} mode={mode} soulsRevision={soulsRevision} />
+            {compactTools ? (
+              <Popover key={sessionId} onOpenChange={(open) => {
+                if (!open) setScrapbookPickerOpen(false);
+              }}>
+                <PopoverTrigger asChild>
+                  <button type="button" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-(--text-secondary) hover:text-(--text-primary)" disabled={inputLocked} aria-label={t("composerMore")}>
+                    <DotsThree size={16} />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent side="top" align="end" aria-label={t("composerMore")} className="flex w-fit max-w-[calc(100vw-2rem)] flex-col items-start gap-1 p-2 [&>button]:w-full [&>button]:justify-start">
+                  {notePicker}
+                  {secondaryTools}
+                </PopoverContent>
+              </Popover>
+            ) : secondaryTools}
           </div>
           <div className="flex items-end gap-1.5 ml-auto shrink-0">
             {/* <button type="button" className="border-0 bg-transparent text-(--text-muted) w-auto px-2 h-[30px] rounded-lg inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer text-[12px] whitespace-nowrap hover:bg-(--bg-hover) hover:text-(--text-primary)" title="模型">

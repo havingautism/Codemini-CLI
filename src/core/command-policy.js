@@ -374,7 +374,11 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
     const reason = outside.kind === 'relative-escape'
       ? `relative path escapes workspace or allowed paths: ${outside.value}`
       : `absolute path outside workspace or allowed paths: ${outside.value}`;
-    return { allowed: false, outsideSandbox: true, reason, suggestion: suggestionForToken(token, config) };
+    return {
+      allowed: false, outsideSandbox: true, reason,
+      outsidePaths: [...new Set(pathInspection.outside.map(item => item.resolved || item.value))],
+      suggestion: 'Request sandbox_permissions with a justification if the operation needs access outside the sandbox.',
+    };
   }
 
   if (allowAll || !policy.safe_mode) return { allowed: true };

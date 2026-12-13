@@ -63,14 +63,7 @@ export function buildModelPanelModel({ sdkProvider, model, runtimeState } = {}) 
   const rs = runtimeState && typeof runtimeState === "object" ? runtimeState : {};
   const mainModel = String(rs.mainModel || rs.model || "").trim();
   const fastModel = String(rs.fastModel || "").trim();
-  const used = Number(rs.currentContextTokens);
-  const max = Number(rs.maxContextTokens);
-  const hasContext = Number.isFinite(max) && max > 0;
-  const pct = Number.isFinite(Number(rs.contextUsagePct))
-    ? Math.min(100, Math.max(0, Math.round(Number(rs.contextUsagePct))))
-    : hasContext && Number.isFinite(used)
-      ? Math.min(100, Math.max(0, Math.round((used / max) * 100)))
-      : 0;
+  const context = getContextUsage(rs);
 
   return {
     identity,
@@ -81,12 +74,22 @@ export function buildModelPanelModel({ sdkProvider, model, runtimeState } = {}) 
     showReplyModel: Boolean(
       identity.model && mainModel && !sameModelName(identity.model, mainModel),
     ),
-    context: hasContext
-      ? {
-          used: Number.isFinite(used) ? Math.max(0, used) : 0,
-          max,
-          pct,
-        }
-      : null,
+    context,
   };
+}
+
+export function getContextUsage(rs) {
+  if (!rs) return null;
+  const used = Number(rs.currentContextTokens);
+  const max = Number(rs.maxContextTokens);
+  const hasContext = Number.isFinite(max) && max > 0;
+  const pct = Number.isFinite(Number(rs.contextUsagePct))
+    ? Math.min(100, Math.max(0, Math.round(Number(rs.contextUsagePct))))
+    : hasContext && Number.isFinite(used)
+      ? Math.min(100, Math.max(0, Math.round((used / max) * 100)))
+      : 0;
+
+  return hasContext
+    ? { used: Number.isFinite(used) ? Math.max(0, used) : 0, max, pct }
+    : null;
 }

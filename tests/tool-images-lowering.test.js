@@ -82,6 +82,7 @@ test('the main and Lite profiles independently control reasoning fields on the w
   assert.deepEqual(wire(config.model.name, resolveModelReasoningEffort(config)), {});
   let lite = resolveAuxiliaryModel(config);
   assert.equal(lite.model, 'qwen3.8-lite');
+  assert.equal(lite.timeoutMs, 60000);
   assert.deepEqual(wire(lite.model, lite.reasoningEffort), { enable_thinking: false });
   config.model.fast_reasoning_enabled = true;
   config.model.fast_reasoning_auto = false;

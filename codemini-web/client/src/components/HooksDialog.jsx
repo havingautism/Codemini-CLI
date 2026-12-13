@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/select';
 import { SettingsField } from '@/components/settings/SettingsField.jsx';
 import { SettingsSegmentedControl } from '@/components/settings/SettingsSegmentedControl.jsx';
-import { ResourceLibraryDialog } from '@/components/ResourceLibraryDialog.jsx';
+import { ResourceLibraryDialog, ResourceLayout } from '@/components/ResourceLibraryDialog.jsx';
 import { ConfirmDialog } from '@/components/ConfirmDialog.jsx';
 import {
   HOOK_EVENTS,
@@ -133,7 +133,7 @@ export function HooksEventEditor({ hooksState, onHooksStateChange, disabled }) {
   };
 
   return (
-    <div className="grid gap-2">
+    <div className="grid gap-3">
       {HOOK_EVENTS.map((event) => {
         const entry = hooksState[event] || {
           checked: false,
@@ -151,7 +151,7 @@ export function HooksEventEditor({ hooksState, onHooksStateChange, disabled }) {
                 : 'bg-(--bg-subtle)/40 hover:bg-(--bg-hover)',
             )}
           >
-            <label className="flex cursor-pointer items-start gap-3 px-3 py-2.5">
+            <label className="flex cursor-pointer items-start gap-3 px-4 py-3.5">
               <Checkbox
                 className="mt-0.5"
                 checked={entry.checked}
@@ -162,7 +162,7 @@ export function HooksEventEditor({ hooksState, onHooksStateChange, disabled }) {
               />
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] font-medium text-(--text-primary)">
+                  <span className="resource-name text-(--text-primary)">
                     {t(hookEventI18nKey(event))}
                   </span>
                   {entry.checked ? (
@@ -176,7 +176,7 @@ export function HooksEventEditor({ hooksState, onHooksStateChange, disabled }) {
                     </Badge>
                   ) : null}
                 </span>
-                <span className="mt-0.5 block text-[11px] leading-4 text-(--text-muted)">
+                <span className="block resource-description">
                   {t(hookEventHintKey(event))}
                 </span>
               </span>
@@ -825,6 +825,8 @@ function profileListSubtitle(profile) {
   return t('hooksProfileCustom');
 }
 function HookProfilesPane({ onDirtyChange }) {
+  const [tab, setTab] = useState('events');
+  const [query, setQuery] = useState('');
   const [profiles, setProfiles] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState(null);
@@ -862,6 +864,7 @@ function HookProfilesPane({ onDirtyChange }) {
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   const applyProfile = useCallback((profile) => {
+    if (profile?._isNew) setTab('config');
     setSelectedId(profile?.id || '');
     setDraft(profile ? { ...profile } : null);
     setHooksState(hooksObjectToState(profile?.hooks || {}));
@@ -956,168 +959,145 @@ function HookProfilesPane({ onDirtyChange }) {
   };
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)]">
-      <aside className="flex min-h-0 flex-col border-b border-(--border-default) p-3 lg:border-b-0 lg:border-r">
-        <div className="mb-3 flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[13px] font-medium text-(--text-primary)">{t('hooksProfiles')}</div>
-            <p className="text-[11px] leading-4 text-(--text-muted)">{t('hooksProfilesHint')}</p>
-          </div>
-          <Button variant="ghost" size="icon-sm" onClick={() => load()} disabled={loading || saving} aria-label={t('refresh')}>
+    <>
+      <ResourceLayout tabs={[{ id: 'events', label: t('resourceEvents') }, { id: 'config', label: t('resourceConfig') }]}
+        value={tab} onChange={setTab} query={query} onQueryChange={setQuery} placeholder={t('searchProfiles')}
+        sidebar={<>
+          {HOOK_PROFILE_SCOPES.map((scope) => {
+            const scopedProfiles = profiles.filter(profile => profile.activation === scope.id &&
+              String(profile.nameKey ? t(profile.nameKey) : profile.name || '').toLowerCase().includes(query.trim().toLowerCase()));
+            const collapsed = !query.trim() && !expandedScopes.has(scope.id);
+            return (
+              <div key={scope.id} className="flex shrink-0 gap-1 sm:flex-col">
+                <div className="flex h-8 shrink-0 items-center gap-1 rounded-lg px-1 text-[12px] font-medium text-foreground hover:bg-muted/50">
+                  <button
+                    type="button"
+                    onClick={() => toggleScope(scope.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left"
+                    title={t(scope.labelKey)}
+                    aria-expanded={!collapsed}
+                  >
+                    <Folder size={14} className="shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{t(scope.labelKey)}</span>
+                    <span className="shrink-0 text-muted-foreground">{scopedProfiles.length}</span>
+                    {collapsed ? <CaretRight size={13} /> : <CaretDown size={13} />}
+                  </button>
+                  <div
+                    className="flex shrink-0 items-center gap-0.5 pr-0.5"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => createProfile(scope.id)}
+                      disabled={saving}
+                      aria-label={`${t('hooksNewProfile')} · ${t(scope.labelKey)}`}
+                      title={t('hooksNewProfile')}
+                    >
+                      <Plus size={13} />
+                    </Button>
+                  </div>
+                </div>
+                {!collapsed ? (
+                  <div className="flex gap-1 sm:flex-col">
+                    {scopedProfiles.length === 0 ? (
+                      <p className="hidden px-2 py-2 text-[11px] text-(--text-muted) sm:block">
+                        {query ? t('noMatches') : t('hooksNoProfilesInScope')}
+                      </p>
+                    ) : (
+                      scopedProfiles.map((profile) => (
+                        <div
+                          key={profile.id}
+                          className={cn(
+                            'group flex max-w-[170px] items-center rounded-lg border transition-[background-color,border-color,box-shadow]',
+                            selectedId === profile.id
+                              ? 'border-transparent bg-(--bg-active)'
+                              : 'border-transparent bg-transparent hover:bg-(--bg-hover)',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            title={profileListSubtitle(profile)} onClick={() => selectProfile(profile.id)}
+                            className="min-w-0 flex-1 px-2 py-2 text-left outline-none "
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className="truncate text-[13px] font-medium text-foreground">
+                                {profile.nameKey ? t(profile.nameKey) : profile.name}
+                              </span>
+                            </span>
+                          </button>
+                          {profile.editable !== false || profile.kind === 'package' ? (
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="mr-0.5 text-(--accent-red) opacity-70 hover:bg-(--accent-red-bg) hover:text-(--accent-red) group-hover:opacity-100"
+                              onClick={() => setPendingDelete(profile)}
+                              disabled={saving}
+                              aria-label={`${t('delete')} ${profile.name}`}
+                              title={t('delete')}
+                            >
+                              <Trash size={13} />
+                            </Button>
+                          ) : null}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </>}
+        footer={<>
+          <Button variant="ghost" size="icon-sm" onClick={() => load()} disabled={dirty || loading || saving} aria-label={t('refresh')}>
             <ArrowClockwise className={cn(loading && 'animate-spin')} />
           </Button>
-        </div>
-        <div className="min-h-[160px] flex-1 overflow-y-auto">
-          <div className="grid gap-2">
-            {HOOK_PROFILE_SCOPES.map((scope) => {
-              const scopedProfiles = profiles.filter((profile) => profile.activation === scope.id);
-              const collapsed = !expandedScopes.has(scope.id);
-              return (
-                <div key={scope.id} className="grid gap-1">
-                  <div className="flex h-8 w-full items-center gap-1 rounded-lg px-1 text-[12px] font-medium text-foreground hover:bg-muted/50">
-                    <button
-                      type="button"
-                      onClick={() => toggleScope(scope.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left"
-                      title={t(scope.labelKey)}
-                      aria-expanded={!collapsed}
+          <span className="mr-auto min-w-0 truncate text-xs text-(--text-muted)">{savedAt ? t('hooksSavedAt').replace('{{time}}', savedAt) : ''}</span>
+          {draft && <Button onClick={save} disabled={loading || saving || (draft.editable === false && draft.kind !== 'package') || !dirty || invalid}>
+            {saving ? t('saving') : t('save')}
+          </Button>}
+        </>}>
+        <div className="resource-scroll">
+          {error && <Alert variant="destructive"><WarningCircle /><AlertDescription>{error}</AlertDescription></Alert>}
+          {invalid && <Alert variant="destructive"><WarningCircle /><AlertDescription>{t('hooksCommandRequired')}</AlertDescription></Alert>}
+          {!draft ? <Empty><EmptyDescription>{t('hooksSelectProfile')}</EmptyDescription></Empty> : (
+            <>
+              <h3 className="mb-3 text-[17px] font-semibold">{draft.nameKey ? t(draft.nameKey) : draft.name}</h3>
+              {tab === 'config' ? (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <SettingsField id="hook-profile-name" label={t('name')}>
+                    <Input value={draft.nameKey ? t(draft.nameKey) : draft.name} disabled={draft.kind !== 'custom'} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
+                  </SettingsField>
+                  <SettingsField id="hook-profile-activation" label={t('hooksProfileScope')}>
+                    <Select
+                      value={draft.activation}
+                      disabled={draft.kind !== 'custom' && draft.kind !== 'package'}
+                      onValueChange={(activation) => setDraft((current) => ({ ...current, activation }))}
                     >
-                      <Folder size={14} className="shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate">{t(scope.labelKey)}</span>
-                      <span className="shrink-0 text-muted-foreground">{scopedProfiles.length}</span>
-                      {collapsed ? <CaretRight size={13} /> : <CaretDown size={13} />}
-                    </button>
-                    <div
-                      className="flex shrink-0 items-center gap-0.5 pr-0.5"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() => createProfile(scope.id)}
-                        disabled={saving}
-                        aria-label={`${t('hooksNewProfile')} · ${t(scope.labelKey)}`}
-                        title={t('hooksNewProfile')}
-                      >
-                        <Plus size={13} />
-                      </Button>
-                    </div>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="always">{t('hooksProfileAlways')}</SelectItem>
+                        <SelectItem value="coding">{t('skillContextCoding')}</SelectItem>
+                        <SelectItem value="daily">{t('skillContextDaily')}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </SettingsField>
+                  <div className="flex items-center justify-between rounded-lg border border-(--border-default) bg-(--bg-subtle) px-3 py-2">
+                    <span className="text-[13px] font-medium text-(--text-primary)">{t('enabled')}</span>
+                    <Switch checked={draft.enabled !== false} disabled={draft.kind !== 'custom' && draft.kind !== 'package'} onCheckedChange={(enabled) => setDraft((current) => ({ ...current, enabled }))} />
                   </div>
-                  {!collapsed ? (
-                    <div className="grid gap-1 pl-1">
-                      {scopedProfiles.length === 0 ? (
-                        <p className="px-2 py-2 text-[11px] text-(--text-muted)">
-                          {t('hooksNoProfilesInScope')}
-                        </p>
-                      ) : (
-                        scopedProfiles.map((profile) => (
-                          <div
-                            key={profile.id}
-                            className={cn(
-                              'group flex items-center gap-1 rounded-lg border px-1 transition-[background-color,border-color,box-shadow]',
-                              selectedId === profile.id
-                                ? 'border-transparent bg-(--bg-active)'
-                                : 'border-transparent bg-transparent hover:bg-(--bg-hover)',
-                            )}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => selectProfile(profile.id)}
-                              className="min-w-0 flex-1 px-2 py-2 text-left outline-none "
-                            >
-                              <span className="flex items-center gap-2">
-                                <span className="truncate text-sm font-semibold text-foreground">
-                                  {profile.nameKey ? t(profile.nameKey) : profile.name}
-                                </span>
-                                {profile.kind === 'skill' ? (
-                                  <Badge variant="outline" className="h-5 shrink-0 rounded-md px-1.5 text-[11px]">
-                                    {t('hooksProfileSkill')}
-                                  </Badge>
-                                ) : null}
-                                {profile.kind === 'package' ? (
-                                  <Badge variant="outline" className="h-5 shrink-0 rounded-md px-1.5 text-[11px]">
-                                    {t('hooksProfilePackage')}
-                                  </Badge>
-                                ) : null}
-                              </span>
-                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                {profileListSubtitle(profile)}
-                              </span>
-                            </button>
-                            {profile.editable !== false || profile.kind === 'package' ? (
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                className="mr-0.5 text-(--accent-red) opacity-70 hover:bg-(--accent-red-bg) hover:text-(--accent-red) group-hover:opacity-100"
-                                onClick={() => setPendingDelete(profile)}
-                                disabled={saving}
-                                aria-label={`${t('delete')} ${profile.name}`}
-                                title={t('delete')}
-                              >
-                                <Trash size={13} />
-                              </Button>
-                            ) : null}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  ) : null}
+                  <Alert className="sm:col-span-2"><AlertDescription>{t('hooksCommandOnlyHint')}</AlertDescription></Alert>
                 </div>
-              );
-            })}
-          </div>
+              ) : (
+                <>
+                  <p className="mb-4 resource-caption text-(--text-muted)">{t('hooksCommandOnlyHint')}</p>
+                  <HooksEventEditor hooksState={hooksState} onHooksStateChange={setHooksState} disabled={saving || draft.editable === false} />
+                </>
+              )}
+            </>
+          )}
         </div>
-      </aside>
-
-      <section className="flex min-h-0 flex-col">
-        {!draft ? (
-          <Empty className="m-4 flex-1 rounded-lg border border-dashed border-(--border-default)">
-            <EmptyDescription>{t('hooksSelectProfile')}</EmptyDescription>
-          </Empty>
-        ) : (
-          <>
-            <div className="grid shrink-0 gap-3 border-b border-(--border-default) px-4 py-3 sm:grid-cols-2 sm:px-5">
-              <SettingsField id="hook-profile-name" label={t('name')}>
-                <Input value={draft.nameKey ? t(draft.nameKey) : draft.name} disabled={draft.kind !== 'custom'} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
-              </SettingsField>
-              <SettingsField id="hook-profile-activation" label={t('hooksProfileScope')}>
-                <Select
-                  value={draft.activation}
-                  disabled={draft.kind !== 'custom' && draft.kind !== 'package'}
-                  onValueChange={(activation) => setDraft((current) => ({ ...current, activation }))}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="always">{t('hooksProfileAlways')}</SelectItem>
-                    <SelectItem value="coding">{t('skillContextCoding')}</SelectItem>
-                    <SelectItem value="daily">{t('skillContextDaily')}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </SettingsField>
-              <div className="flex items-center justify-between rounded-lg border border-(--border-default) bg-(--bg-subtle) px-3 py-2">
-                <span className="text-[13px] font-medium text-(--text-primary)">{t('enabled')}</span>
-                <Switch checked={draft.enabled !== false} disabled={draft.kind !== 'custom' && draft.kind !== 'package'} onCheckedChange={(enabled) => setDraft((current) => ({ ...current, enabled }))} />
-              </div>
-              <Alert className="sm:col-span-2"><AlertDescription>{t('hooksCommandOnlyHint')}</AlertDescription></Alert>
-              {error ? <Alert variant="destructive" className="sm:col-span-2"><WarningCircle /><AlertDescription>{error}</AlertDescription></Alert> : null}
-              {invalid ? <Alert variant="destructive" className="sm:col-span-2"><WarningCircle /><AlertDescription>{t('hooksCommandRequired')}</AlertDescription></Alert> : null}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-5">
-              <HooksEventEditor hooksState={hooksState} onHooksStateChange={setHooksState} disabled={saving || draft.editable === false} />
-            </div>
-            <div className="flex items-center border-t border-(--border-default)">
-              {(draft.editable !== false || draft.kind === 'package') && !isNew ? (
-                <Button variant="ghost" className="ml-4 text-(--accent-red)" onClick={() => setPendingDelete(draft)} disabled={saving}>
-                  {t('delete')}
-                </Button>
-              ) : null}
-              <div className="ml-auto">
-                <HooksEditorFooter savedAt={savedAt} loading={loading} saving={saving} disabled={draft.editable === false && draft.kind !== 'package'} dirty={dirty} invalid={invalid} onSave={save} />
-              </div>
-            </div>
-          </>
-        )}
-      </section>
+      </ResourceLayout>
       <ConfirmDialog
         open={!!pendingSelection}
         title={t('hooksDiscardChanges')}
@@ -1155,7 +1135,7 @@ function HookProfilesPane({ onDirtyChange }) {
         onOpenChange={(open) => !open && setPendingDelete(null)}
         onConfirm={remove}
       />
-    </div>
+    </>
   );
 }
 
@@ -1187,6 +1167,7 @@ export function HooksDialog({ open, onOpenChange, projectDirs = [] }) {
     </ResourceLibraryDialog>
     <ConfirmDialog
       open={confirmClose}
+      cancelLabel={t('keepEditing')}
       title={t('hooksDiscardChanges')}
       description={t('hooksDiscardChangesHint')}
       confirmLabel={t('discard')}

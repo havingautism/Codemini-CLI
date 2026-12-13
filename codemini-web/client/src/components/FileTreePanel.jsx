@@ -27,6 +27,10 @@ import {
 import { FileTypeIcon } from "@/components/FileTypeIcon.jsx";
 import { FilePreviewCode } from "@/components/FilePreviewCode.jsx";
 import { ImagePreviewDialog } from "@/components/MarkdownLightboxImage.jsx";
+import {
+  restoredFileTreeMode,
+  shouldLoadTreeForMode,
+} from "@/lib/file-tree-panel-state.js";
 import { Input } from "@/components/ui/input";
 import { LinearRing } from "@/components/ui/spinner";
 import { t } from "../../i18n/index.js";
@@ -309,7 +313,7 @@ export function FileTreePanel({
   const [browsePath, setBrowsePath] = useState(persistedState?.browsePath || "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [mode, setMode] = useState(persistedState?.mode || "tree");
+  const [mode, setMode] = useState(() => restoredFileTreeMode(persistedState));
   const [preview, setPreview] = useState(persistedState?.preview || null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
@@ -373,9 +377,12 @@ export function FileTreePanel({
   }, [browsePath, disabled, projectCwd]);
 
   useEffect(() => {
-    if (mode === "preview" && preview) return undefined;
+    // Opening a file flips mode to "preview" before the result arrives
+    // (preview is still null). That must not trigger a tree reload, which
+    // would reset mode/preview and cancel the preview that was just requested.
+    if (!shouldLoadTreeForMode(mode)) return undefined;
     loadBrowse();
-  }, [loadBrowse, mode, preview]);
+  }, [loadBrowse, mode]);
 
   useEffect(() => {
     const container = containerRef.current;

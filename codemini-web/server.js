@@ -3512,6 +3512,22 @@ async function main() {
       return;
 
   }));
+  routes.post("/api/config/test-connection", nodeRoute(async (_req, res) => {
+    // Never combine saved credentials with a client-supplied endpoint.
+    const { gateway, sdk, model } = await loadConfig();
+    const started = Date.now();
+    try {
+      const { createChatCompletion } = await import("../src/core/provider/index.js");
+      const reply = await createChatCompletion({
+        sdkProvider: sdk.provider, baseUrl: gateway.base_url, apiKey: gateway.api_key,
+        model: model.name, messages: [{ role: "user", content: "Reply with OK." }],
+        tools: [], maxTokens: 64, payloadExtras: { max_tokens: 64 }, timeoutMs: 15000, maxRetries: 0,
+      });
+      jsonResponse(res, { ok: Boolean(reply?.text?.trim()), elapsedMs: Date.now() - started });
+    } catch {
+      jsonResponse(res, { ok: false }, 502);
+    }
+  }));
   routes.post("/api/config/model-connection", nodeRoute(async (req, res) => {
     const values = await readBody(req);
     let entries;

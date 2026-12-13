@@ -21,6 +21,7 @@ import {
 } from '@/lib/scheduled-task-ui';
 import * as api from '@/hooks/use-api';
 import { getLocale, t } from '../../i18n/index.js';
+import { nextTaskTime, normalizeTaskSchedule } from '@core/task-schedule.js';
 import { DEFAULT_GOAL_ROUND_LIMIT } from '../../../../src/core/goal-rounds.js';
 
 const FILTERS = ['all', 'enabled', 'paused', 'attention', 'history'];
@@ -57,7 +58,7 @@ function TaskChoice({ id, value, onChange, options }) {
   );
 }
 
-function TaskEditor({ task, projectDir, busy, error, onSave }) {
+function TaskEditor({ task, projectDir, busy, error, onSave, workerRunning }) {
   const prefix = useId();
   const [form, setForm] = useState(() => createScheduledTaskForm(task, projectDir));
   const [validationError, setValidationError] = useState('');
@@ -75,6 +76,17 @@ function TaskEditor({ task, projectDir, busy, error, onSave }) {
   const workspaces = [{ value: '', label: t('scheduledGeneral') }, ...projectOptions(projects, form.projectDir)];
   const set = (key, value) => setForm(current => ({ ...current, [key]: value }));
   const goalError = scheduledGoalError(form);
+  const preview = useMemo(() => {
+    if (task?.enabled === false) return null;
+    try {
+      const schedule = normalizeTaskSchedule(scheduledTaskFormPayload(form, task).schedule);
+      if (task?.nextRunAt && JSON.stringify(schedule) === JSON.stringify(task.schedule)) return task.nextRunAt;
+      const next = nextTaskTime(schedule);
+      return Date.parse(next) > Date.now() ? next : null;
+    } catch {
+      return null;
+    }
+  }, [task, form.type, form.time, form.at, form.minutes, form.days, form.timeZone, goalError]);
   const field = (key, label, control) => (
     <div className="min-w-0 space-y-1.5">
       <label htmlFor={`${prefix}-${key}`} className="text-[12px] font-medium text-(--text-secondary)">{label}</label>
@@ -154,6 +166,10 @@ function TaskEditor({ task, projectDir, busy, error, onSave }) {
       {projectError && <p role="status" className="px-6 pb-2 text-[12px] text-(--accent-orange)">{t('projectListFailed')} {projectError}</p>}
       <ProjectSelector open={projectPickerOpen} initialPath={form.projectDir} onOpenChange={setProjectPickerOpen} onOpenProject={path => { set('projectDir', path); }} />
       <DialogFooter className="shrink-0 px-6 py-4">
+        <span role="status" className="mr-auto self-center text-xs text-(--text-muted)">
+          {preview && <span className="mr-3">{t('scheduledNext')} · {dateLabel(preview)}</span>}
+          {t(workerRunning ? 'scheduledWorkerActiveShort' : 'scheduledWorkerIdleShort')}
+        </span>
         <Button type="submit" disabled={busy || !!goalError || (form.type === 'weekly' && !form.days.length)}>{busy ? t('loading') : t('save')}</Button>
       </DialogFooter>
     </form>
@@ -413,7 +429,7 @@ export default function ScheduledTasksPanel({ projectDir = '', onOpenSession, re
       <Dialog open={editor !== undefined} onOpenChange={open => { if (!open && !busy) { setEditor(undefined); setError(''); } }}>
         <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[640px]">
           <DialogHeader className="px-6" showCloseButton={!busy}><DialogTitle>{editor ? t('scheduledEdit') : t('scheduledCreate')}</DialogTitle><DialogDescription>{t('scheduledEditorDescription')}</DialogDescription></DialogHeader>
-          {editor !== undefined && <TaskEditor key={editor?.id || 'new'} task={editor} projectDir={projectDir} busy={busy} error={error} onSave={save} onCancel={() => { setEditor(undefined); setError(''); }} />}
+          {editor !== undefined && <TaskEditor workerRunning={data.worker.running} key={editor?.id || 'new'} task={editor} projectDir={projectDir} busy={busy} error={error} onSave={save} onCancel={() => { setEditor(undefined); setError(''); }} />}
         </DialogContent>
       </Dialog>
       <Dialog open={Boolean(selectedTask)} onOpenChange={open => { if (!open) { setSelectedId(''); setError(''); } }}>

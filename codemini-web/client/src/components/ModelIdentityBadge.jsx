@@ -30,6 +30,37 @@ function contextBarClass(pct) {
   return "bg-(--accent-red)";
 }
 
+export function ContextPanel({ context }) {
+  if (!context) return null;
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-[12px] font-semibold text-(--text-primary)">
+        {t("contextPanelTitle")}
+      </h3>
+      <div className="h-2 w-full overflow-hidden rounded-full bg-white shadow-[inset_0_0_0_1px_var(--border-default)] dark:shadow-none">
+        <span
+          className={`block h-full ${contextBarClass(context.pct)}`}
+          style={{ width: `${context.pct}%` }}
+        />
+      </div>
+      <div className="flex flex-col gap-0.5">
+        <MetricRow
+          label={t("usageContextUsed")}
+          value={`${formatGrouped(context.used)} ${t("usageTokens")}`}
+        />
+        <MetricRow
+          label={t("usageContextWindow")}
+          value={`${formatGrouped(context.max)} ${t("usageTokens")}`}
+        />
+        <MetricRow
+          label={t("usageContextUsage")}
+          value={`${context.pct}%`}
+        />
+      </div>
+    </section>
+  );
+}
+
 function ModelPanel({ model }) {
   const defaultModel = model.mainModel || model.replyModel;
   return (
@@ -51,33 +82,7 @@ function ModelPanel({ model }) {
           ) : null}
         </div>
       </section>
-      {model.context ? (
-        <section className="flex flex-col gap-2">
-          <h3 className="text-[12px] font-semibold text-(--text-primary)">
-            {t("contextPanelTitle")}
-          </h3>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-white shadow-[inset_0_0_0_1px_var(--border-default)] dark:shadow-none">
-            <span
-              className={`block h-full ${contextBarClass(model.context.pct)}`}
-              style={{ width: `${model.context.pct}%` }}
-            />
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <MetricRow
-              label={t("usageContextUsed")}
-              value={`${formatGrouped(model.context.used)} ${t("usageTokens")}`}
-            />
-            <MetricRow
-              label={t("usageContextWindow")}
-              value={`${formatGrouped(model.context.max)} ${t("usageTokens")}`}
-            />
-            <MetricRow
-              label={t("usageContextUsage")}
-              value={`${model.context.pct}%`}
-            />
-          </div>
-        </section>
-      ) : null}
+      <ContextPanel context={model.context} />
     </div>
   );
 }

@@ -462,6 +462,10 @@ export async function setConfig(key, value) {
   return result;
 }
 
+export async function testSavedConnection() {
+  return readJsonOrThrow(await api('/api/config/test-connection', { method: 'POST' }));
+}
+
 export async function setModelConnection(values) {
   return readJsonOrThrow(await api('/api/config/model-connection', {
     method: 'POST',

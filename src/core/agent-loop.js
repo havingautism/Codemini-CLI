@@ -7,6 +7,7 @@ import {
   requiresDeterministicCommandApproval,
 } from './command-risk.js';
 import { allowAllCommandsInNoReview, evaluateCommandPolicy } from './command-policy.js';
+import { getReplyLanguageName } from './reply-language.js';
 import { evaluateCrewParentCommand } from './crew-shell.js';
 import { buildRunFailureMessage, getToolOutputSanitizeOptions, sanitizeTextForModel } from './tool-output.js';
 import { createToolRuntime, buildInvalidToolArgumentsResult, buildDoomLoopResult } from './tool-runtime.js';
@@ -1166,6 +1167,21 @@ export async function runAgentLoop({
       if (permissionDecision.effect === 'deny') {
         block(permissionErrorMessage(permissionDecision), 'permission_denied');
         continue;
+      }
+
+      // An outside path may request one host run. Never infer a network grant
+      // or replace a narrower request supplied by the tool or its hook.
+      if (policyCheck.outsideSandbox && osSandboxConfining && !skipReview
+          && approvalArgs.sandbox_permissions === undefined && approvalArgs.justification === undefined
+          && (!sandboxNetworkNeedsGrant || approvalArgs.network_access === true)) {
+        const paths = policyCheck.outsidePaths.slice(0, 3).join(', ');
+        approvalArgs = {
+          ...approvalArgs,
+          sandbox_permissions: 'danger-full-access',
+          justification: getReplyLanguageName(config) === 'English'
+            ? 'This command needs a path outside the sandbox: ' + paths
+            : '本条命令需要访问沙箱外路径：' + paths,
+        };
       }
 
       if (typeof toolGuard === 'function') {

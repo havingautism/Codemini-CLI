@@ -4115,31 +4115,33 @@ export function resolveSubAgentModel(config, fallbackModel = '') {
   ).trim();
 }
 
-export async function generateSessionTitle({ userText, assistantText = '', config, signal }) {
+export async function generateSessionTitle({ userText, assistantText = '', config, signal, previousTitle = '' }) {
   // Leave room for gateways that include their default reasoning in the output budget.
   const TITLE_MAX_OUTPUT_TOKENS = 1024;
   const fallback = normalizeGeneratedSessionTitle(deriveSessionTitle([{ role: 'user', content: userText }]));
   const latestConfig = await loadConfig().catch(() => config);
   const effectiveConfig = latestConfig || config;
   const modelOptions = resolveAuxiliaryModel(effectiveConfig);
-  if (!modelOptions.model) return fallback;
+  if (!modelOptions.model) return previousTitle ? null : fallback;
   try {
     const result = await retrySessionTitleRequest(() => createChatCompletion({
       sdkProvider: effectiveConfig.sdk?.provider,
       baseUrl: effectiveConfig.gateway.base_url,
       apiKey: effectiveConfig.gateway.api_key,
       ...modelOptions,
-      messages: buildSessionTitleMessages({ userText, assistantText }, effectiveConfig),
+      messages: buildSessionTitleMessages({ userText, assistantText, previousTitle }, effectiveConfig),
       tools: [],
-      temperature: 0.1,
+      temperature: previousTitle ? 0.7 : 0.1,
       maxTokens: TITLE_MAX_OUTPUT_TOKENS,
       payloadExtras: { max_tokens: TITLE_MAX_OUTPUT_TOKENS },
       timeoutMs: modelOptions.timeoutMs ?? Math.min(Number(effectiveConfig.gateway?.timeout_ms || 30000), 30000),
       maxRetries: 0,
       signal
     }), { retries: 1, signal });
+    if (previousTitle) return normalizeGeneratedSessionTitle(result?.text) || null;
     return normalizeGeneratedSessionTitle(result?.text, fallback) || fallback;
   } catch (error) {
+    if (previousTitle) return null;
     console.warn(
       `[session-title] generation failed; using fallback: ${String(error?.message || error || 'unknown error')}`
     );
@@ -4177,6 +4179,7 @@ export function createSessionTitleTaskCoordinator({
     userText,
     assistantText = '',
     config,
+    previousTitle = '',
     preserveUpdatedAt = ''
   } = {}) => {
     if (disposed || controller.signal.aborted || !session?.id) return null;
@@ -4187,6 +4190,7 @@ export function createSessionTitleTaskCoordinator({
     let tracked;
     tracked = (async () => {
       const generatedTitle = await generateTitle({
+        previousTitle,
         userText,
         assistantText,
         config,
@@ -4198,8 +4202,14 @@ export function createSessionTitleTaskCoordinator({
         revisions.get(sessionId) !== revision
       ) return null;
       if (!generatedTitle || generatedTitle === session.title) return generatedTitle || null;
+      const originalTitle = session.title;
       session.title = generatedTitle;
-      await save(session, { preserveUpdatedAt });
+      try {
+        await save(session, { preserveUpdatedAt });
+      } catch (error) {
+        if (session.title === generatedTitle) session.title = originalTitle;
+        throw error;
+      }
       if (!disposed && !controller.signal.aborted) {
         emit(session.id, generatedTitle, { preserveUpdatedAt: Boolean(preserveUpdatedAt) });
       }
@@ -9819,14 +9829,16 @@ export async function createChatRuntime({
         return { error: true, message: 'No completed user and assistant exchange found' };
       }
       const persisted = await loadSession(currentSession.id).catch(() => currentSession);
+      const previousTitle = currentSession.title;
       const title = await titleCoordinator.schedule({
         session: currentSession,
+        previousTitle,
         ...exchange,
         config,
         preserveUpdatedAt: persisted?.updatedAt || currentSession.updatedAt || ''
       });
-      if (!title) return { error: true, message: 'Title generation was cancelled' };
-      return { ok: true, title };
+      if (!title) return { error: true, message: 'Title generation failed or was cancelled' };
+      return { ok: true, title, unchanged: title === previousTitle };
     },
     updatePendingReflect: async (patch = {}) => {
       const next = updatePendingReflectState(currentSession, patch, root);

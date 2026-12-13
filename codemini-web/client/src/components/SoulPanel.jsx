@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import {
-  MagnifyingGlass,
+  CheckCircle,
   MaskHappy,
   PencilSimple,
   Plus,
@@ -24,7 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { ResourceLayout } from "./ResourceLibraryDialog.jsx";
 import {
   Dialog,
   DialogContent,
@@ -275,7 +275,7 @@ function SoulDetailPane({ soul, disabled = false, onSave }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 border-b border-(--border-default) px-5 py-4">
-        <div className="flex min-w-0 items-start gap-3">
+        <div className="flex min-w-0 flex-wrap items-start gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <MaskHappy
@@ -311,9 +311,7 @@ function SoulDetailPane({ soul, disabled = false, onSave }) {
                 </Badge>
               ) : null}
             </div>
-            <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-(--text-muted)">
-              {soul.preview || t("noPreview")}
-            </p>
+
           </div>
           {isCustom && !disabled ? (
             <div className="flex shrink-0 items-center gap-1.5">
@@ -406,95 +404,31 @@ function SoulChoiceCard({
   selected,
   disabled,
   onSelect,
-  onActivate,
   onDelete,
 }) {
-  const active = !!soul.active;
-  const isCustom = soul.scope !== "builtin";
-
-  const handleToggle = (checked) => {
-    if (disabled) return;
-    if (checked && !active) {
-      onActivate(soul);
-    }
-  };
-
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onSelect(soul)}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === "Enter" || event.key === " ") onSelect(soul);
-      }}
-      className={cn(
-        "flex cursor-pointer flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors",
-        selected
-          ? "border-transparent bg-(--bg-active)"
-          : active
-            ? "border-transparent bg-primary/5"
-            : "border-transparent bg-transparent hover:bg-(--bg-hover)",
-      )}
-    >
-      {/* Header: icon + name + badges + switch */}
-      <div className="flex items-center gap-2">
-        <MaskHappy
-          size={15}
-          weight={active ? "fill" : "regular"}
-          className={cn(
-            "shrink-0",
-            active ? "text-[var(--input-shell-accent)]" : "text-(--text-muted)",
-          )}
-        />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-          {soul.name}
-        </span>
-        <Badge
-          variant="outline"
-          className="h-5 shrink-0 rounded-md px-1.5 text-[11px]"
-        >
-          {scopeLabel(soul.scope)}
-        </Badge>
-        {active && (
-          <Badge
-            variant="secondary"
-            className="h-5 shrink-0 rounded-md px-1.5 text-[11px]"
-          >
-            {t("current")}
-          </Badge>
-        )}
-        <Switch
-          checked={active}
-          onCheckedChange={handleToggle}
-          disabled={disabled}
-          aria-label={
-            active
-              ? `${soul.name} (${t("current")})`
-              : `${t("activate")} ${soul.name}`
+    <div className={cn("flex shrink-0 items-center rounded-lg", selected ? "bg-(--bg-active)" : "hover:bg-(--bg-hover)")}>
+      <div role="button" tabIndex={0} onClick={() => onSelect(soul)}
+        aria-pressed={selected} title={soul.name}
+        onKeyDown={event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSelect(soul);
           }
-        />
+        }}
+        className="flex min-w-0 max-w-[180px] flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-2.5 text-[14px]">
+        {soul.active ? <CheckCircle size={15} className="shrink-0" /> : <MaskHappy size={15} className="shrink-0 text-(--text-muted)" />}
+        <span className="truncate">{soul.name}</span>
       </div>
-
-      {/* Footer: actions (custom only) */}
-      {isCustom && (
-        <div className="flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={disabled}
-            className="text-(--accent-red) hover:bg-(--accent-red-bg) hover:text-(--accent-red)"
-            onClick={(event) => {
-              event.stopPropagation();
-              if (disabled) return;
-              onDelete(soul);
-            }}
-            aria-label={t("delete")}
-            title={t("delete")}
-          >
-            <Trash size={14} />
-          </Button>
-        </div>
+      {soul.scope !== "builtin" && (
+        <Button variant="ghost" size="icon-sm" disabled={disabled}
+          className="text-(--text-muted) hover:text-(--accent-red)"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (disabled) return;
+            onDelete(soul);
+          }}
+          aria-label={t("delete")} title={t("delete")}><Trash size={14} /></Button>
       )}
     </div>
   );
@@ -540,7 +474,6 @@ export function SoulPanel({ disabled = false }) {
     [souls, categoryTab],
   );
   const activeSoul = categorySouls.find((soul) => soul.active);
-  const customCount = categorySouls.filter((soul) => soul.scope !== "builtin").length;
   const filteredSouls = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return categorySouls.filter((soul) => {
@@ -566,7 +499,7 @@ export function SoulPanel({ disabled = false }) {
         (soul) => soulItemKey(soul) === soulItemKey(selectedSoul),
       )
     ) {
-      setSelectedSoul(filteredSouls[0]);
+      setSelectedSoul(filteredSouls.find((soul) => soul.active) || filteredSouls[0]);
       return;
     }
     // Keep selection object in sync when only `active` / preview changes.
@@ -644,144 +577,41 @@ export function SoulPanel({ disabled = false }) {
     actions.notifySoulsChanged();
   };
 
-  if (loading && souls.length === 0) {
-    return (
-      <div className="py-8 text-center text-[12px] text-(--text-muted)">
-        {t("loading")}...
-      </div>
-    );
-  }
-
   return (
     <>
-      <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <div className="flex min-h-0 flex-col gap-3 border-b border-(--border-default) p-3 lg:border-b-0 lg:border-r">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-center gap-2">
-              <MaskHappy size={14} className="shrink-0 text-(--text-muted)" />
-              <span className="truncate text-[13px] font-medium text-(--text-primary)">
-                {activeSoul?.name || t("noActiveSoul")}
-              </span>
-              {activeSoul && (
-                <Badge
-                  variant="secondary"
-                  className="h-4 shrink-0 rounded-md px-1.5 py-0 text-[10px]"
-                >
-                  {t("current")}
-                </Badge>
-              )}
-              {categorySouls.length > 0 && (
-                <span className="text-[12px] text-(--text-muted)">
-                  · {categorySouls.length} {t("items")} · {customCount}{" "}
-                  {t("custom")}
-                </span>
-              )}
+      <ResourceLayout
+        tabs={SOUL_TABS.map(id => ({ id, label: categoryLabel(id) }))}
+        value={categoryTab} onChange={setCategoryTab}
+        query={query} onQueryChange={setQuery} placeholder={t("searchSouls")}
+        sidebar={<>
+          <SettingsSegmentedControl idPrefix="soul-filter" value={filter} onValueChange={setFilter}
+            options={FILTERS.map(id => ({ value: id, label: t(`filter_${id}`) }))}
+            className="shrink-0 max-sm:w-auto [&_button]:px-1 [&_button]:text-[12px]" />
+          {groupedSouls.map(group => (
+            <div key={group.key} className="contents">
+              {group.label && <div className="hidden px-2 pt-3 text-xs text-(--text-muted) sm:block">{group.label}</div>}
+              {group.items.map(soul => (
+                <SoulChoiceCard key={soulItemKey(soul)} soul={soul} selected={soulItemKey(soul) === soulItemKey(selectedSoul)}
+                  disabled={disabled} onSelect={setSelectedSoul} onDelete={handleDelete} />
+              ))}
             </div>
-            <Button
-              onClick={() => setEditing("new")}
-              disabled={disabled}
-              className="w-full sm:ml-auto sm:w-auto"
-            >
-              <Plus size={13} />
-              {t("addSoul")}
-            </Button>
-          </div>
-
-          <div className="flex shrink-0 flex-col gap-2">
-            <SettingsSegmentedControl
-              idPrefix="soul-category"
-              value={categoryTab}
-              onValueChange={setCategoryTab}
-              options={SOUL_TABS.map((item) => ({
-                value: item,
-                label: categoryLabel(item),
-              }))}
-              className="w-full shrink-0 [&_button]:truncate [&_button]:text-[11px] sm:[&_button]:text-[12px]"
-            />
-            <div className="relative min-w-0 flex-1">
-              <MagnifyingGlass
-                size={13}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-(--text-muted)"
-              />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("searchSouls")}
-                className="h-9 pl-8 text-[13px]"
-              />
-            </div>
-            <SettingsSegmentedControl
-              idPrefix="soul-filter"
-              value={filter}
-              onValueChange={setFilter}
-              options={FILTERS.map((item) => ({
-                value: item,
-                label: t(`filter_${item}`),
-              }))}
-              className="w-full shrink-0 [&_button]:truncate [&_button]:text-[11px] sm:[&_button]:text-[12px]"
-            />
-          </div>
-
-          {deleteError && (
-            <div className="rounded-md border border-(--accent-red) bg-(--accent-red-bg) px-3 py-2 text-[12px] text-(--accent-red)">
-              {deleteError}
-            </div>
-          )}
-
-          <div className="min-h-[220px] flex-1 overflow-y-auto scroll-smooth pr-2 [scrollbar-gutter:stable]">
-            {categorySouls.length === 0 && !editing && (
-              <Empty className="rounded-lg py-8">
-                <EmptyDescription className="text-[13px] text-(--text-primary)">
-                  {t("noSouls")}
-                </EmptyDescription>
-                <EmptyDescription className="text-[11px]">
-                  {t("noSoulsHint")}
-                </EmptyDescription>
-              </Empty>
-            )}
-
-            {categorySouls.length > 0 && filteredSouls.length === 0 && (
-              <div className="py-8 text-center text-[12px] text-(--text-muted)">
-                {t("noMatches")}
-              </div>
-            )}
-
-            {filteredSouls.length > 0 && (
-              <div className="flex flex-col gap-3">
-                {groupedSouls.map((group) => (
-                  <div key={group.key} className="flex flex-col gap-1.5">
-                    {group.label && (
-                      <div className="px-0.5 text-[12px] font-medium text-(--text-muted)">
-                        {group.label}
-                      </div>
-                    )}
-                    {group.items.map((soul) => (
-                      <SoulChoiceCard
-                        key={soulItemKey(soul)}
-                        soul={soul}
-                        selected={
-                          soulItemKey(soul) === soulItemKey(selectedSoul)
-                        }
-                        disabled={disabled}
-                        onSelect={setSelectedSoul}
-                        onActivate={handleActivate}
-                        onDelete={handleDelete}
-                      />
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="hidden min-h-0 bg-(--bg-primary) lg:block">
-          <SoulDetailPane
-            soul={selectedSoul}
-            disabled={disabled}
-            onSave={handleSave}
-          />
-        </div>
-      </div>
+          ))}
+        </>}
+        footer={<>
+          <Button variant="ghost" className="mr-auto" onClick={() => setEditing("new")} disabled={disabled}><Plus />{t("addSoul")}</Button>
+          <span className="hidden truncate resource-caption text-(--text-muted) sm:block">{activeSoul?.name || t("noActiveSoul")} · {categorySouls.length} {t("items")}</span>
+          {selectedSoul && <Button disabled={disabled || selectedSoul.active} onClick={() => handleActivate(selectedSoul)}>
+            {selectedSoul.active ? t("current") : t("activate")}
+          </Button>}
+        </>}>
+        {deleteError && <SoulErrorNotice message={deleteError} />}
+        {selectedSoul ? <SoulDetailPane soul={selectedSoul} disabled={disabled} onSave={handleSave} /> : (
+          <Empty>
+            <EmptyDescription>{loading ? t("loading") : categorySouls.length ? t("noMatches") : t("noSouls")}</EmptyDescription>
+            {!loading && !categorySouls.length && <EmptyDescription>{t("noSoulsHint")}</EmptyDescription>}
+          </Empty>
+        )}
+      </ResourceLayout>
 
       <SoulEditorDialog
         soul={editing === "new" ? null : editing}

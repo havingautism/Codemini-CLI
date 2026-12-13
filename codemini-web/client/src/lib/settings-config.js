@@ -54,7 +54,7 @@ export function buildSettingsFields() {
       tab: "model",
       path: "model.fast_timeout_ms",
       control: "number",
-      label: t("timeout"),
+      label: t("liteTimeout"),
       help: t("liteTimeoutHelp"),
       placeholder: "60000",
       ...WEB_CONFIG_INTEGER_LIMITS["model.fast_timeout_ms"],

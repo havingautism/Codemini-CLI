@@ -51,7 +51,7 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
   }
 
   function advance() {
-    if (!objective || submitting) return;
+    if (!objective || submitting || !validRounds) return;
     if (details) void start(true);
     else changeStep(true);
   }
@@ -192,7 +192,8 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
                   <Input id={customRoundsId} type="text" inputMode="numeric" maxLength={16}
                     className="w-28 tabular-nums" value={customRounds} disabled={submitting}
                     placeholder={t("goalCustomRoundValue")}
-                    aria-invalid={customRounds !== "" && !validRounds}
+                    aria-invalid={!validRounds}
+                    aria-describedby={!validRounds ? customRoundsId + "-error" : undefined}
                     onChange={(event) => {
                       const value = event.target.value;
                       if (/^\d*$/.test(value)) setCustomRounds(value);
@@ -200,6 +201,9 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
                 </Field>
               )}
             </FieldGroup>
+            {!validRounds && (
+              <p id={customRoundsId + "-error"} role="alert" className="mt-2 text-xs text-(--accent-red)">{t("goalInvalidRounds")}</p>
+            )}
             {error && <p role="alert" className="mt-4 rounded-xl bg-(--accent-red-bg) px-3 py-2 text-sm text-(--accent-red)">{error}</p>}
           </div>
           <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end border-(--separator) px-5 py-4 sm:px-7">
@@ -212,7 +216,7 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
                 {t("goalSkip")}
               </Button>
             )}
-            <Button type="submit" size="lg" className="min-w-28 rounded-full" disabled={!objective || submitting || (details && !validRounds)}>
+            <Button type="submit" size="lg" className="min-w-28 rounded-full" disabled={!objective || submitting || !validRounds}>
               {t(submitting ? "goalStartBusy" : details ? "goalStart" : "goalNext")}
               {submitting ? <CircleNotch data-icon="inline-end" className="motion-safe:animate-spin" /> : !details && <ArrowRight data-icon="inline-end" />}
             </Button>

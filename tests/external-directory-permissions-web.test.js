@@ -10,7 +10,7 @@ import { createChatRuntime, updateRuntimeSavedPermission } from '../src/core/cha
 import { loadConfig } from '../src/core/config-store.js';
 import { createSession } from '../src/core/session-store.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
-import { externalDirectoryGrantRules, loadSavedPermissions } from '../src/core/permission/saved.js';
+import { appendSavedPermissions, externalDirectoryGrantRules, listExternalDirectoryGrants, loadSavedPermissions, removeSavedPermission } from '../src/core/permission/saved.js';
 
 test('external directory grants follow the selected session project and synchronize live runtimes', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-external-grants-'));
@@ -79,4 +79,36 @@ test('external directory grants follow the selected session project and synchron
   assert.equal((await loadSavedPermissions(project)).length, 2);
   assert.equal((await request(first.id, 'DELETE', external)).body.removed, true);
   assert.deepEqual(await loadSavedPermissions(project), []);
+  assert.equal((await request(first.id, 'DELETE', external)).body.removed, false);
+});
+
+test('external directory grants: list groups the X + X/* pair, delete removes one rule', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-ext-grants-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  process.env.CODEMINI_GLOBAL_DIR = root;
+  try {
+    const project = path.join(root, 'project');
+    await fs.mkdir(project);
+    assert.deepEqual(externalDirectoryGrantRules('D:\\apache-maven-3.8.3\\bin\\'), [
+      { action: 'external_directory', resource: 'D:\\apache-maven-3.8.3\\bin', effect: 'allow' },
+      { action: 'external_directory', resource: 'D:/apache-maven-3.8.3/bin/*', effect: 'allow' },
+    ]);
+    await appendSavedPermissions(project, [
+      ...externalDirectoryGrantRules('/opt/tools'),
+      ...externalDirectoryGrantRules('D:\\maven\\bin'),
+      { action: 'shell', resource: 'git status', effect: 'allow' },
+    ]);
+    const listed = await listExternalDirectoryGrants(project);
+    assert.deepEqual(listed.paths.map((item) => item.path), ['/opt/tools', 'D:\\maven\\bin']);
+    assert.equal(listed.otherSavedGrants, 1);
+    assert.equal(await removeSavedPermission(project, { action: 'external_directory', resource: '/opt/tools' }), true);
+    assert.equal(await removeSavedPermission(project, { action: 'external_directory', resource: '/opt/tools/*' }), true);
+    assert.equal(await removeSavedPermission(project, { action: 'external_directory', resource: '/opt/tools' }), false);
+    assert.deepEqual((await listExternalDirectoryGrants(project)).paths.map((item) => item.path), ['D:\\maven\\bin']);
+    assert.ok((await loadSavedPermissions(project)).some((rule) => rule.action === 'shell'));
+  } finally {
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });

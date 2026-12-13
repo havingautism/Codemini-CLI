@@ -9,7 +9,6 @@ export function SkillDialog({ open, onOpenChange, projectDirs = [], projectTarge
       onOpenChange={onOpenChange}
       title={t('skills')}
       description={t('skillPanelHint')}
-      className="max-w-[1380px] sm:max-w-[1380px]"
     >
       <SkillPanel projectDirs={projectDirs} projectTargets={projectTargets} />
     </ResourceLibraryDialog>

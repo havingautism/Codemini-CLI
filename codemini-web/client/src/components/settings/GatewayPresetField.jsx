@@ -152,7 +152,6 @@ export function GatewayModelField({ id, value, models = [], placeholder, disable
   const filtered = search
     ? models.filter((modelId) => modelId.toLowerCase().includes(search))
     : models;
-  const showSearch = models.length > 6;
 
   const choose = (modelId) => {
     onChange(modelId);
@@ -221,15 +220,13 @@ export function GatewayModelField({ id, value, models = [], placeholder, disable
         </div>
       </PopoverAnchor>
       <PopoverContent align="start" sideOffset={6} className="w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-1.5">
-        <Command label={t("gatewayChooseModel")} shouldFilter={false}>
-          {showSearch && (
+        <Command label={t("gatewayChooseModel")} defaultValue={value} shouldFilter={false}>
             <PopoverSearchBar
               value={query}
               onValueChange={setQuery}
               label={t("gatewayModelSearch")}
               placeholder={t("gatewayModelSearch")}
             />
-          )}
           <Command.List className="max-h-64 scroll-py-1 overflow-y-auto overscroll-contain">
             <GlideMenu className="flex flex-col gap-0.5">
               {!filtered.length && (

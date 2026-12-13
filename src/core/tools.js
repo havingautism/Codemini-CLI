@@ -2031,7 +2031,7 @@ async function runCommand(root, config, args, context = {}, sessionId = "") {
     ...result,
     command,
     shell: executionShell,
-    ...(hostPowerShellEscalation
+    ...(sandboxMode === "danger-full-access"
       ? {
           sandbox: {
             wrapped: false,
@@ -2288,7 +2288,7 @@ async function startBackgroundTask(root, config, args, sessionId) {
     shell: config.shell.default,
     sandbox: activeSandboxPolicy
       ? { wrapped: true, mode: activeSandboxPolicy.mode, backend: activeSandboxPolicy.backend }
-      : { wrapped: false, mode: "danger-full-access" },
+      : { wrapped: false, mode: "danger-full-access", ...(args.sandbox_mode === "danger-full-access" && { backend: "host", escalated: true }) },
     startedAt: Date.now(),
     status: "starting",
     intentKind: classifyCommandIntent(command).kind,
@@ -7110,7 +7110,9 @@ export function getBuiltinTools({
     run(result) {
       if (result?.error && result.code === undefined && !result.stdout && !result.stderr) return `Error: ${result.error}`;
       if (!result || typeof result !== "object") return String(result);
-      const execution = result?.sandbox?.wrapped
+      const execution = result?.sandbox?.escalated
+        ? `[shell: ${result.shell || shellContext.shell} | sandbox: escalated (${result.sandbox.mode || "danger-full-access"}, this command only) | cwd: ${workspaceRoot}]`
+        : result?.sandbox?.wrapped
         ? `[shell: ${result.shell || shellContext.shell} | sandbox: ${result.sandbox.mode || sandboxPolicy.mode} | cwd: ${workspaceRoot}]`
         : `[shell: ${result.shell || shellContext.shell} | sandbox: off | cwd: ${workspaceRoot}]`;
       if (result.background) {

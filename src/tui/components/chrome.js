@@ -251,7 +251,7 @@ export class ApprovalDialog {
     const args = this.request?.arguments || {};
     const details = this.request?.approvalDetails || {};
     const scope = [details.sandboxRequestedMode, details.networkRequested && this.copy.approvalNetwork,
-      details.justification].filter(Boolean).join(' · ');
+      details.justification || details.policyBlock?.reason].filter(Boolean).join(' · ');
     const detail = oneLine(
       args.command || args.path || args.file_path || this.request?.command || this.request?.path
         || details.permission?.resources?.join(', ') || this.request?.summary || this.request?.description,

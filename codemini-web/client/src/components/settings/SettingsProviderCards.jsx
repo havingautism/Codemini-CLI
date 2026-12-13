@@ -12,7 +12,7 @@ export function SettingsProviderCards({
     <div
       className={cn(
         "grid gap-2",
-        options.length <= 2 ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-3",
+        options.length <= 2 ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2",
         className,
       )}
       role="radiogroup"

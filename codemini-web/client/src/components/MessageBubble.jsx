@@ -9,7 +9,6 @@ import {
   DisclosureLeading,
   DisclosureRowButton,
 } from "./DisclosureLeading.jsx";
-import { ModelIdentityBadge } from "./ModelIdentityBadge.jsx";
 import { UsageBadge } from "./UsageBadge.jsx";
 import { isCreatePlanCard } from "@/lib/plan-ui-state.js";
 import {
@@ -2127,9 +2126,8 @@ function MessageActions({
           )}
           {sourceToggle}
           {showUsage && (
-            <div className={cn("flex min-w-0 items-center justify-end gap-1", align !== "right" && "ml-auto")}>
-              <ModelIdentityBadge sdkProvider={sdkProvider} model={model} />
-              <UsageBadge usage={usage} />
+            <div className={cn("flex min-w-0 max-w-full items-center justify-end gap-1", align !== "right" && "ml-auto")}>
+              <UsageBadge usage={usage} sdkProvider={sdkProvider} model={model} compact />
             </div>
           )}
           {align === "right" && (
