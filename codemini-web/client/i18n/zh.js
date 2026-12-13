@@ -1461,6 +1461,13 @@ export const zh = {
   skillPackageBatchEdit: "批量设置",
   skillPackageBatchEditHint:
     "将以下设置应用到技能包「{{package}}」内的全部技能。单个技能之后仍可单独修改。",
+  skillGroupActions: "分组操作",
+  skillGroupBatchEditHint:
+    "将以下设置应用到「{{group}}」分组内的全部技能（内置技能只改模式与场景）。单个技能之后仍可单独修改。",
+  deleteSkillGroup: "删除分组技能",
+  deleteSkillGroupConfirm: "删除分组内技能？",
+  deleteSkillGroupDescriptionFromTab:
+    '确定从「{{context}}」场景移除「{{group}}」分组内的全部技能（{{skills}}）？全局会彻底删除；编码/日常仅去掉当前绑定，仍绑定另一场景的会保留。',
   skillPackageKeepEnabled: "保持启停",
   skillPackageApplyFailed: "批量应用失败",
   skillInstallPlaceholder:

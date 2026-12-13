@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   groupSkillsByPackage,
   skillPackageGroupKey,
+  skillPackageSourceKind,
 } from "../codemini-web/client/src/lib/skill-display.js";
 
 test("groupSkillsByPackage groups remote skills and leaves local ungrouped", () => {
@@ -44,6 +45,7 @@ test("groupSkillsByPackage groups remote skills and leaves local ungrouped", () 
   const grouped = groupSkillsByPackage(skills);
   assert.equal(grouped.packages.length, 1);
   assert.equal(grouped.packages[0].packageName, "acme/tools");
+  assert.equal(grouped.packages[0].sourceKind, "git");
   assert.deepEqual(
     grouped.packages[0].items.map((item) => item.name),
     ["beta", "alpha"],
@@ -52,6 +54,17 @@ test("groupSkillsByPackage groups remote skills and leaves local ungrouped", () 
     grouped.ungrouped.map((item) => item.name),
     ["builtin-help", "local-one"],
   );
+});
+
+test("skillPackageSourceKind separates npx, git, and local sources", () => {
+  assert.equal(skillPackageSourceKind("npx skills@latest add acme/tools"), "npx");
+  assert.equal(skillPackageSourceKind("npm:@acme/skills"), "npx");
+  assert.equal(skillPackageSourceKind("https://github.com/acme/tools"), "git");
+  assert.equal(skillPackageSourceKind("acme/tools"), "git");
+  assert.equal(skillPackageSourceKind("git@github.com:acme/tools.git"), "git");
+  assert.equal(skillPackageSourceKind("E:\\skills\\mine"), "local");
+  assert.equal(skillPackageSourceKind("web-create"), "local");
+  assert.equal(skillPackageSourceKind(""), "local");
 });
 
 test("skillPackageGroupKey groups a remote package in the single installation domain", () => {

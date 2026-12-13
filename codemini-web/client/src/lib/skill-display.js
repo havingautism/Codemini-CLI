@@ -42,6 +42,23 @@ export function skillPackageGroupKey(skill = {}) {
   return sourceKey;
 }
 
+/**
+ * Source family used to badge a skill group:
+ * - "npx": installed through the npx/npm skills CLI
+ * - "git": cloned from a git host
+ * - "local": folder import, Web-created skill, or builtin
+ */
+export function skillPackageSourceKind(source = "") {
+  const raw = String(source || "").trim();
+  if (!raw) return "local";
+  if (/^(?:npx|npm)\b/i.test(raw) || /^npm:/i.test(raw)) return "npx";
+  if (packageSourceKey(raw)) return "git";
+  if (/^(?:git\+)?(?:https?|ssh|git):\/\//i.test(raw) || /^git@/i.test(raw)) {
+    return "git";
+  }
+  return "local";
+}
+
 export function groupSkillsByPackage(skills = []) {
   const packages = new Map();
   const ungrouped = [];
@@ -66,6 +83,7 @@ export function groupSkillsByPackage(skills = []) {
         skill.name ||
         key,
       packageSource: skill.packageSource || skill.source || "",
+      sourceKind: skillPackageSourceKind(skill.packageSource || skill.source),
       scope: skill.scope,
       author: skillAuthorLabel(skill),
       representative: skill,

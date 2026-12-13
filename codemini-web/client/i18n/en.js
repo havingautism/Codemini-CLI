@@ -1478,6 +1478,13 @@ export const en = {
   skillPackageBatchEdit: "Batch settings",
   skillPackageBatchEditHint:
     'Apply these settings to every skill in package "{{package}}". Individual skills can still be changed afterward.',
+  skillGroupActions: "Group actions",
+  skillGroupBatchEditHint:
+    'Apply these settings to every skill in the "{{group}}" group (builtin skills only take mode and context). Individual skills can still be changed afterward.',
+  deleteSkillGroup: "Delete group skills",
+  deleteSkillGroupConfirm: "Delete skills in this group?",
+  deleteSkillGroupDescriptionFromTab:
+    'Remove every skill in the "{{group}}" group ({{skills}}) from the {{context}} context? Global deletes permanently; Coding/Daily only drop that binding and keep skills still bound elsewhere.',
   skillPackageKeepEnabled: "Keep enabled state",
   skillPackageApplyFailed: "Failed to apply package settings",
   skillInstallPlaceholder:

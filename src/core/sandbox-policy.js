@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getSkillsDir } from './paths.js';
+import { getSessionsDir, getSkillsDir, getUploadsDir } from './paths.js';
 import { inspectSandboxAvailability, selectSandboxBackend } from './sandbox-probe.js';
 import { crewGitWritableRoots } from './crew-worktree.js';
 
@@ -169,6 +169,9 @@ export function writableRootsForMode(policy) {
   // Also grant the unresolved tmpdir spelling for in-process file tools.
   const tmp = path.resolve(os.tmpdir());
   if (!roots.includes(tmp)) roots.push(tmp);
+  for (const extra of globalAppWritableRoots()) {
+    if (!roots.includes(extra)) roots.push(extra);
+  }
   // Crew worktrees are not a separate git repo: commit writes the parent
   // objects/worktree gitdir/crew refs. Do not grant the parent checkout,
   // hooks, or config.
@@ -179,9 +182,28 @@ export function writableRootsForMode(policy) {
 }
 
 /**
+ * Global app dirs that stay writable in workspace-write mode. They live outside
+ * every workspace: session artifacts (transcripts, tool results, task logs) and
+ * attachments uploaded through the Web UI / `--image`. Paths are derived per
+ * platform (%APPDATA% on Windows, ~/Library/Preferences on macOS,
+ * XDG_CONFIG_HOME on Linux). Memory and config stay out.
+ */
+export function globalAppWritableRoots() {
+  return [getSessionsDir(), getUploadsDir()].map((entry) => {
+    const dir = path.resolve(entry);
+    try {
+      return fs.realpathSync(dir);
+    } catch {
+      return dir;
+    }
+  });
+}
+
+/**
  * Host paths the sandbox may read in addition to the workspace.
- * Global skills stay available for SKILL.md scripts/references; sessions,
- * memory, and config stay out.
+ * Global skills stay available for SKILL.md scripts/references; config and
+ * memory stay out. Sessions and uploads are writable roots instead (see
+ * globalAppWritableRoots), not read-only ones.
  */
 export function readonlySandboxRoots(policy = {}) {
   const workspace = path.resolve(policy.workspaceRoot || process.cwd());

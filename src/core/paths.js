@@ -53,6 +53,10 @@ export function getMemoryDir() {
   return path.join(getBaseConfigDir(), 'memory');
 }
 
+export function getUploadsDir() {
+  return path.join(getBaseConfigDir(), 'web-ui-uploads');
+}
+
 export function getInputHistoryFilePath() {
   return path.join(getBaseConfigDir(), 'input-history.json');
 }

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DEFAULT_BLOCKED_COMMAND_PATTERNS, getEffectivePolicy, getShellProfile, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getSkillsDir } from './paths.js';
 import { inspectShellCommandPaths } from './shell-path-policy.js';
-import { isOsSandbox } from './sandbox-policy.js';
+import { globalAppWritableRoots, isOsSandbox } from './sandbox-policy.js';
 
 const SHELL_KEYWORDS = new Set([
   'if',
@@ -275,6 +275,10 @@ function allowedPathRoots(workspaceRoot, config = {}) {
     workspaceRoot,
     path.join(getBaseConfigDir(), 'workspace'),
     getSkillsDir(),
+    // Global app dirs stay reachable from shell commands: session artifacts,
+    // uploaded attachments and the memory engine. Platform paths come from
+    // getBaseConfigDir().
+    ...globalAppWritableRoots(),
     ...(Array.isArray(config?.policy?.allowed_paths) ? config.policy.allowed_paths : [])
   ]
     .map((item) => String(item || '').trim())

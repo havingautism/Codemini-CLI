@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { getBaseConfigDir } from './paths.js';
+import { getUploadsDir } from './paths.js';
 import { saveAttachmentMetadata, loadAttachmentMetadata } from './web-metadata-sqlite-store.js';
 import { DOCUMENT_EXTENSIONS } from '../../codemini-web/shared/document-formats.js';
 
@@ -27,7 +27,7 @@ const WEB_IMAGE_NOTE = 'Image file uploaded by the Web UI. Use the path if local
 export class AttachmentError extends Error {}
 
 export function getAttachmentUploadDir() {
-  return path.join(getBaseConfigDir(), 'web-ui-uploads');
+  return getUploadsDir();
 }
 
 export function safeUploadFileName(name = '') {

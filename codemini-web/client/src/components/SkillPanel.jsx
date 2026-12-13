@@ -8,11 +8,14 @@ import {
   Download,
   Folder,
   FolderOpen,
+  GitLogo,
   ListBullets,
   ArrowLeft, CheckCircle, GridFour, XCircle, Package, Globe, User, Code, BookOpenText, Sparkle,
+  Monitor,
   PencilSimple,
   Plus,
   SlidersHorizontal,
+  TerminalWindow,
   Trash,
 } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
@@ -75,6 +78,9 @@ const SKILL_FILTERS = [
 /** Panel tabs map to skill contexts: global = coding+daily (usable in both modes). */
 const SKILL_TABS = ["global", "coding", "daily"];
 const SKILL_MODES = ["always", "agent_requested", "manual"];
+/** Group-header badge per package source family (see skillPackageSourceKind). */
+const SKILL_SOURCE_ICONS = { local: Monitor, git: GitLogo, npx: TerminalWindow };
+const UNGROUPED_GROUP_KEY = "ungrouped";
 
 function skillKey(skill) {
   return `${skill?.scope === "builtin" ? "builtin" : "installed"}:${skill?.name || ""}`;
@@ -165,6 +171,42 @@ function remainingContextsAfterTabRemove(skill, tab) {
   if (tab === "global") return [];
   if (tab !== "coding" && tab !== "daily") return [];
   return skillContextsOrDefault(skill).filter((item) => item !== tab);
+}
+
+/** Confirm dialog copy for single-skill, package, and group (未分组) deletes. */
+function deleteConfirmCopy(pendingDelete, tab) {
+  if (!pendingDelete) return { title: "", description: "" };
+  const context = skillTabLabel(tab);
+  const names = (pendingDelete.items || []).map((item) => item.name).join(", ");
+  if (pendingDelete.kind === "skill") {
+    return {
+      title: t("deleteSkillConfirm"),
+      description: pendingDelete.skill
+        ? t("deleteSkillDescriptionFromTab")
+            .replace("{{context}}", context)
+            .replace("{{name}}", pendingDelete.skill.name)
+        : "",
+    };
+  }
+  if (pendingDelete.kind === "group") {
+    return {
+      title: t("deleteSkillGroupConfirm"),
+      description: t("deleteSkillGroupDescriptionFromTab")
+        .replace("{{context}}", context)
+        .replace("{{group}}", pendingDelete.packageName || "")
+        .replace("{{skills}}", names),
+    };
+  }
+  return {
+    title: t("deleteSkillPackageConfirm"),
+    description: t("deleteSkillPackageDescriptionFromTab")
+      .replace("{{context}}", context)
+      .replace(
+        "{{package}}",
+        pendingDelete.packageName || pendingDelete.representative?.name || "",
+      )
+      .replace("{{skills}}", names),
+  };
 }
 
 function SkillEditor({ skill, onSave, onValidate, defaultContext = "global" }) {
@@ -1248,21 +1290,44 @@ function SkillDeleteAction({ label, onDelete }) {
   );
 }
 
-function SkillPackageActions({ updating, disabled, onEdit, onUpdate, onDelete }) {
+function SkillPackageActions({
+  updating,
+  disabled,
+  onEdit,
+  onUpdate,
+  onDelete,
+  allowUpdate = true,
+  label,
+  deleteLabel,
+}) {
   return (
-    <SkillActions label={t("skillPackageActions")}>
+    <SkillActions label={label || t("skillPackageActions")}>
       <DropdownMenu.Item onSelect={onEdit}><PencilSimple />{t("skillPackageBatchEdit")}</DropdownMenu.Item>
-      <DropdownMenu.Item disabled={disabled} onSelect={onUpdate}>
-        <ArrowsClockwise className={updating ? "animate-spin" : undefined} />{t("updateSkillPackage")}
-      </DropdownMenu.Item>
-      <SkillDeleteAction label={t("deleteSkillPackage")} onDelete={onDelete} />
+      {allowUpdate && (
+        <DropdownMenu.Item disabled={disabled} onSelect={onUpdate}>
+          <ArrowsClockwise className={updating ? "animate-spin" : undefined} />{t("updateSkillPackage")}
+        </DropdownMenu.Item>
+      )}
+      <SkillDeleteAction label={deleteLabel || t("deleteSkillPackage")} onDelete={onDelete} />
     </SkillActions>
   );
 }
 
-function SkillGroupHeader({ name, count, collapsed, title, onClick, actions }) {
+function SkillGroupHeader({
+  name,
+  count,
+  collapsed,
+  title,
+  onClick,
+  actions,
+  sourceKind = "local",
+}) {
+  const SourceIcon = SKILL_SOURCE_ICONS[sourceKind] || Folder;
   return (
-    <div className="skill-group-header flex h-9 w-full items-center gap-1 text-[13px] font-medium text-foreground hover:bg-(--bg-hover)">
+    <div
+      className="skill-group-header flex h-9 w-full items-center gap-1 text-[13px] font-medium text-foreground hover:bg-(--bg-hover)"
+      data-source={sourceKind}
+    >
       <button
         type="button"
         onClick={onClick}
@@ -1270,7 +1335,7 @@ function SkillGroupHeader({ name, count, collapsed, title, onClick, actions }) {
         aria-expanded={!collapsed}
         title={title}
       >
-        <Folder size={14} className="shrink-0 text-muted-foreground" />
+        <SourceIcon size={14} className="shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         <span className="shrink-0 text-muted-foreground">{count}</span>
         {collapsed ? <CaretRight size={13} /> : <CaretDown size={13} />}
@@ -1291,6 +1356,8 @@ function PackageBatchDialog({
   const [mode, setMode] = useState("agent_requested");
   const [context, setContext] = useState(defaultContext);
   const [enabled, setEnabled] = useState("keep");
+  const isGroup = packageGroup?.kind === "group";
+  const scopeName = packageGroup?.packageName || "";
 
   useEffect(() => {
     if (!open) return;
@@ -1307,10 +1374,12 @@ function PackageBatchDialog({
         </DialogHeader>
         <div className="flex flex-col gap-4 px-4 pb-6 sm:px-6">
           <SettingsSection
-            description={t("skillPackageBatchEditHint").replace(
-              "{{package}}",
-              packageGroup?.packageName || "",
-            )}
+            description={(isGroup
+              ? t("skillGroupBatchEditHint")
+              : t("skillPackageBatchEditHint")
+            )
+              .replace("{{package}}", scopeName)
+              .replace("{{group}}", scopeName)}
             className="gap-4"
           >
             <SettingsField id="package-batch-mode" label={t("skillMode")}>
@@ -1493,7 +1562,8 @@ export function SkillPanel({ projectDirs = [] }) {
   const [selectedSkill, setSelectedSkill] = useState(null);
   const dropRef = useRef(null);
   const [detailMode, setDetailMode] = useState("view");
-  const [collapsedGroups, setCollapsedGroups] = useState(() => new Set());
+  // Skill groups start collapsed; only explicitly expanded keys render their cards.
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const [activeTab, setActiveTab] = useState("global");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
@@ -1578,10 +1648,10 @@ export function SkillPanel({ projectDirs = [] }) {
     setPendingDelete({ kind: "skill", skill, items: [skill] });
   };
 
-  const handleDeletePackage = (packageGroup) => {
+  const handleDeleteGroup = (packageGroup) => {
     if (!packageGroup?.items?.length) return;
     setPendingDelete({
-      kind: "package",
+      kind: packageGroup.kind === "group" ? "group" : "package",
       packageName: packageGroup.packageName,
       items: packageGroup.items,
       representative: packageGroup.representative,
@@ -1757,7 +1827,10 @@ export function SkillPanel({ projectDirs = [] }) {
           metadata.mode = patch.mode;
           metadata.disableModelInvocation = false;
         }
-        if (patch.enabled !== undefined) metadata.enabled = patch.enabled;
+        // Builtin skills keep their own routing config; enabled isn't writable for them.
+        if (patch.enabled !== undefined && !isBuiltin(skill)) {
+          metadata.enabled = patch.enabled;
+        }
         await api.updateSkillMetadata(skill.name, metadata);
       }
       setPendingBatchPackage(null);
@@ -1795,6 +1868,15 @@ export function SkillPanel({ projectDirs = [] }) {
     [filteredSkills],
   );
 
+  // 未分组 is not a cloned package: batch edit applies, package update does not.
+  const ungroupedBatchGroup = {
+    key: UNGROUPED_GROUP_KEY,
+    kind: "group",
+    packageName: t("skillUngrouped"),
+    packageSource: "",
+    items: packageGroupedSkills.ungrouped.filter((skill) => !isBuiltin(skill)),
+  };
+
   const detailSkill = selectedSkill && scopedSkills.find(item => skillKey(item) === skillKey(selectedSkill));
   const renderCards = items => items.map(skill => (
     <SkillCard key={skillKey(skill)} skill={skill} onDelete={handleDelete} onToggle={handleToggle}
@@ -1802,7 +1884,7 @@ export function SkillPanel({ projectDirs = [] }) {
   ));
 
   const toggleSkillGroup = useCallback((key) => {
-    setCollapsedGroups((current) => {
+    setExpandedGroups((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -1832,7 +1914,7 @@ export function SkillPanel({ projectDirs = [] }) {
       {scopedSkills.length > 0 && filteredSkills.length > 0 && (
         <div className="grid gap-2">
           {packageGroupedSkills.packages.map((pkg) => {
-            const collapsed = collapsedGroups.has(pkg.key);
+            const collapsed = !expandedGroups.has(pkg.key);
             return (
               <div key={pkg.key} className="min-w-0">
                 <SkillGroupHeader
@@ -1840,6 +1922,7 @@ export function SkillPanel({ projectDirs = [] }) {
                   count={pkg.items.length}
                   collapsed={collapsed}
                   title={pkg.packageSource || pkg.key}
+                  sourceKind={pkg.sourceKind}
                   onClick={() => toggleSkillGroup(pkg.key)}
                   actions={
                     <SkillPackageActions
@@ -1847,7 +1930,7 @@ export function SkillPanel({ projectDirs = [] }) {
                       disabled={!!updatingPackageKey || installing}
                       onEdit={() => setPendingBatchPackage(pkg)}
                       onUpdate={() => handleUpdatePackage(pkg.representative, pkg.key)}
-                      onDelete={() => handleDeletePackage(pkg)}
+                      onDelete={() => handleDeleteGroup(pkg)}
                     />
                   }
                 />
@@ -1856,13 +1939,30 @@ export function SkillPanel({ projectDirs = [] }) {
             );
           })}
           {packageGroupedSkills.ungrouped.length > 0 && (
-            <div>
-              {packageGroupedSkills.packages.length > 0 && (
-                <SkillGroupHeader name={t("skillUngrouped")} count={packageGroupedSkills.ungrouped.length}
-                  collapsed={collapsedGroups.has("ungrouped")} title={t("skillUngrouped")}
-                  onClick={() => toggleSkillGroup("ungrouped")} />
+            <div className="min-w-0">
+              <SkillGroupHeader
+                name={t("skillUngrouped")}
+                count={packageGroupedSkills.ungrouped.length}
+                collapsed={!expandedGroups.has(UNGROUPED_GROUP_KEY)}
+                title={t("skillUngrouped")}
+                sourceKind="local"
+                onClick={() => toggleSkillGroup(UNGROUPED_GROUP_KEY)}
+                actions={
+                  ungroupedBatchGroup.items.length > 0 ? (
+                    <SkillPackageActions
+                      label={t("skillGroupActions")}
+                      deleteLabel={t("deleteSkillGroup")}
+                      allowUpdate={false}
+                      disabled={!!updatingPackageKey || installing}
+                      onEdit={() => setPendingBatchPackage(ungroupedBatchGroup)}
+                      onDelete={() => handleDeleteGroup(ungroupedBatchGroup)}
+                    />
+                  ) : undefined
+                }
+              />
+              {expandedGroups.has(UNGROUPED_GROUP_KEY) && (
+                <div>{renderCards(packageGroupedSkills.ungrouped)}</div>
               )}
-              {(!packageGroupedSkills.packages.length || !collapsedGroups.has("ungrouped")) && renderCards(packageGroupedSkills.ungrouped)}
             </div>
           )}
         </div>
@@ -1876,6 +1976,8 @@ export function SkillPanel({ projectDirs = [] }) {
     setInstallTarget(activeTab);
     setInstallOpen(true);
   };
+
+  const pendingDeleteCopy = deleteConfirmCopy(pendingDelete, activeTab);
 
   return (
     <>
@@ -1984,31 +2086,8 @@ export function SkillPanel({ projectDirs = [] }) {
       />
       <ConfirmDialog
         open={!!pendingDelete}
-        title={
-          pendingDelete?.kind === "package"
-            ? t("deleteSkillPackageConfirm")
-            : t("deleteSkillConfirm")
-        }
-        description={
-          pendingDelete?.kind === "package"
-            ? t("deleteSkillPackageDescriptionFromTab")
-                .replace("{{context}}", skillTabLabel(activeTab))
-                .replace(
-                  "{{package}}",
-                  pendingDelete.packageName ||
-                    pendingDelete.representative?.name ||
-                    "",
-                )
-                .replace(
-                  "{{skills}}",
-                  (pendingDelete.items || []).map((item) => item.name).join(", "),
-                )
-            : pendingDelete?.skill
-              ? t("deleteSkillDescriptionFromTab")
-                  .replace("{{context}}", skillTabLabel(activeTab))
-                  .replace("{{name}}", pendingDelete.skill.name)
-              : ""
-        }
+        title={pendingDeleteCopy.title}
+        description={pendingDeleteCopy.description}
         loading={deleting}
         onOpenChange={(open) => !open && !deleting && setPendingDelete(null)}
         onConfirm={confirmDeleteSkill}
