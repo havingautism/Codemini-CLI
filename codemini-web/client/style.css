@@ -931,9 +931,6 @@
   --control-bg: color-mix(in srgb, var(--bg-primary) 94%, var(--bg-secondary));
   --control-border: color-mix(in srgb, var(--text-primary) 7%, transparent);
   --control-border-hover: color-mix(in srgb, var(--text-primary) 13%, transparent);
-  --control-shadow:
-    0 1px 2px color-mix(in srgb, black 8%, transparent),
-    0 3px 10px color-mix(in srgb, black 5%, transparent);
   --control-focus-ring: color-mix(in srgb, var(--input-shell-accent) 24%, transparent);
   --interactive-hover: color-mix(in srgb, var(--text-primary) 6%, var(--bg-primary));
   --selected-bg: color-mix(in srgb, var(--text-primary) 11%, var(--bg-primary));
@@ -981,9 +978,6 @@
   --surface-shadow:
     0 1px 2px rgba(0, 0, 0, 0.04),
     0 10px 28px rgba(0, 0, 0, 0.07);
-  --control-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 3px 10px rgba(0, 0, 0, 0.035);
   --shadow-default:
     color-mix(in srgb, var(--text-primary) 8%, transparent) 0 0 0 1px,
     rgba(0, 0, 0, 0.08) 0 10px 24px;
@@ -1946,7 +1940,7 @@ samp {
   overscroll-behavior-x: contain;
 }
 
-.codemini-markdown-table-strip > .codemini-horizontal-scroll-strip:not(:has(> [data-slot="scroll-area-scrollbar"])) {
+.codemini-markdown-table-frame > .codemini-horizontal-scroll-strip:not(:has(> [data-slot="scroll-area-scrollbar"])) {
   padding-bottom: 0;
 }
 

@@ -2,7 +2,7 @@
 name: frontend-interaction-debug
 description: Locate why a front-end control is not clickable, which CSS rule wins, which event handler runs, and which workspace file and line it comes from. Use for button, link, or input bugs in a browser.
 version: 0.2.0
-mode: agent_requested
+mode: manual
 ---
 
 # Front-end interaction debugging

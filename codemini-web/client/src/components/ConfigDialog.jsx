@@ -1,3 +1,4 @@
+import { resourceDialogClass } from "./ResourceLibraryDialog.jsx";
 import { MagnifyingGlass, PlugsConnected, SlidersHorizontal, Brain, Globe, Database, Sun, CaretDown } from "@/lib/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SettingsSecretField } from '@/components/settings/SettingsSecretField.jsx';
@@ -762,7 +763,7 @@ export function ConfigDialog({
       if (!next && hasChanges) setConfirmDiscard(true);
       else onOpenChange(next);
     }}>
-      <DialogContent className="codemini-settings sm:max-w-[720px] h-[630px] max-h-[85dvh] flex flex-col p-0 gap-0">
+      <DialogContent className={`${resourceDialogClass} config-library`}>
         <DialogHeader className="settings-heading">
           <div className="settings-heading-row">
             <DialogTitle>{t("settingsTitle")}</DialogTitle>
@@ -783,7 +784,7 @@ export function ConfigDialog({
                   {!matches.length && <p role="status" className="p-3 text-sm text-(--text-muted)">{t("noMatches")}</p>}
                   {matches.map(tab => (
                     <button key={tab.id} type="button"
-                      className="block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-(--bg-hover) focus-visible:bg-(--bg-hover)"
+                      className="block w-full rounded-(--radius-control) px-3 py-2 text-left text-sm hover:bg-(--bg-hover) focus-visible:bg-(--bg-hover)"
                       onClick={() => {
                         setActiveTab(tab.id);
                         setSearchOpen(false);
@@ -809,11 +810,11 @@ export function ConfigDialog({
           value={group.ids[0]}
           onValueChange={setActiveTab}
           orientation={compactLayout ? "horizontal" : "vertical"}
-          className="codemini-settings-layout flex min-h-0 flex-1 flex-row gap-0 px-6 pb-4"
+          className="codemini-settings-layout resource-body"
         >
           <TabsList
             variant="line"
-            className="settings-nav-tabs h-auto w-[100px] sm:w-[148px] shrink-0 flex-col items-stretch justify-start gap-1 border-r border-(--border-default) bg-transparent pr-3"
+            className="settings-nav-tabs resource-nav group-data-[orientation=vertical]/tabs:h-auto shrink-0 items-stretch justify-start bg-transparent"
           >
             {groups.map(tab => {
               const Icon = groupIcons[tab.ids[0]];
@@ -821,7 +822,7 @@ export function ConfigDialog({
                 <TabsTrigger
                   key={tab.ids[0]}
                   value={tab.ids[0]}
-                  className="settings-nav-trigger h-9 justify-start px-2.5 text-[13px] data-[state=active]:font-medium"
+                  className="settings-nav-trigger h-[40px] justify-start px-2.5 text-[13px] data-[state=active]:font-medium"
                 >
                   <Icon size={15} className="shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{t(tab.labelKey)}</span>
@@ -837,7 +838,7 @@ export function ConfigDialog({
           </TabsList>
           {compactLayout && group.ids.length > 1 && sections}
 
-          <div key={activeTab} className="codemini-settings-body min-h-0 min-w-0 flex-1 overflow-y-auto pl-4 scroll-smooth pr-3 [scrollbar-gutter:stable]">
+          <div key={activeTab} className="codemini-settings-body min-h-0 min-w-0 flex-1 overflow-y-auto scroll-smooth px-0.5">
             <TabsContent value={group.ids[0]} className="mt-0 focus-visible:outline-none">
               {configLoading && activeTab !== "appearance" ? (
                 <div className="flex items-center justify-center py-16"><Spinner /></div>
@@ -847,7 +848,7 @@ export function ConfigDialog({
         </Tabs>
 
         {saveError ? <p role="alert" className="px-6 py-2 text-sm text-(--accent-red)">{saveError}</p> : null}
-        <DialogFooter className="gap-2 shrink-0 border-t border-(--border-default) px-6 py-4">
+        <DialogFooter className="resource-footer shrink-0">
           {hasChanges && (
             <span className="mr-auto text-[12px] text-(--text-muted)">
               {t("settingsUnsavedChanges")}

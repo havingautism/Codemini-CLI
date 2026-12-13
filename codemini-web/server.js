@@ -5271,7 +5271,7 @@ async function main() {
         let metadata = metadataPatch;
         if (
           skill.scope === "builtin" &&
-          Object.keys(metadataPatch).length > 0
+          Object.keys(metadataPatch).some(key => !["mode", "triggers", "priority", "userInvocable"].includes(key))
         ) {
           jsonResponse(
             res,
@@ -5328,11 +5328,20 @@ async function main() {
             await writeSkillRegistry(undefined, registry);
           }
         }
-        if (contexts) {
+        const builtinRoute = skill.scope === "builtin" && Object.keys(metadataPatch).length > 0;
+        if (contexts || builtinRoute) {
           const config = await loadConfig();
-          config.skills = config.skills || {};
-          config.skills.contexts = config.skills.contexts || {};
-          config.skills.contexts[name] = contexts;
+          config.skills ??= {};
+          if (contexts) {
+            config.skills.contexts ??= {};
+            config.skills.contexts[name] = contexts;
+          }
+          if (builtinRoute) {
+            const routes = config.skills.builtinRouting ??= {};
+            metadata = { ...routes[name], ...metadataPatch };
+            if (metadata.mode === "manual") metadata.userInvocable = true;
+            routes[name] = metadata;
+          }
           await saveConfig(config);
         }
         await bridge.reloadConfig();

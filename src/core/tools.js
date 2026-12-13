@@ -6475,7 +6475,7 @@ export function getBuiltinTools({
       })),
     }),
     skill: async (args = {}) => {
-      const indexedSkills = await loadIndexedSkills(workspaceRoot);
+      const indexedSkills = await loadIndexedSkills(workspaceRoot, config);
       const allSkills = Array.from(indexedSkills.values())
         .filter((command) => isSkillIndexEligible(command))
         .map((command) => ({

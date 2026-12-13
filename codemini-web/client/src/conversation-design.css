@@ -76,7 +76,6 @@
   --message-edge: var(--line);
   --workspace-panel-border: var(--line);
   --shadow-hairline: 0 0 0 1px var(--line);
-  --shadow-btn: 0 0 0 1px var(--line-strong), 0 1px 2px color-mix(in srgb, black 6%, transparent);
   --shadow-card: 0 0 0 1px var(--line), 0 1px 2px color-mix(in srgb, black 6%, transparent);
   --shadow-overlay: 0 0 0 1px var(--line), 0 8px 28px color-mix(in srgb, black 12%, transparent);
 }
@@ -85,7 +84,6 @@
 :root[data-theme="dark"][data-palette] {
   --line: color-mix(in srgb, var(--text-primary) 12%, transparent);
   --line-strong: color-mix(in srgb, var(--text-primary) 20%, transparent);
-  --shadow-btn: 0 0 0 1px color-mix(in srgb, white 10%, transparent), 0 1px 2px color-mix(in srgb, black 30%, transparent);
   --shadow-card: 0 0 0 1px color-mix(in srgb, white 11%, transparent), 0 1px 2px color-mix(in srgb, black 20%, transparent), 0 2px 6px color-mix(in srgb, black 20%, transparent);
   --shadow-overlay: 0 0 0 1px color-mix(in srgb, white 14%, transparent), 0 8px 28px color-mix(in srgb, black 34%, transparent);
 }
@@ -408,20 +406,6 @@ textarea, input {
   margin-block: 16px;
 }
 
-.codemini-code-frame-icon {
-  display: none;
-}
-
-.codemini-code-frame:has(> [data-streamdown="code-block"]) > .codemini-code-frame-icon {
-  position: absolute;
-  z-index: 1;
-  inset: 0 auto auto 12px;
-  display: grid;
-  height: 40px;
-  place-items: center;
-  pointer-events: none;
-}
-
 .msg-body .codemini-code-frame > [data-streamdown="code-block"] {
   margin-block: 0 !important;
   border-radius: 10px !important;
@@ -434,11 +418,11 @@ textarea, input {
 }
 
 .msg-body .codemini-code-frame [data-streamdown="code-block-header"] {
-  padding-inline-start: 31px !important;
   padding-inline-end: 7em !important;
 }
 
 .msg-body .codemini-code-frame [data-streamdown="code-block-header"] > span {
+  margin-inline-start: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -507,9 +491,9 @@ textarea, input {
 /* Markdown tables keep the code block's frame; the copy action sits outside, bottom-right. */
 .codemini-markdown-table-frame {
   overflow: hidden;
+  border: 1px solid var(--message-edge);
   border-radius: 10px;
   background: var(--message-surface);
-  box-shadow: inset 0 0 0 1px var(--message-edge);
 }
 
 .codemini-markdown-table-actions {
@@ -633,7 +617,7 @@ textarea, input {
   box-sizing: border-box;
   width: max-content;
   min-width: 100%;
-  padding-inline: 2px !important;
+  padding-inline: 0 !important;
 }
 
 .codemini-code-preview .codemini-file-preview-code {
@@ -663,8 +647,14 @@ textarea, input {
 .msg-body .codemini-code-frame [data-streamdown="code-block-body"] code > span[class*="counter-increment"]::before {
   display: inline-block !important;
   content: counter(line) !important;
-  width: 3ch;
+  width: calc(var(--line-number-digits, 1) * 1ch);
+  text-align: right;
 }
+
+.codemini-code-frame code:has(> span:nth-child(10)) { --line-number-digits: 2; }
+.codemini-code-frame code:has(> span:nth-child(100)) { --line-number-digits: 3; }
+.codemini-code-frame code:has(> span:nth-child(1000)) { --line-number-digits: 4; }
+.codemini-code-frame code:has(> span:nth-child(10000)) { --line-number-digits: 5; }
 
 /* Tool Chips, Task Rows and Thinking share the chat's existing disclosures. */
 .codemini-tool-chip {
@@ -799,7 +789,7 @@ textarea, input {
 }
 
 [data-slot="dialog-close"] {
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   box-shadow: none;
 }
 
@@ -819,18 +809,23 @@ textarea, input {
   padding-top: 0;
 }
 
-[data-slot="dialog-content"] :is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl):is(.border, .border-dashed) {
+[data-slot="dialog-content"] :is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl):is(.border, .border-dashed):where(
+  :not([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="button"])
+) {
   border-radius: var(--radius-card);
   border-color: var(--line);
 }
 
-:where([data-slot="button"]:not(.rounded-full)) {
+[data-slot="button"]:where(:not(.rounded-full)),
+[data-slot="input"],
+[data-slot="textarea"],
+[data-slot="select-trigger"],
+[data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-trigger"] {
   border-radius: var(--radius-control);
 }
 
-[data-slot="select-trigger"] {
-  border-radius: var(--radius-control);
-  box-shadow: var(--shadow-btn);
+[data-slot="tabs-list"][data-variant="default"] {
+  border-radius: var(--radius-card);
 }
 
 /* Approval Card: a quieter surface with a dedicated decision footer. */
@@ -1236,7 +1231,7 @@ textarea, input {
 .codemini-settings .settings-search-trigger {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
 }
 
 .codemini-settings .settings-search-trigger:is(:hover, [data-state="open"]) {
@@ -1271,17 +1266,9 @@ textarea, input {
   .codemini-settings .settings-nav-trigger svg { display: none; }
 }
 
-@media (min-width: 640px) {
-  .codemini-settings-body {
-    padding-inline: 20px 12px;
-  }
-}
-
 :root[data-theme] .codemini-settings [data-slot="input"],
 :root[data-theme] .codemini-settings [data-slot="textarea"] {
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: none;
   min-height: 36px;
   background: var(--bg-input);
 }

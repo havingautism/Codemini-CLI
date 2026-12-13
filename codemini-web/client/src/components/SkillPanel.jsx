@@ -419,9 +419,9 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
   const [routePriority, setRoutePriority] = useState(skill?.priority ?? 50);
   const [userInvocable, setUserInvocable] = useState(skill?.userInvocable !== false);
   const [saving, setSaving] = useState(false);
-  const builtin = isBuiltin(skill);
+  const [saveError, setSaveError] = useState("");
   const authorLocked = skillRoutingAuthorLocked(skill);
-  const modeLocked = builtin || authorLocked;
+  const modeLocked = saving || authorLocked;
   const showUserInvocable =
     routeMode === "always" || routeMode === "agent_requested";
 
@@ -439,7 +439,8 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
   };
 
   const handleSave = async () => {
-    if (!skill || builtin) return;
+    if (!skill || saving) return;
+    setSaveError("");
     setSaving(true);
     try {
       const metadata = {
@@ -458,9 +459,12 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
         metadata.userInvocable =
           routeMode === "manual" ? true : userInvocable !== false;
       }
-      await api.updateSkillMetadata(skill.name, metadata);
+      const result = await api.updateSkillMetadata(skill.name, metadata);
+      if (result?.error) throw new Error(result.message);
       await onSave?.();
       onCancel?.();
+    } catch (error) {
+      setSaveError(error.message || t("skillFailed").replace("{{name}}", skill.name));
     } finally {
       setSaving(false);
     }
@@ -483,7 +487,7 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
             <Select
               value={routeContext}
               onValueChange={setRouteContext}
-              disabled={builtin}
+              disabled={saving}
             >
               <SelectTrigger className="h-9 w-full">
                 <SelectValue />
@@ -563,7 +567,8 @@ function SkillRoutingForm({ skill, onSave, onCancel }) {
         <Button variant="outline" onClick={onCancel}>
           {t("cancel")}
         </Button>
-        <Button onClick={handleSave} disabled={saving || builtin}>
+        {saveError && <span role="alert" className="mr-auto text-xs text-(--accent-red)">{saveError}</span>}
+        <Button onClick={handleSave} disabled={saving}>
           {saving ? t("loading") : t("save")}
         </Button>
       </div>
@@ -1257,11 +1262,11 @@ function SkillPackageActions({ updating, disabled, onEdit, onUpdate, onDelete })
 
 function SkillGroupHeader({ name, count, collapsed, title, onClick, actions }) {
   return (
-    <div className="flex h-10 w-full items-center gap-1 rounded-lg text-[14px] font-medium text-foreground hover:bg-muted/50">
+    <div className="skill-group-header flex h-9 w-full items-center gap-1 text-[13px] font-medium text-foreground hover:bg-(--bg-hover)">
       <button
         type="button"
         onClick={onClick}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-1 text-left"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1 pl-[10px] text-left"
         aria-expanded={!collapsed}
         title={title}
       >
@@ -1846,7 +1851,7 @@ export function SkillPanel({ projectDirs = [] }) {
                     />
                   }
                 />
-                {!collapsed && <div className="pl-1">{renderCards(pkg.items)}</div>}
+                {!collapsed && <div>{renderCards(pkg.items)}</div>}
               </div>
             );
           })}
@@ -1904,8 +1909,8 @@ export function SkillPanel({ projectDirs = [] }) {
           </>
         ) : (
           <>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="text-[17px] font-semibold">{t(activeFilter.label)}</h3>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-[16px] font-semibold">{t(activeFilter.label)}</h3>
               <Button variant="outline" size="sm" className="min-h-8 text-[13px]" onClick={() => setIndexPreviewOpen(true)}><ListBullets />{t("previewSkillIndex")}</Button>
             </div>
             <div className="resource-scroll" key={activeTab + filter}>

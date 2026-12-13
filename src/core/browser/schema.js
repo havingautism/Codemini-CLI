@@ -294,4 +294,4 @@ export function filterBrowserToolNames(names, config, executionMode) {
   return names.filter((name) => !drop.has(name));
 }
 
-export const BROWSER_CODING_PROMPT = 'For UI bugs, use tool_search for browser_inspect, browser_act, or browser_diagnose, or load the frontend-interaction-debug skill.';
+export const BROWSER_CODING_PROMPT = 'For UI bugs, use tool_search for browser_inspect, browser_act, or browser_diagnose.';

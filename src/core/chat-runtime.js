@@ -8364,7 +8364,7 @@ export async function createChatRuntime({
   };
   const [initialIndex, commands] = await Promise.all([
     initialIndexPromise,
-    loadCommandsAndSkills(root),
+    loadCommandsAndSkills(root, config),
   ]);
   if (initialIndex?.summary) {
     startupEvents.unshift({
@@ -8430,7 +8430,7 @@ export async function createChatRuntime({
     if (!force && Date.now() - commandsReloadedAt < COMMAND_RELOAD_TTL_MS) return false;
     if (commandsReloadPromise) return commandsReloadPromise;
     commandsReloadPromise = (async () => {
-      const next = await loadCommandsAndSkills(root);
+      const next = await loadCommandsAndSkills(root, config);
       commands.clear();
       for (const [name, command] of next.entries()) {
         commands.set(name, command);
@@ -8556,7 +8556,7 @@ export async function createChatRuntime({
     let command = commands.get(name);
     if (!command) {
       try {
-        const indexed = await loadIndexedSkills(root);
+        const indexed = await loadIndexedSkills(root, config);
         command = indexed.get(name);
       } catch {
         command = null;

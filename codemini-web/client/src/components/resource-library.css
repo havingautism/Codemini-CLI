@@ -1,7 +1,8 @@
 .resource-library {
-  --inset: clamp(20px, 3vw, 28px);
+  --item-radius: var(--radius-control);
+  --inset: 14px;
   --rail-width: clamp(164px, 20vw, 184px);
-  --pane-gap: clamp(18px, 3vw, 28px);
+  --pane-gap: 18px;
 }
 .resource-library [data-slot="dialog-title"] { font-size: 20px; }
 .resource-library .settings-sections { font-size: 15px; }
@@ -24,9 +25,9 @@
   font-size: 14px;
 }
 @media (min-width: 640px) {
-  .codemini-settings.resource-library .settings-heading { padding-inline: var(--inset) 62px; margin-bottom: 24px; }
-  .codemini-settings.resource-library .settings-heading [data-slot="dialog-close"] { inset-inline-end: 20px; }
-  .resource-library .settings-heading-row { min-height: 70px; }
+  .codemini-settings.resource-library .settings-heading { padding-inline: var(--inset) 52px; margin-bottom: 14px; }
+  .codemini-settings.resource-library .settings-heading [data-slot="dialog-close"] { inset-inline-end: var(--inset); }
+  .resource-library .settings-heading-row { min-height: 54px; }
   .resource-library .settings-sections { gap: 28px; }
 }
 .resource-library .settings-heading-row { grid-template-columns: calc(var(--rail-width) + var(--pane-gap)) minmax(0,1fr) auto; }
@@ -38,7 +39,7 @@
   flex: 1;
   min-height: 0;
   gap: var(--pane-gap);
-  padding: 0 var(--inset) 22px;
+  padding: 0 var(--pane-gap) 12px var(--inset);
 }
 .resource-nav {
   display: flex;
@@ -46,7 +47,7 @@
   gap: 6px;
   width: var(--rail-width);
   flex: none;
-  padding-right: 16px;
+  padding-right: var(--inset);
   border-right: 1px solid var(--border-default);
   overflow: auto;
   scrollbar-width: thin;
@@ -59,7 +60,7 @@
   width: 100%;
   min-height: 40px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--item-radius);
   color: var(--text-secondary);
   background: transparent;
   box-shadow: none;
@@ -81,13 +82,13 @@
   justify-content: flex-end;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 15px var(--inset);
+  padding: 10px var(--pane-gap) 10px var(--inset);
   border-top: 1px solid var(--border-default);
 }
 @media (max-width: 639px) {
   .resource-library .settings-heading-row { grid-template-columns: 1fr auto; }
   .resource-library .settings-sections { grid-area: 2 / 1 / 3 / -1; margin: 0 -54px 0 0; border: 0; }
-  .resource-body { flex-direction: column; padding: 0 15px 12px; gap: 10px; }
+  .resource-body { flex-direction: column; padding: 0 var(--inset) 8px; gap: 8px; }
   .resource-nav {
     flex-direction: row;
     width: 100%;
@@ -98,7 +99,7 @@
     scrollbar-width: none;
   }
   .resource-library .resource-link { width: auto; max-width: 200px; min-height: 36px; gap: 5px; padding-inline: 8px; }
-  .resource-footer { padding: 10px 15px; gap: 6px; }
+  .resource-footer { padding: 8px var(--inset); gap: 6px; }
   .resource-row { gap: 6px; padding: 15px 0; }
 }
 
@@ -165,4 +166,30 @@
 }
 .resource-library [data-variant="ghost"][data-size="icon-sm"]:is(:hover, :focus-visible) {
   background: var(--bg-hover);
+}
+
+/* Leave more room for two-line skill descriptions. */
+.skill-library .resource-name { font-size: 14px; line-height: 20px; }
+.skill-library .resource-description { margin-top: 4px; font-size: 13px; line-height: 20px; }
+.skill-library .resource-row { padding-block: 14px; }
+.skill-library .resource-link { font-size: 13px; }
+.skill-library .settings-sections { font-size: 14px; }
+.skill-library [data-slot="dialog-title"],
+.config-library [data-slot="dialog-title"] { font-size: 18px; }
+.config-library .settings-sections { font-size: 14px; }
+.config-library .settings-nav-tabs { display: flex; padding-block: 0; padding-left: 0; }
+.resource-library .settings-nav-trigger,
+.resource-library .skill-group-header,
+.resource-library .skill-group-header > button { border-radius: var(--item-radius); }
+@media (min-width: 640px) {
+  .config-library .settings-nav-tabs { height: auto; align-self: stretch; }
+}
+.config-library .settings-nav-trigger[data-state="active"] { background: var(--bg-active); }
+@media (max-width: 639px) {
+  .config-library .settings-heading-row { grid-template-rows: 46px; }
+  .config-library .settings-nav-tabs { margin-bottom: 0; }
+  .config-library .settings-sections { margin: 0 0 4px; border-bottom: 1px solid var(--border-default); }
+}
+@media (min-width: 640px) {
+  .skill-library .resource-row { gap: 12px; }
 }

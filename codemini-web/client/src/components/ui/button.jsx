@@ -8,12 +8,12 @@ const buttonVariants = variants(
   {
     variants: {
       variant: {
-        default: "bg-(--text-primary) text-(--bg-primary) shadow-[0_4px_14px_color-mix(in_srgb,var(--text-primary)_16%,transparent)] hover:opacity-[0.86] active:scale-[0.98]",
+        default: "bg-(--text-primary) text-(--bg-primary) hover:opacity-[0.86] active:scale-[0.98]",
         destructive: "bg-(--accent-red-bg) text-(--accent-red) shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent-red)_18%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent-red)_16%,var(--accent-red-bg))]",
         outline: "border-0 bg-(--badge-bg) text-(--text-primary) shadow-[inset_0_0_0_1px_var(--badge-edge)] hover:bg-(--bg-hover) hover:text-(--text-primary)",
         secondary: "bg-(--badge-bg) text-(--text-primary) shadow-[inset_0_0_0_1px_var(--badge-edge)] hover:bg-(--bg-hover)",
         ghost: "bg-(--badge-bg) text-(--text-secondary) shadow-[inset_0_0_0_1px_var(--badge-edge)] hover:bg-(--bg-hover) hover:text-(--text-primary) active:scale-[0.97]",
-        tab: "border-0 bg-transparent text-(--text-secondary) shadow-none hover:bg-(--bg-hover) hover:text-(--text-primary) aria-pressed:bg-(--bg-primary) aria-pressed:text-(--text-primary) aria-pressed:shadow-sm",
+        tab: "border-0 bg-transparent text-(--text-secondary) shadow-none hover:bg-(--bg-hover) hover:text-(--text-primary) aria-pressed:bg-(--bg-primary) aria-pressed:text-(--text-primary)",
         // Square dismiss / icon-close — unified corner + inset border with other buttons
         close: "border-0 bg-(--badge-bg) text-(--text-secondary) shadow-[inset_0_0_0_1px_var(--badge-edge)] hover:bg-(--bg-hover) hover:text-(--text-primary) active:scale-95",
         link: "text-primary underline-offset-4 hover:underline",

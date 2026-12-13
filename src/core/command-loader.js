@@ -370,14 +370,29 @@ function substituteVariables(text, args = []) {
   return out;
 }
 
-function loadBundledSkills(out) {
+function loadBundledSkills(out, config) {
   loadLegacySkillsFromDir(BUNDLED_SKILLS_DIR, 'bundled', out);
+  for (const command of out.values()) {
+    const metadata = command.metadata;
+    const route = config?.skills?.builtinRouting?.[command.name];
+    if (route) {
+      // Only user routing preferences may override the packaged frontmatter.
+      if (['manual', 'always', 'agent_requested'].includes(route.mode)) metadata.mode = route.mode;
+      if (Array.isArray(route.triggers)) metadata.triggers = route.triggers;
+      if (Number.isFinite(route.priority)) metadata.priority = route.priority;
+      if (typeof route.userInvocable === 'boolean') metadata.userInvocable = route.userInvocable;
+    }
+    if (metadata.mode === 'manual') {
+      metadata.userInvocable = true;
+      metadata.disableModelInvocation = true;
+    }
+  }
 }
 
-export async function loadCommandsAndSkills(cwd = process.cwd()) {
+export async function loadCommandsAndSkills(cwd = process.cwd(), config = {}) {
   const commands = new Map();
 
-  loadBundledSkills(commands);
+  loadBundledSkills(commands, config);
   loadMarkdownCommandsFromDir(getCommandsDir(), 'global', commands);
   loadMarkdownCommandsFromDir(getProjectCommandsDir(cwd), 'project', commands);
   loadLegacySkillsFromDir(getSkillsDir(), 'global', commands);
@@ -404,10 +419,10 @@ export function parseSlashCommandInvocation(text) {
   };
 }
 
-export async function loadIndexedSkills(cwd = process.cwd()) {
+export async function loadIndexedSkills(cwd = process.cwd(), config = {}) {
   const commands = new Map();
 
-  loadBundledSkills(commands);
+  loadBundledSkills(commands, config);
   loadIndexedSkillsFromCatalog(getSkillsDir(), 'global-skill', commands);
 
   const registry = await readSkillRegistry();
@@ -452,7 +467,7 @@ function skillIndexConfiguredContexts(config = {}, command) {
 
 /** Debug-oriented index entries (frontmatter + runtime routing fields). */
 export async function buildSkillIndexDebugEntries(cwd = process.cwd(), config = {}, executionMode = config?.execution?.mode) {
-  const indexed = await loadIndexedSkills(cwd);
+  const indexed = await loadIndexedSkills(cwd, config);
   return Array.from(indexed.values())
     .filter((command) => isSkillIndexEligible(command))
     .filter((command) => isIndexedSkillEnabledForPrompt(command, config, executionMode))

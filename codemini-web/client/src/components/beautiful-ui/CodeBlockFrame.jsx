@@ -18,7 +18,6 @@ export function CodeBlockFrame(props) {
   const scrollEdges = useHorizontalScrollEdges('[data-streamdown="code-block-body"]', "pre");
   return (
     <div className="codemini-code-frame" {...scrollEdges}>
-      <span className="codemini-code-frame-icon" aria-hidden="true"><FileIcon /></span>
       <Pre {...props} />
     </div>
   );

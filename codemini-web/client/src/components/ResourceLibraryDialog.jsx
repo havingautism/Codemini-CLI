@@ -6,16 +6,18 @@ import { cn } from "@/lib/utils";
 import { t } from "../../i18n/index.js";
 import "./resource-library.css";
 
+export const resourceDialogClass = "codemini-settings resource-library flex h-[min(90dvh,760px)] sm:h-[min(90dvh,732px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[900px]";
+
 const LibraryContext = createContext({});
 
-export function ResourceLibraryDialog({ open, onOpenChange, title, description, children }) {
+export function ResourceLibraryDialog({ open, onOpenChange, title, description, children, className }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         onEscapeKeyDown={event => {
           if (event.target?.matches?.("[data-resource-search]")) event.preventDefault();
         }}
-        className="codemini-settings resource-library flex h-[min(90dvh,760px)] sm:h-[min(90dvh,732px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[900px]">
+        className={cn(resourceDialogClass, className)}>
         <LibraryContext.Provider value={{ title, description }}>
           {children}
         </LibraryContext.Provider>

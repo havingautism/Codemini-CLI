@@ -5,6 +5,7 @@ import { t } from '../../i18n/index.js';
 export function SkillDialog({ open, onOpenChange, projectDirs = [], projectTargets = [] }) {
   return (
     <ResourceLibraryDialog
+      className="skill-library"
       open={open}
       onOpenChange={onOpenChange}
       title={t('skills')}

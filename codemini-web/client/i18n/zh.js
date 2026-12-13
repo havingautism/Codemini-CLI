@@ -498,8 +498,8 @@ export const zh = {
   // File changes
   fileChanges: "文件变更",
   fileChangesOverview: "本轮修改 {{count}} 个文件",
-  fileChangesShowAll: "显示全部",
-  fileChangesShowLess: "收起",
+  fileChangesPrev: "上一页",
+  fileChangesNext: "下一页",
   fileChangeCreated: "新建",
   fileChangeDeleted: "删除",
   thought: "思考过程",

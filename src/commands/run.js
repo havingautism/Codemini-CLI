@@ -386,7 +386,7 @@ export async function handleRun(args) {
   const systemPrompt = await buildSystemPrompt(config, workspaceRoot);
   let effectiveTask = parsed.task;
   if (parsed.skillNames.length > 0) {
-    const commands = await loadCommandsAndSkills(process.cwd());
+    const commands = await loadCommandsAndSkills(process.cwd(), config);
     const composed = composeSelectedSkills(commands, {
       text: parsed.task,
       skillNames: parsed.skillNames

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  loadCommandsAndSkills,
   buildSkillIndexPromptBlock,
   buildSkillIndexPreview,
   composeExplicitSkillPrompt,
@@ -30,6 +31,30 @@ async function withTempCwd(fn) {
     await fs.rm(globalDir, { recursive: true, force: true });
   }
 }
+
+test('bundled frontend debugging defaults to manual and respects user routing overrides', async () => {
+  await withTempCwd(async cwd => {
+    const name = 'frontend-interaction-debug';
+    const config = { execution: { mode: 'code' }, skills: { builtinRouting: {} } };
+    const command = (await loadCommandsAndSkills(cwd, config)).get(name);
+    assert.equal(command.metadata.mode, 'manual');
+    assert.equal(isUserInvocableSkill(command), true);
+    assert.equal(isSkillModelInvocationDisabled(command), true);
+    const { handlers } = getBuiltinTools({ workspaceRoot: cwd, config });
+    assert.match((await handlers.skill({ name })).error, /disables model invocation/);
+    config.skills.builtinRouting[name] = { mode: 'agent_requested', triggers: ['UI issue'], userInvocable: false };
+    const indexed = await buildSkillIndexPreview(cwd, config);
+    assert.match(indexed.coding.prompt, /frontend-interaction-debug.*UI issue/);
+    assert.equal(indexed.daily.count, 0);
+    const requested = (await loadCommandsAndSkills(cwd, config)).get(name);
+    assert.equal(isUserInvocableSkill(requested), false);
+    assert.equal(isSkillModelInvocationDisabled(requested), false);
+    config.skills.builtinRouting[name] = { mode: 'always', priority: 80 };
+    const commands = await loadCommandsAndSkills(cwd, config);
+    assert.match(buildAlwaysSkillPromptBlock(commands, config), /Front-end interaction debugging/);
+    assert.equal(commands.get(name).metadata.priority, 80);
+  });
+});
 
 async function writeGlobalSkill(name, { catalogEntry = {}, frontmatter = '' } = {}) {
   const skillsDir = getSkillsDir();
@@ -76,7 +101,7 @@ test('buildSkillIndexPreview returns raw debug JSON including frontmatter trigge
     assert.equal(preview.coding.context, 'coding');
     const trigger = preview.coding.skills.find((skill) => skill.name === 'with-triggers');
     assert.ok(trigger);
-    assert.equal(preview.coding.skills.some((skill) => skill.name === 'frontend-interaction-debug'), true);
+    assert.equal(preview.coding.skills.some((skill) => skill.name === 'frontend-interaction-debug'), false);
     assert.deepEqual(trigger.triggers, ['review since X', 'code review']);
     assert.match(preview.coding.prompt, /<available_skills>/);
     assert.match(
@@ -113,8 +138,7 @@ test('buildSkillIndexPreview global bucket lists skills bound to both contexts',
     assert.equal(preview.global.count, 1);
     assert.equal(preview.global.skills[0].name, 'everywhere');
     // Panel coding/daily tabs must not list global-bound skills.
-    // The bundled front-end skill is coding-only, so it belongs on the coding tab.
-    assert.deepEqual(preview.coding.skills.map((skill) => skill.name), ['frontend-interaction-debug']);
+    assert.deepEqual(preview.coding.skills, []);
     assert.equal(preview.daily.count, 0);
     // Runtime indexes still include them.
     assert.match(preview.coding.executionPrompt, /everywhere/);

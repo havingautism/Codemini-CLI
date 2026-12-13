@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { ContextPanel } from "./ModelIdentityBadge.jsx";
 import { useApp } from "@/context/app-context.jsx";
 import { getContextUsage, getMessageModelIdentity, getModelLogo } from "@/lib/message-model-identity.js";
@@ -194,8 +193,6 @@ function CurrentContext() {
 }
 
 export function UsageBadge({ usage, sdkProvider, model, compact = false, className = "" }) {
-  const [pinned, setPinned] = useState(false);
-  const [hovered, setHovered] = useState(false);
   const summary = getUsageSummary(usage);
   if (compact) {
     const identity = getMessageModelIdentity({ sdkProvider, model });
@@ -224,21 +221,16 @@ export function UsageBadge({ usage, sdkProvider, model, compact = false, classNa
     );
     const panelClass = "w-fit max-w-[calc(100vw-2rem)] max-h-[min(75dvh,var(--radix-popper-available-height))] overflow-y-auto p-3 text-left font-normal text-pretty";
     return (
-      <Popover open={pinned} onOpenChange={(next) => { setHovered(false); setPinned(next); }}>
-        <Tooltip open={!pinned && hovered} onOpenChange={setHovered}>
-          <TooltipTrigger asChild>
-            <PopoverTrigger asChild>
-              <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1 text-[11px] text-(--text-muted) hover:text-(--text-primary)">
-                {logo && <img src={logo} alt="" className="size-[13px]" />}
-                {tokens ? `${formatUsageNumber(tokens.total)} ${t("usageTokens")}` : t("modelPanelTitle")}
-                {tokens?.cacheHitRate != null && (
-                  <span>· {t("usageCache")} {formatCacheRate(tokens.cacheHitRate)}</span>
-                )}
-              </button>
-            </PopoverTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" className={panelClass}>{panel}</TooltipContent>
-        </Tooltip>
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1 text-[11px] text-(--text-muted) hover:text-(--text-primary)">
+            {logo && <img src={logo} alt="" className="size-[13px]" />}
+            {tokens ? `${formatUsageNumber(tokens.total)} ${t("usageTokens")}` : t("modelPanelTitle")}
+            {tokens?.cacheHitRate != null && (
+              <span>· {t("usageCache")} {formatCacheRate(tokens.cacheHitRate)}</span>
+            )}
+          </button>
+        </PopoverTrigger>
         <PopoverContent aria-label={t("usagePanelTitle")} side="bottom" align="end" className={panelClass}>
           {panel}
         </PopoverContent>
