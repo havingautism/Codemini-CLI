@@ -5,6 +5,7 @@ import {
   buildTrajectory,
   filterTrajectoryEvents,
   formatTrajectoryDuration,
+  formatTrajectoryTime,
   formatTrajectoryExportStamp,
   formatTrajectoryRowPreview,
   formatTrajectoryUsage,
@@ -13,6 +14,24 @@ import {
   truncateTrajectoryText,
 } from "../codemini-web/client/src/lib/session-trajectory.js";
 import { buildRenderGroups } from "../codemini-web/client/src/lib/message-render-groups.js";
+
+test("trajectory details localize timestamps and collapse ranges within a second", () => {
+  const start = "2026-12-08T18:42:24.204";
+  for (const [locale, tag] of [["zh", "zh-CN"], ["en", "en-US"]]) {
+    const single = new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(start));
+    const short = formatTrajectoryTime(start, "2026-12-08T18:42:24.208", locale);
+    assert.equal(short.split(" · ")[0], single);
+    assert.match(short, locale === "zh" ? / · 4\s*毫秒$/ : / · 4\s*ms$/);
+    assert.equal(formatTrajectoryTime(null, start, locale), single);
+    assert.equal(formatTrajectoryTime(start, "invalid", locale), single);
+    const range = formatTrajectoryTime(start, "2026-12-08T18:43:25", locale);
+    assert.match(range, / · 60\.796/);
+    assert.equal(range.match(/2026/g)?.length, 1);
+    assert.match(range, /42:24.*43:25/);
+  }
+  assert.equal(formatTrajectoryTime(null, null, "zh"), "");
+  assert.equal(formatTrajectoryTime(null, null, "en", 4), "4 ms");
+});
 
 test("empty messages yield empty events and zero metrics", () => {
   const result = buildTrajectory({

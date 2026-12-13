@@ -134,6 +134,30 @@ export function formatTrajectoryRowPreview(event) {
   return oneLinePreview(event.body || event.input || "", 160);
 }
 
+export function formatTrajectoryTime(startedAt, endedAt, locale, durationMs) {
+  const start = toMs(startedAt);
+  const end = toMs(endedAt);
+  const tag = locale === "zh" ? "zh-CN" : "en-US";
+  const hasRange = start != null && end != null && end > start;
+  const parts = [];
+  if (start != null || end != null) {
+    const formatter = new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeStyle: "medium" });
+    parts.push(hasRange
+      ? formatter.formatRange(start, end)
+      : formatter.format(start ?? end));
+  }
+  const elapsed = hasRange ? end - start : durationMs;
+  if (Number.isFinite(elapsed) && elapsed > 0) {
+    const seconds = elapsed >= 1000;
+    parts.push(new Intl.NumberFormat(tag, {
+      style: "unit",
+      unit: seconds ? "second" : "millisecond",
+      maximumFractionDigits: 3,
+    }).format(seconds ? elapsed / 1000 : elapsed));
+  }
+  return parts.join(" · ");
+}
+
 export function formatTrajectoryDuration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   const totalSec = Math.round(ms / 1000);

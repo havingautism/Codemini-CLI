@@ -407,7 +407,7 @@ function SoulChoiceCard({
   onDelete,
 }) {
   return (
-    <div className={cn("flex shrink-0 items-center rounded-lg", selected ? "bg-(--bg-active)" : "hover:bg-(--bg-hover)")}>
+    <div className={cn("flex shrink-0 items-center rounded-(--radius-control)", selected ? "bg-(--bg-active)" : "hover:bg-(--bg-hover)")}>
       <div role="button" tabIndex={0} onClick={() => onSelect(soul)}
         aria-pressed={selected} title={soul.name}
         onKeyDown={event => {
@@ -416,7 +416,7 @@ function SoulChoiceCard({
             onSelect(soul);
           }
         }}
-        className="flex min-w-0 max-w-[180px] flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-2.5 text-[14px]">
+        className="flex min-w-0 max-w-[180px] flex-1 cursor-pointer items-center gap-2 rounded-[inherit] px-2 py-2.5 text-[14px]">
         {soul.active ? <CheckCircle size={15} className="shrink-0" /> : <MaskHappy size={15} className="shrink-0 text-(--text-muted)" />}
         <span className="truncate">{soul.name}</span>
       </div>

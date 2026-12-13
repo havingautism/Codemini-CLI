@@ -3564,11 +3564,6 @@ samp {
   box-shadow: none;
 }
 
-:root:not([data-theme="dark"]) .settings-segmented-item {
-  border-radius: 8px;
-  box-shadow: none !important;
-}
-
 :root:not([data-theme="dark"]) .settings-segmented-item:hover {
   background: var(--bg-hover);
 }
