@@ -552,7 +552,7 @@ export function applyCrewParentToolPolicy(allowedTools, { crewActive = false } =
   return names;
 }
 
-export function buildExecutionModePromptBlock(executionMode, platform = process.platform, shell = '', config = {}) {
+export function buildExecutionModePromptBlock(executionMode, platform = process.platform, shell = '', config = {}, { canAskUser = true } = {}) {
   const commandToolName = shellToolName({ platform, shell });
   if (normalizeExecutionMode(executionMode) === 'code') {
     return [
@@ -576,7 +576,9 @@ export function buildExecutionModePromptBlock(executionMode, platform = process.
       '- fork_task: shared identity/model and full conversation prefix. Send only a task and short name; call several together for concurrency. Same worktree: use read-only work or disjoint files. Branches cannot fork or ask the user questions.',
       '',
       'User input workflow:',
-      '- Inspect first. Use request_user_input with a structured form for 1-3 material choices; use safe reversible defaults for incidental details.',
+      canAskUser
+        ? '- Inspect first. Use request_user_input with a structured form for 1-3 material choices. Use safe reversible defaults for incidental details.'
+        : '- Inspect first. Ask about material choices in your reply. Use safe reversible defaults for incidental details.',
       '- Create a design document only for unresolved material decisions or tradeoffs involving architecture, public contracts, migration, security, cost, or broad scope. Confirm those choices before implementation unless already authorized. Skip design docs for routine fixes.',
       '',
       BROWSER_CODING_PROMPT,
@@ -4852,6 +4854,7 @@ async function askModelInSession({
       executionShellContext.commandPlatform,
       executionShellContext.shell,
       config,
+      { canAskUser: typeof requestUserInput === 'function' && (!Array.isArray(allowedTools) || allowedTools.includes('request_user_input')) },
     );
   const crewWorkers = crewState
     ? listCrewWorkersFromState(await readCrewStateFile(workspaceRoot))

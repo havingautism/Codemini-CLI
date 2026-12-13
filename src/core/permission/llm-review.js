@@ -11,6 +11,7 @@ import { parsePatchText } from '../patch-parser.js';
 import { redactReviewText } from './privacy.js';
 
 const LLM_REVIEW_ACTIONS = new Set(['shell', 'edit', 'delete', 'webfetch']);
+const MAX_REVIEW_REQUEST_CHARS = 12000;
 
 export function shouldLlmReviewAsk({
   approvalMode,
@@ -70,6 +71,13 @@ export async function reviewAskWithLlm({
   signal,
 } = {}) {
   signal?.throwIfAborted();
+  // A trailing (or intervening) constraint can reverse the requested action.
+  // Never approve on partial evidence. Oversize requests use the same fallback
+  // as an unavailable reviewer, including denial in headless sessions.
+  const request = userRequest ? redactReviewText(userRequest) : '';
+  if (request.length > MAX_REVIEW_REQUEST_CHARS) {
+    return { evaluation: failed('request_too_large'), autoApproved: false, risk: '', command: '' };
+  }
   let operation;
   try {
     operation = describeReviewedOperation(toolName, args, action);
@@ -94,7 +102,7 @@ export async function reviewAskWithLlm({
       config,
       workspaceRoot,
       capability: capability || operation.capability,
-      ...(userRequest && { userRequest: redactReviewText(userRequest).slice(0, 1600) }),
+      ...(request && { userRequest: request }),
       ...(action === 'delete' && deleteTarget ? { deleteTarget } : {}),
       signal: reviewSignal,
     })]);

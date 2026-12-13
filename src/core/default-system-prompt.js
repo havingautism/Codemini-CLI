@@ -19,22 +19,19 @@ function resolvePromptCwd(options = {}) {
   }
 }
 
-function getToolCallConventionsBlock(config = {}, cwd = process.cwd(), platform = process.platform) {
-  const shellContext = resolveShellContext(config, { cwd, platform });
-  const isWin = shellContext.commandPlatform === 'win32';
-  const toolPath = (...segments) => JSON.stringify((platform === 'win32' ? path.win32 : path.posix).join(cwd, ...segments));
-  const authServicePath = toolPath('src', 'auth', 'service.ts');
+// Keep the workspace path in <environment> only, after the shared prefix.
+export function getToolCallConventionsBlock(commandPlatform) {
   const lines = [
     '# Tool calls',
-    'Tool arguments must be valid JSON; escape newlines inside string values. Prefer absolute paths.',
-    'Tool: search_code({"query":"auth flow","path":"src","max_results":3})',
-    `Tool: read({"file_path":${authServicePath}})`,
-    `Tool: edit({"file_path":${authServicePath},"old_string":"loginUser","new_string":"signInUser"})`,
-    `Tool: write({"file_path":${toolPath('notes.txt')},"content":"todo\\n"})`,
-    'Use skill({"query":"workflow"}) for skill discovery instead of scanning skill directories.',
-    'Tool: tasks({"tasks":[{"content":"Inspect relevant code","status":"in_progress"},{"content":"Run focused verification","status":"pending"}]})',
+    'Use valid JSON. Escape newlines. Prefer absolute paths.',
+    'Tool: search_code({"query":"login","path":"src"})',
+    'Tool: read({"file_path":"src/auth.ts"})',
+    'Tool: edit({"file_path":"src/auth.ts","old_string":"login","new_string":"signIn"})',
+    'Tool: write({"file_path":"notes.txt","content":"todo\\n"})',
+    'Discover skills via skill({"query":"workflow"}), never directory scans.',
+    'Tool: tasks({"tasks":[{"content":"Check tests","status":"in_progress"}]})',
   ];
-  if (isWin) {
+  if (commandPlatform === 'win32') {
     lines.push('Tool: apply_patch({"patch_text":"*** Begin Patch\\n*** Add File: notes.txt\\n+todo\\n*** End Patch"})');
   }
   return lines.join('\n');
@@ -137,7 +134,7 @@ export async function buildDefaultSystemPrompt(config = {}, options = {}) {
     getNaturalWritingBlock(),
     getWebToolGuidance(config),
     platformGuide,
-    getToolCallConventionsBlock(config, cwd, platform),
+    getToolCallConventionsBlock(shellContext.commandPlatform),
     getSandboxRuleBlock(config, cwd, platform),
     await getEnvBlock(cwd, config, shellContext),
     ...normalizePromptBlocks(options.extraPrompts)

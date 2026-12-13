@@ -19,10 +19,11 @@ const MODE_SENT_CEILINGS = {
   'win32-os:crew': 4550,
 };
 
-test('model-facing tool tokens stay within the trimmed ceilings', () => {
-  const report = measureAll();
+test('model-facing tool tokens stay within the trimmed ceilings', async () => {
+  const report = await measureAll();
   assert.equal(report.tokenizer, 'o200k_base');
   for (const mode of report.modes) {
+    assert.ok(mode.promptBlocks.toolExamples > 0, mode.id);
     const ceiling = MODE_SENT_CEILINGS[mode.id];
     assert.ok(ceiling, `missing ceiling for ${mode.id}`);
     assert.ok(

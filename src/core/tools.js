@@ -3749,10 +3749,7 @@ export function getBuiltinTools({
   const unixReadParameters = {
     type: "object",
     properties: {
-      file_path: {
-        type: "string",
-        description: "Path to the UTF-8 text file to read.",
-      },
+      file_path: { type: "string" },
       offset: {
         type: "integer",
         minimum: 1,
@@ -3770,7 +3767,7 @@ export function getBuiltinTools({
   const unixEditParameters = {
     type: "object",
     properties: {
-      file_path: { type: "string", description: "Path to the UTF-8 text file to edit." },
+      file_path: { type: "string" },
       old_string: { type: "string", description: "Exact non-empty text to replace." },
       new_string: { type: "string", description: "Replacement text. Empty deletes the match." },
       replace_all: { type: "boolean", description: "Replace every match. Default false." },
@@ -3781,9 +3778,9 @@ export function getBuiltinTools({
   const unixWriteParameters = {
     type: "object",
     properties: {
-      file_path: { type: "string", description: "Path to create or fully replace." },
+      file_path: { type: "string" },
       ...sandboxEscalationProperties,
-      content: { type: "string", description: "Full UTF-8 text content to write." },
+      content: { type: "string" },
     },
     required: ["file_path", "content"],
   };
@@ -4110,7 +4107,7 @@ export function getBuiltinTools({
       type: "function",
       function: {
         name: "read",
-        description: "Read UTF-8 text or an image, or list a directory. Prefer one sufficient read; use search_code to locate unknown code. Up to 2000 lines or 50 KiB, then continue with offset. Line-number prefixes are not file content.",
+        description: "Read UTF-8 text, images or directory listings. Continue after 2000 lines or 50 KiB with offset. Exclude displayed line numbers when editing.",
         parameters: unixReadParameters,
       },
     },
@@ -4119,7 +4116,7 @@ export function getBuiltinTools({
       function: {
         name: "search_code",
         description:
-          "Locate text, symbols, files, or AST patterns. Read surrounding code at the hits. Read known files directly.",
+          "Find text, symbols, files or AST patterns. Use read directly for known files.",
         parameters: {
           type: "object",
           properties: {
@@ -4138,7 +4135,7 @@ export function getBuiltinTools({
             },
             language: {
               type: "string",
-              description: "Optional, such as js, ts, py, or go.",
+              description: "E.g. js, ts, py, go.",
             },
             max_results: {
               type: "number",
@@ -4165,7 +4162,7 @@ export function getBuiltinTools({
       type: "function",
       function: {
         name: "write",
-        description: "Create or fully replace a UTF-8 file; content last. Read existing files before replacement. Prefer edit for partial changes.",
+        description: "Create or fully replace a UTF-8 file. Read before replacing. Send content last.",
         parameters: unixWriteParameters,
       },
     },
@@ -5278,18 +5275,17 @@ export function getBuiltinTools({
 
   function makeReadNext(result) {
     if (!result?.path) return "";
-    if (result.ast_target)
-      return `read({ast_target:${JSON.stringify(result.ast_target)}})`;
-    if (
-      Number.isFinite(Number(result.start_line)) &&
-      Number.isFinite(Number(result.end_line))
-    ) {
-      return `read({path:"${result.path}", start_line:${result.start_line}, end_line:${result.end_line}})`;
+    const args = { file_path: result.path };
+    const start = Number(result.start_line);
+    const end = Number(result.end_line);
+    if (Number.isInteger(start) && start > 0 && Number.isInteger(end) && end >= start) {
+      args.offset = start;
+      args.limit = Math.min(2000, end - start + 1);
+    } else if (Number.isInteger(result.line)) {
+      args.offset = Math.max(1, result.line - 40);
+      args.limit = 160;
     }
-    if (Number.isFinite(Number(result.line))) {
-      return `read({path:"${result.path}", offset:${Math.max(1, result.line - 40)}, limit:160})`;
-    }
-    return `read({path:"${result.path}"})`;
+    return `read(${JSON.stringify(args)})`;
   }
 
   function scoreSearchCodeResult(result, query) {
@@ -5325,7 +5321,7 @@ export function getBuiltinTools({
       seen.add(key);
       const scored = { ...result };
       scored.score = scoreSearchCodeResult(scored, query);
-      scored.next = scored.next || makeReadNext(scored);
+      scored.next = makeReadNext(scored);
       deduped.push(scored);
     }
     deduped.sort(
@@ -5352,7 +5348,6 @@ export function getBuiltinTools({
           preview: includePreview
             ? `exports=[${(match.exports || []).join(", ")}] functions=[${(match.functions || []).join(", ")}] classes=[${(match.classes || []).join(", ")}]`
             : undefined,
-          next: match.file ? `read({path:"${match.file}"})` : undefined,
         });
       }
       for (const symbol of symbols) {
@@ -5370,12 +5365,6 @@ export function getBuiltinTools({
           preview: includePreview
             ? symbol.signature || symbol.name || ""
             : undefined,
-          next:
-            match.file && symbol.range
-              ? `read({path:"${match.file}", start_line:${symbol.range.start_line}, end_line:${symbol.range.end_line}})`
-              : match.file
-                ? `read({path:"${match.file}"})`
-                : undefined,
         });
         if (out.length >= maxResults) return out;
       }
@@ -5395,9 +5384,6 @@ export function getBuiltinTools({
         engine: grepResult.engine || "ripgrep",
         score: 0,
         preview: includePreview ? match.preview : undefined,
-        next: match.path
-          ? `read({path:"${match.path}", offset:${Math.max(1, match.line - 40)}, limit:160})`
-          : undefined,
       }));
   }
 
@@ -5422,9 +5408,6 @@ export function getBuiltinTools({
           score: 0,
           preview: includePreview ? match.text : undefined,
           ast_target: target,
-          next: target.path
-            ? `read({ast_target:${JSON.stringify(target)}})`
-            : undefined,
         };
       });
   }
@@ -5438,7 +5421,6 @@ export function getBuiltinTools({
         engine: globResult.engine || "glob",
         score: 0,
         preview: match,
-        next: `read({path:"${match}"})`,
       }));
   }
 

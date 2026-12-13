@@ -507,6 +507,12 @@ test('Linux grep/glob use the DSH search contract', async () => {
     const grep = await bundle.handlers.grep({ pattern: 'Needle', include: '*.{ts,txt}' });
     assert.equal(grep.engine, 'ripgrep');
     assert.equal(grep.matches.length, 2);
+    const search = await bundle.handlers.search_code({ query: 'Needle', mode: 'text' });
+    const match = search.results.find((item) => item.path.endsWith('sample.ts'));
+    const args = JSON.parse(match.next.match(/^read\((.+)\)$/)[1]);
+    assert.deepEqual(args, { file_path: match.path, offset: 1, limit: 160 });
+    const read = await bundle.handlers.read(args);
+    assert.match(read.lines[0].text, /Needle/);
     await assert.rejects(
       bundle.handlers.grep({ pattern: 'Needle', include: '*.ts,*.txt' }),
       /one positive glob pattern/,

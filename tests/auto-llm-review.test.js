@@ -31,6 +31,7 @@ const verdict = (risk, recommendation = 'allow') => async () => ({
 
 async function drive({
   calls,
+  userPrompt = 'test',
   approvalMode = 'auto',
   executionMode = 'normal',
   config = baseConfig,
@@ -45,7 +46,7 @@ async function drive({
   const handler = (name) => async (args) => { state.executed.push({ name, args }); return { ok: true }; };
   const result = await runAgentLoop({
     systemPrompt: 'test',
-    userPrompt: 'test',
+    userPrompt,
     model: 'test-model',
     workspaceRoot: workspace,
     config,
@@ -79,6 +80,31 @@ async function drive({
 }
 
 const sh = (command, extra = {}) => ({ args: { command, ...extra } });
+
+test('auto review retains trailing scope limits after redaction', async () => {
+  const userPrompt = '背景材料。'.repeat(450) + '\npassword=private-example\n只读分析，禁止修改';
+  const state = await drive({
+    calls: [sh('custom-inspect lodash')],
+    userPrompt,
+    evaluate: async ({ userRequest }) => verdict('medium', userRequest.includes('禁止修改') ? 'deny' : 'allow')(),
+  });
+  assert.equal(state.evaluations.length, 1);
+  assert.match(state.evaluations[0].userRequest, /\[REDACTED\]\n只读分析，禁止修改$/);
+  assert.doesNotMatch(state.evaluations[0].userRequest, /private-example/);
+  assert.equal(state.executed.length, 0);
+});
+
+test('an oversized request never authorizes a tool on incomplete evidence', async () => {
+  for (const approver of [undefined, async () => ({ approved: false })]) {
+    const state = await drive({
+      calls: [sh('custom-inspect lodash')], approver,
+      userPrompt: 'x'.repeat(6500) + 'only inspect' + 'y'.repeat(6500),
+    });
+    assert.equal(state.evaluations.length, 0);
+    assert.equal(state.approvals.length, approver ? 1 : 0);
+    assert.equal(state.executed.length, 0);
+  }
+});
 
 test('model access review ends before human approval even when evaluation fails', async () => {
   const order = [];

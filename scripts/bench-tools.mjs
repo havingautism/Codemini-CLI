@@ -155,7 +155,7 @@ export async function runLive(factory = getBuiltinTools) {
   let result;
   let failure;
   try {
-    result = await runAgentLoop({ workspaceRoot: project.root, systemPrompt: buildDefaultSystemPrompt(config, { workspaceRoot: project.root, platform }),
+    result = await runAgentLoop({ workspaceRoot: project.root, systemPrompt: await buildDefaultSystemPrompt(config, { workspaceRoot: project.root, platform }),
       userPrompt: taskPrompt, model: saved.model.name, config, maxSteps: 16, signal: timer,
       approvalMode: 'full_access', skipAnalysisNudge: true, toolDefinitions: bundle.definitions,
       toolHandlers: bundle.handlers, toolFormatters: bundle.formatters, deferredDefinitions: bundle.deferredDefinitions,

@@ -160,10 +160,10 @@ export function createMemoryAccess(store, { principal, defaultScopes = [] } = {}
   const resolveScopes = (scopes) => (Array.isArray(scopes) && scopes.length ? scopes : defaultScopes);
 
   /** BM25 over FTS5. Authorization filters inside the ranked query, before LIMIT. */
-  function search(query, { k = 5, purpose = 'retrieval', layers = ['L0', 'L1'], scopes, includeCandidates = false } = {}) {
+  function search(query, { k = 5, purpose = 'retrieval', layers = ['L0', 'L1'], scopes, includeCandidates = false, turn = false } = {}) {
     if (!PURPOSES.includes(purpose)) throw new Error(`unknown purpose: ${purpose}`);
     const limit = Math.max(1, Math.min(50, Number(k) || 5));
-    const match = toFtsQuery(query);
+    const match = toFtsQuery(query, { turn });
     if (!match) return [];
     return freshRead(store, () => {
       const cte = authorizedCte({ layers, includeCandidates, scopes: resolveScopes(scopes) });

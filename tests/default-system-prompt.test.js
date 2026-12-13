@@ -23,6 +23,13 @@ test('buildDefaultSystemPrompt uses workspaceRoot instead of process.cwd()', asy
   );
 });
 
+test('tool examples keep the prefix identical across workspaces', async () => {
+  const prefix = async (workspaceRoot) => (await buildDefaultSystemPrompt(
+    { sandbox: { enabled: false } }, { workspaceRoot, platform: 'win32' },
+  )).split('<environment>')[0];
+  assert.equal(await prefix('/work/first'), await prefix('/work/second'));
+});
+
 test('Markdown image guidance lives in the daily mode block, not the shared base', async () => {
   const base = await buildDefaultSystemPrompt({}, { workspaceRoot: FAKE_ROOT });
   assert.doesNotMatch(base, /This UI renders Markdown images/);
