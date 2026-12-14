@@ -1791,9 +1791,13 @@ export function InputBar({
   const secondaryTools = (
     <>
       <ReasoningQuickControl
+        key={sessionId}
+        sessionId={sessionId}
         enabled={reasoningEnabled}
         auto={reasoningAuto}
         effort={reasoningEffort}
+        modelProfilesEnabled={rs.modelProfilesEnabled === true}
+        reasoningByPurpose={rs.reasoningByPurpose}
         disabled={inputLocked}
       />
       {sandboxUiEnabled || approvalUiEnabled ? (

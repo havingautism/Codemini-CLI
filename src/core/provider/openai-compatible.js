@@ -9,6 +9,7 @@ import { stringifyGatewayJson } from './json-body.js';
 import { iterateSseJsonEvents } from '../sse.js';
 import { normalizeModelUsage } from '../model-usage.js';
 import { gatewaySessionHeaders } from './gateway-session-headers.js';
+import { VERSION } from '../version.js';
 
 function extractTextContent(content) {
   if (typeof content === 'string') return content;
@@ -50,6 +51,7 @@ function emptyToolCall(index) {
 function createHeaders(apiKey) {
   return {
     'content-type': 'application/json',
+    'user-agent': `codemini/${VERSION}`,
     authorization: `Bearer ${apiKey}`
   };
 }

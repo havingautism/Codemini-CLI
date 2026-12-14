@@ -158,7 +158,7 @@ When the sandbox is enabled, Codemini runs commands on the host under OS confine
 - Windows sandboxed commands use a system-wide PowerShell 7 installation when available, and Windows PowerShell otherwise.
 - macOS and Linux keep the configured host shell.
 - Network access is denied unless `sandbox.network` is `allow-all` or a command is approved with network access.
-- The host project is the writable workspace in `workspace-write` mode. Two global app dirs stay writable too — `sessions` (transcripts, tool results) and `web-ui-uploads` (attachments) — under `%APPDATA%\codemini-global` on Windows, `~/Library/Preferences/codemini-global` on macOS, and `$XDG_CONFIG_HOME/codemini-global` (default `~/.config`) on Linux. Config, skills and memory stay read-only.
+- In `workspace-write` mode, the host project and the current session's existing tool-artifact directory are writable. The current session's uploaded files are read-only. No shared app-data directory is granted write access.
 - Windows sandbox setup uses `npx @anthropic-ai/sandbox-runtime windows-install`. When the configured sandbox is unavailable, shell commands are blocked.
 
 When the sandbox is explicitly disabled:
@@ -382,7 +382,7 @@ codemini run --pipeline "运行测试、修复失败并总结结果"
 - Windows 沙箱命令优先使用系统级安装的 PowerShell 7，其余情况使用系统自带的 Windows PowerShell。
 - macOS 与 Linux 沿用配置的宿主 shell。
 - 默认拒绝出网。只有 `sandbox.network` 设为 `allow-all`，或单条命令获批网络访问时才放行。
-- `workspace-write` 模式下，宿主项目目录是可写工作区。另外两个全局目录也可写——`sessions`（会话记录、工具结果）和 `web-ui-uploads`（附件）——位置分别是 Windows 的 `%APPDATA%\codemini-global`、macOS 的 `~/Library/Preferences/codemini-global`、Linux 的 `$XDG_CONFIG_HOME/codemini-global`（默认 `~/.config`）。配置、技能和记忆目录保持只读。
+- `workspace-write` 模式下，宿主项目和当前会话已有的工具产物目录可写，当前会话的上传附件只读。不再给共享应用数据目录授予写权限。
 - Windows 可通过 `npx @anthropic-ai/sandbox-runtime windows-install` 安装沙箱。配置的沙箱不可用时，Shell 命令会被拦截。
 
 明确关闭沙箱后：

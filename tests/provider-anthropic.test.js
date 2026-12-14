@@ -6,6 +6,7 @@ import {
   createChatCompletionStream,
 } from '../src/core/provider/anthropic.js';
 import { createToolRuntime } from '../src/core/tool-runtime.js';
+import { VERSION } from '../src/core/version.js';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 
 test('Anthropic DeepSeek completion explicitly disables thinking when requested', async (t) => {
@@ -15,6 +16,7 @@ test('Anthropic DeepSeek completion explicitly disables thinking when requested'
   });
   let requestBody = null;
   globalThis.fetch = async (_url, options = {}) => {
+    assert.equal(new Headers(options.headers).get('user-agent'), `codemini/${VERSION}`);
     requestBody = JSON.parse(options.body);
     return new Response(JSON.stringify({
       content: [{ type: 'text', text: '🧪 Plan 工具注释测试' }],
@@ -152,10 +154,13 @@ test('Anthropic stream marks tool arguments complete after block and message com
     'data: {"type":"message_stop"}',
     '',
   ].join('\n');
-  globalThis.fetch = async () => new Response(streamBody, {
-    status: 200,
-    headers: { 'content-type': 'text/event-stream' },
-  });
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(new Headers(options.headers).get('user-agent'), `codemini/${VERSION}`);
+    return new Response(streamBody, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  };
 
   const result = await createChatCompletionStream({
     baseUrl: 'https://example.invalid',
@@ -351,6 +356,8 @@ test('Claude retries a rejected thinking binding without rewriting conversation 
   });
   assert.equal(result.text, 'Recovered.');
   assert.deepEqual(requests[1].body.messages, requests[0].body.messages);
+  assert.deepEqual(requests.map(({ headers }) => new Headers(headers).get('user-agent')),
+    [`codemini/${VERSION}`, `codemini/${VERSION}`]);
   assert.equal(requests[0].headers['anthropic-beta'], undefined);
   assert.equal(requests[1].headers['anthropic-beta'], 'thinking-binding-controls-2026-08-01');
   assert.equal(requests[1].body.thinking.block_binding.prefix_mismatch_behavior, 'drop_block');

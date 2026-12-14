@@ -158,3 +158,43 @@ test('settings show new limits and security status with matching defaults and ra
     assert.equal(review.visibleWhen({ getValue: (path) => path === 'jev.enabled' }), true);
   }
 });
+
+test('model profiles use their dedicated whole-document settings writer', () => {
+  for (const key of ['model_profiles', 'model_profiles.enabled', 'model_profiles.assignments.main', 'model_profiles.profiles.0.model']) {
+    assert.equal(isWebConfigReadOnly(key), true, key);
+    assert.throws(() => assertWebConfigWritable(key), undefined, key);
+  }
+  assert.doesNotThrow(() => assertWebConfigWritable('model.name'));
+});
+
+test('the connection settings tab is labeled as the provider, not the request protocol', async () => {
+  const [{ SETTINGS_TABS }, { zh }, { en }] = await Promise.all([
+    import('../codemini-web/client/src/lib/settings-options.js'),
+    import('../codemini-web/client/i18n/zh.js'),
+    import('../codemini-web/client/i18n/en.js'),
+  ]);
+  const tab = SETTINGS_TABS.find(({ id }) => id === 'connection');
+  assert.equal(tab?.labelKey, 'modelProviderTab');
+  assert.equal(zh[tab.labelKey], '供应商');
+  assert.equal(en[tab.labelKey], 'Providers');
+  assert.equal(zh.providerProtocol, 'API 协议');
+  assert.notEqual(zh.modelProviderManage, zh.modelProviderActive);
+});
+
+test('short profile reasoning labels still distinguish omitting a parameter from sending off', async () => {
+  const [{ zh }, { en }] = await Promise.all([
+    import('../codemini-web/client/i18n/zh.js'),
+    import('../codemini-web/client/i18n/en.js'),
+  ]);
+  assert.deepEqual(
+    [zh.profileReasoningDefault, zh.profileReasoningExplicit, zh.profileReasoningOff],
+    ['自动', '手动', '关闭'],
+  );
+  assert.deepEqual(
+    [en.profileReasoningDefault, en.profileReasoningExplicit, en.profileReasoningOff],
+    ['Auto', 'Manual', 'Off'],
+  );
+  assert.match(zh.profileReasoningHelp, /自动不传思考参数.*关闭需网关支持/);
+  assert.equal(zh.modelProfilePurpose_background, zh.reasoningPurposeBackground);
+  assert.equal(zh.modelProfilePurpose_review, zh.autoMode);
+});

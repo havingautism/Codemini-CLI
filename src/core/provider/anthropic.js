@@ -5,6 +5,7 @@ import { isCompletionTruncated } from './completion-status.js';
 import { stringifyGatewayJson } from './json-body.js';
 import { iterateSseJsonEvents } from '../sse.js';
 import { gatewaySessionHeaders } from './gateway-session-headers.js';
+import { VERSION } from '../version.js';
 
 function extractTextContent(content) {
   if (typeof content === 'string') return content;
@@ -356,6 +357,7 @@ function extractAssistantResult(data, messages) {
 function createHeaders(apiKey) {
   return {
     'content-type': 'application/json',
+    'user-agent': `codemini/${VERSION}`,
     'x-api-key': apiKey,
     'anthropic-version': '2023-06-01'
   };

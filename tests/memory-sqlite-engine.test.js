@@ -50,7 +50,7 @@ async function setup(t, { extractor, reviewer } = {}) {
   const opened = [store];
   t.after(async () => {
     for (const item of opened) { try { item.db.close(); } catch { /* closed */ } }
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
   const reopen = () => {
     const other = openMemoryDatabase(file, { now });

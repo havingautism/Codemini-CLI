@@ -8,7 +8,7 @@ export function buildSettingsFields() {
       path: "sdk.provider",
       control: "providerCards",
       optionsKey: "provider",
-      label: t("provider"),
+      label: t("providerProtocol"),
       help: t("providerHelp"),
     },
     {

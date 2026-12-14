@@ -42,6 +42,18 @@ export function skillPackageGroupKey(skill = {}) {
   return sourceKey;
 }
 
+export function buildSkillBatchMetadata(skill, patch = {}) {
+  const metadata = {};
+  const builtin = skill?.scope === "builtin";
+  if (Array.isArray(patch.contexts)) metadata.contexts = patch.contexts;
+  if (typeof patch.enabled === "boolean" && !builtin) metadata.enabled = patch.enabled;
+  if (["always", "agent_requested", "manual"].includes(patch.mode) && !skillRoutingAuthorLocked(skill)) {
+    metadata.mode = patch.mode;
+    if (!builtin) metadata.disableModelInvocation = patch.mode === "manual";
+  }
+  return metadata;
+}
+
 /**
  * Source family used to badge a skill group:
  * - "npx": installed through the npx/npm skills CLI

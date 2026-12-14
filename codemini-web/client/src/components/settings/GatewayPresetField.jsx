@@ -5,6 +5,7 @@ import gatewayLogoSheet from "@/assets/gateway-provider-logos.png";
 import GlideMenu from "@/components/beautiful-ui/GlideMenu.jsx";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { t } from "../../../i18n/index.js";
 import catalog from "../../../../shared/gateway-provider-catalog.json";
 
@@ -46,6 +47,31 @@ function PopoverSearchBar({ value, onValueChange, label, placeholder }) {
           <X size={12} aria-hidden="true" />
         </button>
       )}
+    </div>
+  );
+}
+
+// Show the active connection separately from the models and profiles that use it.
+export function ModelProviderSummary({ preset, baseUrl, protocol, disabled, onManage, title }) {
+  let host = "";
+  try {
+    const parsed = new URL(baseUrl);
+    if (["http:", "https:"].includes(parsed.protocol)) host = parsed.host;
+  } catch { /* The connection form owns validation. */ }
+  const name = preset?.name || (host ? t("gatewayPresetCustom") : t("modelProviderNotConfigured"));
+  const protocolLabel = protocol === "anthropic" ? t("providerAnthropic")
+    : protocol === "openai-compatible" ? t("providerOpenaiCompatible") : "";
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-(--border-default) bg-(--bg-subtle) p-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <GatewayLogo index={preset?.logoIndex} custom={!preset} fallbackLabel={name} />
+        <div className="min-w-0">
+          <div className="text-xs text-(--text-muted)">{title || t("modelProviderActive")}</div>
+          <div className="break-words text-[13px] font-medium text-(--text-primary)">{name}</div>
+          {(protocolLabel || host) && <div className="break-all text-xs text-(--text-muted)">{[protocolLabel, host].filter(Boolean).join(" · ")}</div>}
+        </div>
+      </div>
+      <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={onManage}>{t("modelProviderManage")}</Button>
     </div>
   );
 }

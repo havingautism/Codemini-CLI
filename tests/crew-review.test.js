@@ -780,6 +780,8 @@ test('identical failed reviews stop the loop and allow a redirected resume', asy
     await sealWorkerNotes(dir);
     await runtime.submitMessage({ text: 'REVIEW_ONCE' });
     await waitForWorkerField(dir, 'alisa', (item) => item.reviewRound === 1);
+    // The verdict is persisted before the first reviewer's completion wake.
+    await runtime.waitForCrewIdle();
     await runtime.submitMessage({ text: 'REVIEW_AGAIN' });
     const worker = await waitForWorkerField(dir, 'alisa', (item) => item.reviewLoopStopped === true);
 

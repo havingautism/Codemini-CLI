@@ -1,3 +1,4 @@
+import { resolveProfileConfig } from '../core/model-profiles.js';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { parseArgs } from 'node:util';
@@ -158,7 +159,7 @@ export async function handleChat(args) {
       const result = await runOpenCodeTui({
         runtime,
         sessionId: session.id,
-        model: selectedModel || config.model.name,
+        model: selectedModel || resolveProfileConfig(config).model.name,
         safeMode: config.policy?.safe_mode !== false,
         language: config.ui?.language || 'zh',
         version: VERSION,

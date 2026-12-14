@@ -42,6 +42,10 @@ import { StringListField } from "@/components/settings/StringListField.jsx";
 import { SettingsField } from "@/components/settings/SettingsField.jsx";
 import { WindowsSandboxSetup } from "@/components/settings/WindowsSandboxSetup.jsx";
 import { SettingsExternalPaths } from "@/components/settings/SettingsExternalPaths.jsx";
+import { SettingsProfileConnections } from "@/components/settings/SettingsProfileConnections.jsx";
+import { changesActiveProfileDestination, prepareModelProfileDraft } from "@/lib/model-profile-draft.js";
+import { SettingsModelProfiles } from "@/components/settings/SettingsModelProfiles.jsx";
+import { validateModelProfileSettings } from "@core/model-profiles.js";
 import { SettingsSection } from "@/components/settings/SettingsSection.jsx";
 import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmentedControl.jsx";
 import { SettingsChoiceList } from "@/components/settings/SettingsChoiceList.jsx";
@@ -50,7 +54,7 @@ import { SettingsPercentField } from "@/components/settings/SettingsPercentField
 import { SettingsStorage } from "@/components/settings/SettingsStorage.jsx";
 import { ConfirmDialog } from "@/components/ConfirmDialog.jsx";
 import { SettingsAppearance } from "@/components/settings/SettingsAppearance.jsx";
-import { findGatewayPreset, GatewayModelField, GatewayPresetField } from "@/components/settings/GatewayPresetField.jsx";
+import { findGatewayPreset, GatewayModelField, GatewayPresetField, ModelProviderSummary } from "@/components/settings/GatewayPresetField.jsx";
 import { applyAppearance, readAppearance } from "@/lib/ui-appearance.js";
 
 function sandboxFieldNote(sandboxMode, availability) {
@@ -136,6 +140,7 @@ function getBaselineValue(path, config, fieldsByPath) {
 function isSameAsBaseline(path, value, config, fieldsByPath) {
   if (fieldsByPath.get(path)?.type === "password") return secretSettingWrite(value) === undefined;
   if (!config) return false;
+  if (path === "model_profiles") return JSON.stringify(value) === JSON.stringify(config.model_profiles);
   return (
     normalizeDraftValue(path, value, fieldsByPath) ===
     getBaselineValue(path, config, fieldsByPath)
@@ -158,7 +163,7 @@ function pruneChanges(changes, config, fieldsByPath) {
 const settingsTab = id => SETTINGS_TABS.find(tab => tab.id === id);
 const groupIcons = { connection: PlugsConnected, execution: SlidersHorizontal, context: Brain, web: Globe, storage: Database, appearance: Sun };
 const groups = [
-  { labelKey: "modelsAndApi", ids: ["connection", "model"] },
+  { labelKey: "modelsAndApi", ids: ["connection", "model", "model-assignments"] },
   { labelKey: "executionAndAccess", ids: ["execution", "decision", "policy", "shell"] },
   ...["context", "web", "storage", "appearance"].map(id => ({ labelKey: settingsTab(id).labelKey, ids: [id] })),
 ];
@@ -225,6 +230,7 @@ export function ConfigDialog({
   const [appearanceDraft, setAppearanceDraft] = useState(readAppearance);
   const [configLoading, setConfigLoading] = useState(false);
   const [pendingWarning, setPendingWarning] = useState(null);
+  const [confirmModelRouting, setConfirmModelRouting] = useState(false);
   const [powerShellVersions, setPowerShellVersions] = useState(null);
 
   useEffect(() => {
@@ -233,6 +239,7 @@ export function ConfigDialog({
     setConfigLoading(true);
     setChanges({});
     setPendingWarning(null);
+    setConfirmModelRouting(false);
     setPowerShellVersions(null);
     setSaveError("");
     setActiveTab("connection");
@@ -311,8 +318,12 @@ export function ConfigDialog({
       const values = { "gateway.preset": preset.id, "gateway.base_url": preset.baseUrl, "sdk.provider": preset.protocol };
       if (modelConnectionChanged({ gateway: { base_url: getValue("gateway.base_url") }, sdk: { provider: getValue("sdk.provider") } }, values)) {
         delete next["gateway.api_key"];
-        if (!preset.models?.includes(getValue("model.name"))) values["model.name"] = "";
-        if (!preset.models?.includes(getValue("model.fast_name"))) values["model.fast_name"] = "";
+        // Profiles own model IDs. Changing their shared gateway should not
+        // also require replacing the dormant legacy defaults.
+        if (!(prev.model_profiles ?? config?.model_profiles)?.enabled) {
+          if (!preset.models?.includes(getValue("model.name"))) values["model.name"] = "";
+          if (!preset.models?.includes(getValue("model.fast_name"))) values["model.fast_name"] = "";
+        }
       }
       for (const [path, value] of Object.entries(values)) {
         if (isSameAsBaseline(path, value, config, fieldsByPath)) delete next[path];
@@ -351,6 +362,13 @@ export function ConfigDialog({
     hasApiKey: hasJevKey,
   });
 
+  const modelProfiles = changes.model_profiles ?? config?.model_profiles;
+  const legacyConnection = {
+    name: gatewayPreset?.name || t("profileProviderLegacy"),
+    protocol: getValue("sdk.provider"),
+    base_url: getValue("gateway.base_url"),
+    preset: getValue("gateway.preset"),
+  };
   const hasConfigChanges = Object.keys(changes).length > 0;
   const hasAppearanceChanges = Object.keys(appearanceDraft).some(
     (key) => appearanceDraft[key] !== appearanceBaseline[key],
@@ -358,6 +376,7 @@ export function ConfigDialog({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const hasChanges = hasConfigChanges || hasAppearanceChanges;
   const shouldShowField = (field) =>
+    !(modelProfiles?.enabled && field.tab === "connection" && field.path === "model.name") &&
     !(field.path === "sandbox.powershell_version" && (!windowsHost || !powerShellVersions)) &&
     !(field.path === "sdk.provider" && lockedGatewayPreset?.protocol) &&
     !(field.path === "gateway.base_url" && lockedGatewayPreset?.baseUrl) &&
@@ -365,16 +384,18 @@ export function ConfigDialog({
 
   const tabHasChanges = (tabId) =>
     (tabId === "appearance" && hasAppearanceChanges) ||
-    (tabId === "connection" && MODEL_CONNECTION_KEYS.some((path) => path in changes)) ||
+    (tabId === "connection" && (MODEL_CONNECTION_KEYS.some((path) => path in changes)
+      || JSON.stringify(modelProfiles?.connections || []) !== JSON.stringify(config?.model_profiles?.connections || []))) ||
+    (tabId === "model-assignments" && JSON.stringify(modelProfiles?.assignments || {}) !== JSON.stringify(config?.model_profiles?.assignments || {})) ||
     SETTINGS_FIELDS.some(
       (field) =>
         field.tab === tabId &&
         field.path in changes,
     ) ||
     (tabId === "model" &&
-      Object.keys(changes).some((path) => /^model\.(?:fast_)?reasoning_/.test(path)));
+      ("model_profiles" in changes || Object.keys(changes).some((path) => /^model\.(?:fast_)?reasoning_/.test(path))));
 
-  const handleSave = async () => {
+  const handleSave = async (routingConfirmed = false) => {
     if (saving) return;
     setSaving(true);
     setSaveError("");
@@ -386,6 +407,17 @@ export function ConfigDialog({
       if (("model.fast_enabled" in pendingChanges || "model.fast_name" in pendingChanges)
         && getBooleanValue("model.fast_enabled") && !String(getValue("model.fast_name")).trim()) {
         throw new Error(t("liteModelIdRequired"));
+      }
+      // Validate the complete draft before saving any other settings.
+      const profileDraft = "model_profiles" in pendingChanges
+        ? validateModelProfileSettings(prepareModelProfileDraft(pendingChanges.model_profiles))
+        : null;
+      const savedLegacy = { protocol: config?.sdk?.provider, base_url: config?.gateway?.base_url };
+      if (!routingConfirmed && changesActiveProfileDestination(
+        config?.model_profiles, profileDraft ?? config?.model_profiles, savedLegacy, legacyConnection,
+      )) {
+        setConfirmModelRouting(true);
+        return;
       }
       const connection = {};
       for (const path of MODEL_CONNECTION_KEYS) {
@@ -410,7 +442,7 @@ export function ConfigDialog({
       const enableAll = entries.findIndex(([key, value]) => key === "policy.no_review_allow_all_commands" && value === true);
       if (enableAll >= 0) entries.push(...entries.splice(enableAll, 1));
       for (const [path, value] of entries) {
-        if (MODEL_CONNECTION_KEYS.includes(path)) continue;
+        if (MODEL_CONNECTION_KEYS.includes(path) || path === "model_profiles") continue;
         let normalizedValue = value;
         if (path.endsWith("reasoning_enabled")) {
           normalizedValue = value === true || value === "true";
@@ -441,6 +473,10 @@ export function ConfigDialog({
         validateWebConfigValue(path, normalizedValue);
         const result = await api.setConfig(path, normalizedValue);
         if (result?.error) throw new Error(result.message || t("settingsSaveFailed"));
+        if (result?.config) savedConfig = result.config;
+      }
+      if (profileDraft) {
+        const result = await api.setModelProfiles(profileDraft);
         if (result?.config) savedConfig = result.config;
       }
       if (hasAppearanceChanges) applyAppearance(appearanceDraft);
@@ -678,6 +714,16 @@ export function ConfigDialog({
       );
     }
 
+    const modelProfileProps = {
+      value: modelProfiles,
+      onChange: (value) => handleChange("model_profiles", value),
+      disabled: saving || !config,
+      dirty: hasConfigChanges,
+      legacyConnection,
+      onOpenProviders: () => setActiveTab("connection"),
+      onTestProfile: api.testSavedConnection,
+    };
+    if (tabId === "model-assignments") return <SettingsModelProfiles {...modelProfileProps} assignmentsOnly />;
     if (tabId === "model") {
       const renderReasoning = (prefix) => (
         <SettingsField id={`${prefix}reasoning`} label={t("reasoningControls")}>
@@ -696,6 +742,8 @@ export function ConfigDialog({
       );
       return (
         <div className="flex flex-col gap-8">
+          <SettingsModelProfiles {...modelProfileProps} />
+          {!modelProfiles?.enabled && <>
           <SettingsSection title={t("mainModelSettings")}>
             {fields.filter(({ path }) => !path.startsWith("model.fast_") && path !== "model.reasoning_send_disabled").map(renderField)}
             {renderReasoning("model.")}
@@ -706,27 +754,47 @@ export function ConfigDialog({
             {getBooleanValue("model.fast_enabled") && renderReasoning("model.fast_")}
             {fields.filter(({ path }) => path === "model.fast_reasoning_send_disabled").map(renderField)}
           </SettingsSection>
+          </>}
         </div>
       );
     }
 
+    if (tabId === "connection") return (
+      <div className="flex flex-col gap-6">
+        <SettingsProfileConnections value={modelProfiles} disabled={saving || !config}
+          onChange={(next) => handleChange("model_profiles", next)} />
+        <div className="border-t border-(--border-default) pt-3">
+          <ModelProviderSummary preset={gatewayPreset} baseUrl={getValue("gateway.base_url")}
+            protocol={getValue("sdk.provider")} disabled={saving || !config}
+            title={t("profileProviderLegacy")} onManage={() => {
+              const details = document.getElementById("legacy-model-connection");
+              if (details) { details.open = !details.open; if (details.open) details.scrollIntoView({ block: "nearest" }); }
+            }} />
+          <details id="legacy-model-connection" open={tabHasChanges("connection") || undefined} className="mt-3 text-sm">
+            <summary className="mb-3 flex cursor-pointer list-none items-center justify-between text-(--text-secondary)">
+              {t("profileProviderLegacy")}<CaretDown size={14} />
+            </summary>
+            <SettingsSection>
+              <SettingsField id="model-gateway-preset" label={t("gatewayPreset")} help={t("gatewayPresetHelp")}>
+                <GatewayPresetField id="model-gateway-preset" value={lockedGatewayPreset} disabled={saving || !config} onSelect={setGatewayPreset} />
+              </SettingsField>
+              {fields.filter(field => !advanced(field)).map(renderField)}
+              <ConnectionCheck changed={MODEL_CONNECTION_KEYS.some((key) => key in changes)} />
+              <details className="text-sm">
+                <summary className="flex cursor-pointer list-none items-center justify-between border-t border-(--border-default) py-3 text-(--text-secondary)">
+                  {t("advancedConnection")}<CaretDown size={14} />
+                </summary>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">{fields.filter(advanced).map(renderField)}</div>
+              </details>
+            </SettingsSection>
+          </details>
+        </div>
+      </div>
+    );
+
     return (
       <SettingsSection>
-        {tabId === "connection" && (
-          <SettingsField id="model-gateway-preset" label={t("gatewayPreset")} help={t("gatewayPresetHelp")}>
-            <GatewayPresetField id="model-gateway-preset" value={lockedGatewayPreset} disabled={saving || !config} onSelect={setGatewayPreset} />
-          </SettingsField>
-        )}
-        {tabId === "connection" ? (
-          <>
-            {fields.filter(field => !advanced(field)).map(renderField)}
-            <ConnectionCheck changed={tabHasChanges("connection")} />
-            <details className="text-sm">
-              <summary className="flex cursor-pointer list-none items-center justify-between border-t border-(--border-default) py-3 text-(--text-secondary)">{t("advancedConnection")}<CaretDown size={14} /></summary>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">{fields.filter(advanced).map(renderField)}</div>
-            </details>
-          </>
-        ) : fields.map(renderField)}
+        {fields.map(renderField)}
         {tabId === "shell" && <WindowsSandboxSetup availability={availability} disabled={saving} />}
         {tabId === "policy" && sessionId && (
           <SettingsExternalPaths key={sessionId} sessionId={sessionId} active={activeTab === "policy"} />
@@ -740,8 +808,8 @@ export function ConfigDialog({
   const matches = SETTINGS_TABS.filter(tab => {
     const labels = [t(tab.labelKey), ...SETTINGS_FIELDS.filter(field => field.tab === tab.id)
       .flatMap(field => [field.label, field.path])];
-    if (tab.id === "model") labels.push(t("reasoningControls"), t("liteModelSettings"));
-    if (tab.id === "connection") labels.push(t("gatewayPreset"));
+    if (tab.id === "model") labels.push(t("reasoningControls"), t("liteModelSettings"), t("modelProfilesTitle"), t("profileAssignments"));
+    if (tab.id === "connection") labels.push(t("gatewayPreset"), t("gateway"));
     return labels.join(" ").toLowerCase().includes(needle);
   });
 
@@ -854,7 +922,7 @@ export function ConfigDialog({
               {t("settingsUnsavedChanges")}
             </span>
           )}
-          <Button onClick={handleSave} disabled={!hasChanges || saving}>
+          <Button onClick={() => handleSave()} disabled={!hasChanges || saving}>
             {t("saveChanges")}
           </Button>
         </DialogFooter>
@@ -869,6 +937,11 @@ export function ConfigDialog({
           setConfirmDiscard(false);
           onOpenChange(false);
         }}
+      />
+      <ConfirmDialog open={confirmModelRouting} title={t("profileRouteConfirmTitle")}
+        description={t("profileRouteConfirmHelp")} cancelLabel={t("cancel")} confirmLabel={t("saveChanges")} confirmVariant="default"
+        onOpenChange={setConfirmModelRouting}
+        onConfirm={() => { setConfirmModelRouting(false); void handleSave(true); }}
       />
       <ConfirmDialog
         open={!!pendingWarning}

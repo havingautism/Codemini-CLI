@@ -163,7 +163,7 @@ codemini config set sandbox.network none           # default; 'allow-all' permit
 
 | Mode | Effect |
 | --- | --- |
-| `workspace-write` | OS confine with a writable workspace plus global app data (`sessions` and `web-ui-uploads` under `%APPDATA%`, `~/Library/Preferences`, or `$XDG_CONFIG_HOME` + `codemini-global`) |
+| `workspace-write` | OS confinement with a writable workspace and the active session's tool-artifact directory when present. Current-session uploads are read-only; shared app directories are not writable grants. |
 | `read-only` | OS confine with a read-only workspace |
 | `danger-full-access` | Explicit host execution without confinement |
 

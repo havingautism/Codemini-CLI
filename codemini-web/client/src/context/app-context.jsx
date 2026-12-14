@@ -1280,7 +1280,9 @@ export function AppProvider({ children }) {
         api.fetchConfig().catch(() => null),
       ]);
       if (!isAlive()) return null;
-      const reasoningPatch = cfg ? extractReasoningRuntimePatch(cfg) : {};
+      const reasoningPatch = cfg && rs.modelProfilesEnabled !== true
+        ? extractReasoningRuntimePatch(cfg)
+        : {};
       const busy = !!rs.busy;
       setState((prev) => ({
         ...prev,
@@ -4632,6 +4634,25 @@ export function AppProvider({ children }) {
             ...patch,
           },
         });
+      },
+      setPurposeReasoning: async (sessionId, purpose, effort) => {
+        const result = await api.setRuntimeReasoning(sessionId, purpose, effort);
+        const reasoningByPurpose = result?.state?.reasoningByPurpose;
+        if (result?.ok !== true || !reasoningByPurpose?.[purpose]) {
+          throw new Error("Missing reasoning state");
+        }
+        const patch = { reasoningByPurpose };
+        setState((prev) => ({
+          ...prev,
+          runtimeState: prev.currentSessionId === sessionId
+            ? { ...prev.runtimeState, ...patch }
+            : prev.runtimeState,
+          sessionRuntimeById: {
+            ...prev.sessionRuntimeById,
+            [sessionId]: { ...prev.sessionRuntimeById[sessionId], ...patch },
+          },
+        }));
+        return result;
       },
       setCrewMode: async (sessionId, active) => {
         const sid = String(sessionId || stateRef.current.currentSessionId || "").trim();

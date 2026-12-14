@@ -256,6 +256,28 @@ export function replaceLastTextSegment(segments, text, isStreaming = false) {
     : current;
 }
 
+function settleResponseText(segments, text) {
+  const source = Array.isArray(segments) ? segments : [];
+  const boundary = source.findLastIndex((segment) => segment.type === "loop" && segment.phase === "start") + 1;
+  const prior = source.slice(0, boundary);
+  const step = source.slice(boundary);
+  const live = step.filter((segment) => segment.type === "text" && segment.isStreaming);
+  if (!live.length) return [...prior, ...replaceLastTextSegment(step, text, false)];
+
+  // A model response may stream text on both sides of a tool or thinking
+  // event. The final response is a snapshot of all of that text, not another
+  // delta. Keep the original ordering when it matches; otherwise use the
+  // snapshot in place of the current step's fragments, leaving cards intact.
+  if (live.map((segment) => segment.text || "").join("") === text) {
+    return [...prior, ...finishStreamingTextSegments(step)];
+  }
+  const [first] = live;
+  const fragments = new Set(live);
+  return [...prior, ...step.flatMap((segment) =>
+    segment === first ? [{ ...segment, text, isStreaming: false }] : fragments.has(segment) ? [] : [segment],
+  )];
+}
+
 export function appendThinkingSegment(segments, delta, isStreaming = true) {
   const value = String(delta || "");
   if (!value) return Array.isArray(segments) ? segments : [];
@@ -742,7 +764,7 @@ export function applyStreamEventToMessage(message, event, options = {}) {
       const text = event.text ? stripText(event.text) : "";
       let segments = finishThinkingSegments(next.segments);
       if (text) {
-        segments = replaceLastTextSegment(segments, text, false);
+        segments = settleResponseText(segments, text);
       } else {
         segments = finishStreamingTextSegments(segments);
       }

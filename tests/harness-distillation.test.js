@@ -176,7 +176,7 @@ test('Jev transport and audit retain typed distillation results through persiste
     closeSqliteDatabasesForTests(directory);
     if (originalDirectory === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
     else process.env.CODEMINI_GLOBAL_DIR = originalDirectory;
-    await fs.rm(directory, { recursive: true, force: true });
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 

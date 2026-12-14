@@ -45,9 +45,11 @@ import {
   assertSandboxWriteAllowed,
   isOsSandbox,
   resolveSandboxPolicy,
+  sessionAppRoots,
   requiresSandboxNetworkGrant,
   describeOsSandbox,
   validateSandboxEscalationArgs,
+  withSandboxSession,
 } from "./sandbox-policy.js";
 import { resolveShellContext } from "./shell-profile.js";
 import { isShellToolName } from "./shell-tool-name.js";
@@ -3704,6 +3706,7 @@ export function getBuiltinTools({
   onCrewWorkerWake,
 }) {
   workspaceRoot = path.resolve(workspaceRoot);
+  config = withSandboxSession(config, sessionId);
   const nestedInstructionsSeen = nestedInstructionsSeenFor(sessionId);
   const crewWorkerWake = typeof onCrewWorkerWake === "function"
     ? onCrewWorkerWake
@@ -3738,12 +3741,12 @@ export function getBuiltinTools({
           type: "string",
           enum: sandboxPolicy.mode === "read-only" ? ["workspace-write", "danger-full-access"] : ["danger-full-access"],
           description:
-            "Wider sandbox mode for this action only. Requires justification and approval.",
+            "One-action escalation requiring justification and approval.",
         },
         justification: {
           type: "string",
           description:
-            "Why this operation needs that wider mode.",
+            "Why wider access is needed.",
         },
       } : {};
   const unixReadParameters = {
@@ -4310,10 +4313,10 @@ export function getBuiltinTools({
       function: {
         name: commandToolName,
         description: `${crewActive ? "Crew parent is inspect-only: git status, log, diff, and other read-only commands. Do not merge, checkout, worktree, or copy into the main checkout; use land_workers. " : ""}${osSandbox
-            ? `Run one ${commandShellLabel} command under OS confinement (${osKind}, ${sandboxPolicy.mode}). Use workspace-relative or absolute host paths. ${sandboxNetworkNote}Use run_in_background for long tasks. Put command last.`
+            ? `${commandShellLabel} under OS confinement (${osKind}, ${sandboxPolicy.mode}). Workspace-relative or absolute paths. ${sandboxNetworkNote}Put command last.`
             : sandboxPolicy.enabled
               ? "The configured shell sandbox is unavailable. All shell commands are blocked."
-              : `Run one compact ${commandShellLabel} command directly on the ${platform === "win32" ? "Windows" : "host"} system without OS sandbox confinement. run_in_background=true for long-running commands. Put command last.`}${sandboxCapabilityNote}`,
+              : `Run ${commandShellLabel} directly on the ${platform === "win32" ? "Windows" : "host"} system without OS sandbox confinement. Put command last.`}${sandboxCapabilityNote}`,
         parameters: {
           type: "object",
           properties: {
@@ -4321,7 +4324,7 @@ export function getBuiltinTools({
               network_access: { type: "boolean", description: "Request outbound access for this command only." },
             } : {}),
             timeout: { type: "number", description: "Milliseconds." },
-            run_in_background: { type: "boolean", description: "Return a task handle instead of waiting." },
+            run_in_background: { type: "boolean", description: "For long tasks, return a handle immediately." },
             startup_timeout_ms: { type: "number", description: "Background startup wait, milliseconds." },
             success_matchers: {
               type: "array",
@@ -4338,7 +4341,11 @@ export function getBuiltinTools({
               description: "HTTP readiness probe.",
             },
             ...(osSandbox && sandboxEscalationProperties),
-            command: { type: "string", description: "Shell command. Keep this field last." },
+            description: {
+              type: "string",
+              description: "Short user-facing task label, not commands or secrets.",
+            },
+            command: { type: "string" },
           },
           required: ["command"],
         },
@@ -5178,9 +5185,11 @@ export function getBuiltinTools({
   // Scope directory grants to this read only. Never add them to the shared
   // config used for mutations, shell execution or subsequent calls.
   function readConfigFor(context) {
-    if (sandboxPolicy.enabled || !context?.externalReadRoot) return config;
+    const { artifacts, uploads } = sessionAppRoots(sandboxPolicy);
+    const roots = [artifacts, uploads, !sandboxPolicy.enabled && context?.externalReadRoot].filter(Boolean);
+    if (!roots.length) return config;
     return { ...config, policy: { ...config.policy,
-      allowed_paths: [...(config.policy?.allowed_paths || []), context.externalReadRoot] } };
+      allowed_paths: [...(config.policy?.allowed_paths || []), ...roots] } };
   }
 
   async function grep(args, context) {

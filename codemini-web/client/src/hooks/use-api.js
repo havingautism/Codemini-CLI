@@ -462,8 +462,27 @@ export async function setConfig(key, value) {
   return result;
 }
 
-export async function testSavedConnection() {
-  return readJsonOrThrow(await api('/api/config/test-connection', { method: 'POST' }));
+export async function setRuntimeReasoning(sessionId, purpose, effort) {
+  return readJsonOrThrow(await api('/api/runtime/reasoning', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ sessionId, purpose, effort }),
+  }));
+}
+
+export async function testSavedConnection(profileId) {
+  return readJsonOrThrow(await api('/api/config/test-connection', {
+    method: 'POST',
+    ...(profileId ? { headers: JSON_HEADERS, body: JSON.stringify({ profileId }) } : {}),
+  }));
+}
+
+export async function setModelProfiles(value) {
+  return readJsonOrThrow(await api('/api/config/model-profiles', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(value),
+  }));
 }
 
 export async function setModelConnection(values) {

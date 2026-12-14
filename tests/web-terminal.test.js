@@ -29,7 +29,8 @@ async function withTempCwd(fn) {
     await fs.rm(cwd, {
       recursive: true,
       force: true,
-      maxRetries: 10,
+      // On Windows the ConPTY process may release its cwd after the host exits.
+      maxRetries: process.platform === 'win32' ? 16 : 10,
       retryDelay: 50,
     });
   }

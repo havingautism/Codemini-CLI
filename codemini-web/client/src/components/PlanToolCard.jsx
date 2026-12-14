@@ -4,7 +4,7 @@ import bottts from "@dicebear/styles/bottts.json" with { type: "json" };
 import {
   UserCircle,
 } from "@/lib/icons";
-import { SessionOrb, Spinner } from "@/components/ui/spinner";
+import { SessionOrb } from "@/components/ui/spinner";
 import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import {
   DisclosureRowButton,
@@ -14,7 +14,6 @@ import { UsageBadge } from "@/components/UsageBadge.jsx";
 import { ModelIdentityBadge } from "@/components/ModelIdentityBadge.jsx";
 import { extractLatestTodoFromPlanSteps } from "@/lib/answer-process.js";
 import { getTodoToolItems } from "@/lib/tool-card-display.js";
-import { formatToolGroupSummaryLabel } from "@/lib/tool-group-summary.js";
 import { cn } from "@/lib/utils";
 import {
   planPhaseTitle,
@@ -111,37 +110,21 @@ function StepProcessFold({ segments }) {
   const thoughtCount = segments.filter(
     (item) => item.type === "thinking",
   ).length;
-  const toolCards = segments.flatMap((item) =>
-    item.type === "tools" ? item.cards || [] : [],
-  );
-  const toolCount = toolCards.length;
-  const running = toolCards.some((card) => card.status === "running");
-  const label =
-    thoughtCount === 0 && toolCount > 0
-      ? formatToolGroupSummaryLabel(toolCards, t)
-      : t("processed");
-  const details =
-    thoughtCount === 0 && toolCount > 0
-      ? ""
-      : t("processedDetails")
-          .replace("{{thoughts}}", thoughtCount)
-          .replace("{{tools}}", toolCount);
+  const fold = !segments.some(item => item.type === "tools" && item.cards?.length);
+  const label = t("processed");
+  const details = t("processedDetails")
+    .replace("{{thoughts}}", thoughtCount)
+    .replace("{{tools}}", "0");
 
   if (!segments.length) return null;
 
   return (
     <div className="codemini-disclosure my-0.5">
-      <DisclosureRowButton
+      {fold && <DisclosureRowButton
         className="codemini-process-trigger"
         open={expanded}
         onClick={() => setExpanded((value) => !value)}
-        icon={
-          running ? (
-            <Spinner className="loading-dots--tool" aria-hidden="true" />
-          ) : (
-            <span className="inline-block size-1.5 rounded-full bg-(--accent-green)" />
-          )
-        }
+        icon={<span className="inline-block size-1.5 rounded-full bg-(--accent-green)" />}
       >
         <span>{label}</span>
         {details ? (
@@ -150,22 +133,25 @@ function StepProcessFold({ segments }) {
             <span className="min-w-0 truncate opacity-70">{details}</span>
           </>
         ) : null}
-      </DisclosureRowButton>
-      {expanded ? (
-        <div className="codemini-disclosure-tree">
+      </DisclosureRowButton>}
+      {!fold || expanded ? (
+        <div className={fold ? "codemini-disclosure-tree" : "flex flex-col gap-1"}>
           {segments.map((item, index) => {
             if (item.type === "thinking") {
-              return (
-                <div
-                  key={`th-${index}`}
-                  className="codemini-disclosure-body text-[12px] italic leading-5 text-(--text-secondary)"
-                >
+              const thought = (
+                <div className="codemini-disclosure-body text-[12px] italic leading-5 text-(--text-secondary)">
                   <StreamdownRenderer
                     text={item.text}
                     streaming={item.isStreaming}
                     inlineEmbeds={false}
                   />
                 </div>
+              );
+              return fold ? <div key={`th-${index}`}>{thought}</div> : (
+                <details key={`th-${index}`} className="text-xs text-(--text-muted)">
+                  <summary>{t("thinking")}</summary>
+                  {thought}
+                </details>
               );
             }
             if (item.type === "tools") {

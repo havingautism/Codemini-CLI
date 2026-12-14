@@ -20,9 +20,9 @@ async function withTempCwd(fn) {
   } finally {
     if (prevGlobalDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
     else process.env.CODEMINI_GLOBAL_DIR = prevGlobalDir;
-    await fs.rm(cwd, { recursive: true, force: true });
-    await fs.rm(fixtures, { recursive: true, force: true });
-    await fs.rm(globalDir, { recursive: true, force: true });
+    for (const dir of [cwd, fixtures, globalDir]) {
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
   }
 }
 

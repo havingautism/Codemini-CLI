@@ -1791,6 +1791,13 @@ export class RuntimeBridge {
     return ok;
   }
 
+  async setSessionReasoning(effort, options) {
+    if (this.#busy || !this.getState().modelProfilesEnabled) return false;
+    const ok = await this.#runtime.setReasoningEffort?.(effort, options);
+    if (ok) this.#broadcastRuntimeState();
+    return !!ok;
+  }
+
   async reloadConfig(options = {}) {
     return this.#runtime.reloadConfig?.(options);
   }

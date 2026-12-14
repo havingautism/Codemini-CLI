@@ -1,3 +1,5 @@
+import { mergeModelProfileConnectionKeys } from './lib/model-profile-connections.js';
+import { getModelProfileSettings, resolveModelProfileRequest } from '../src/core/model-profiles.js';
 import { getTokenActivity, getSessionTokenUsage } from '../src/core/token-usage-store.js';
 import { isScheduledSessionActive, getScheduledChangeState } from '../src/core/scheduled-task-store.js';
 import { createScheduledTaskNotifier } from './lib/scheduled-task-notifier.js';
@@ -2011,6 +2013,29 @@ export function createWebRuntimeApi({
       ],
       ["/api/session/ui-messages", (bridge) => bridge.getUiMessages()],
     ]);
+    if (req.method === "POST" && url.pathname === "/api/runtime/reasoning") {
+      const body = await readBody(req);
+      const purpose = body?.purpose ?? "main";
+      const effort = body?.effort === "inherit" ? null : body?.effort;
+      if (!["main", "subagent", "background"].includes(purpose) ||
+          (effort !== null && !["off", "auto", "low", "medium", "high", "xhigh", "max"].includes(effort))) {
+        jsonResponse(res, { error: true, message: "Invalid reasoning purpose or effort" }, 400);
+        return true;
+      }
+      const bridge = await loadBridge(res, body?.sessionId);
+      if (!bridge) return true;
+      if (ACTIVE_RUNTIME_STATUSES.has(pool.getSessionState(body.sessionId)?.status) || bridge.isBusy?.()) {
+        jsonResponse(res, { error: true, message: "Cannot change reasoning while a request is running" }, 409);
+        return true;
+      }
+      const ok = await bridge.setSessionReasoning(effort, { purpose });
+      if (!ok) {
+        jsonResponse(res, { error: true, message: "Session reasoning overrides are unavailable" }, 409);
+        return true;
+      }
+      jsonResponse(res, { ok: true, state: bridge.getState() });
+      return true;
+    }
     if (req.method === "GET" && sessionReads.has(url.pathname)) {
       const bridge = await loadBridge(res, url.searchParams.get("sessionId"));
       if (!bridge) return true;
@@ -2515,7 +2540,7 @@ export async function buildRuntimeForSession({ sessionId, model, projectDir }) {
   const runtime = await createChatRuntime({
     session,
     config,
-    model: model || config.model?.name,
+    model,
     systemPromptFactory: (nextConfig, { executionMode }) => buildDefaultSystemPrompt(nextConfig, {
       workspaceRoot: sessionProjectDir,
       executionMode,
@@ -3506,22 +3531,41 @@ async function main() {
       return;
 
   }));
+  const settingsConfig = (config) => ({
+    ...publicConfig(config),
+    // This view intentionally returns presence flags, never raw provider keys.
+    model_profiles: getModelProfileSettings(config),
+  });
   routes.get("/api/config", nodeRoute(async (req, res, url) => {
       const config = await loadConfig();
-      jsonResponse(res, publicConfig(config));
+      jsonResponse(res, settingsConfig(config));
       return;
 
   }));
-  routes.post("/api/config/test-connection", nodeRoute(async (_req, res) => {
-    // Never combine saved credentials with a client-supplied endpoint.
-    const { gateway, sdk, model } = await loadConfig();
+  routes.post("/api/config/test-connection", nodeRoute(async (req, res) => {
+    // Only saved profiles may be tested using the saved gateway and credentials.
+    const config = await loadConfig();
+    const { gateway, sdk, model } = config;
+    let profile;
+    if (req.headers["content-type"]?.startsWith("application/json")) {
+      try {
+        const { profileId } = await readBody(req);
+        profile = getModelProfileSettings(config).profiles.find(({ id }) => id === profileId);
+        if (!profile) return jsonResponse(res, { ok: false }, 404);
+      } catch {
+        return jsonResponse(res, { ok: false }, 400);
+      }
+    }
+    const options = profile
+      ? resolveModelProfileRequest(config, profile)
+      : { sdkProvider: sdk.provider, baseUrl: gateway.base_url, apiKey: gateway.api_key, model: model.name };
     const started = Date.now();
+    const testBudget = profile ? Math.min(options.maxTokens || 1024, 1024) : 64;
     try {
       const { createChatCompletion } = await import("../src/core/provider/index.js");
       const reply = await createChatCompletion({
-        sdkProvider: sdk.provider, baseUrl: gateway.base_url, apiKey: gateway.api_key,
-        model: model.name, messages: [{ role: "user", content: "Reply with OK." }],
-        tools: [], maxTokens: 64, payloadExtras: { max_tokens: 64 }, timeoutMs: 15000, maxRetries: 0,
+        ...options, messages: [{ role: "user", content: "Reply with OK." }],
+        tools: [], maxTokens: testBudget, payloadExtras: { max_tokens: testBudget }, timeoutMs: 15000, maxRetries: 0,
       });
       jsonResponse(res, { ok: Boolean(reply?.text?.trim()), elapsedMs: Date.now() - started });
     } catch {
@@ -3544,8 +3588,22 @@ async function main() {
     }
     await setConfigValues(entries);
     const config = await loadConfig();
-    await pool.reloadConfig(Object.hasOwn(values, "model.name") ? { model: config.model?.name } : {});
-    jsonResponse(res, { ok: true, config: publicConfig(config) });
+    await pool.reloadConfig(Object.hasOwn(values, "model.name") && !getModelProfileSettings(config).enabled ? { model: config.model?.name } : {});
+    jsonResponse(res, { ok: true, config: settingsConfig(config) });
+  }));
+  routes.post("/api/config/model-profiles", nodeRoute(async (req, res) => {
+    let value;
+    try {
+      const submitted = await readBody(req);
+      value = mergeModelProfileConnectionKeys(await loadConfig(), submitted);
+    } catch (err) {
+      return jsonResponse(res, { error: true, message: err.message }, 400);
+    }
+    await setConfigValue("model_profiles", value);
+    const config = await loadConfig();
+    // Runtime reload updates sessions following the default without overriding an explicit model.
+    await pool.reloadConfig();
+    return jsonResponse(res, { ok: true, config: settingsConfig(config) });
   }));
   routes.post("/api/config/set", nodeRoute(async (req, res, url) => {
       const { key, value } = await readBody(req);
@@ -3565,9 +3623,9 @@ async function main() {
         await setConfigValue(key, value);
         const config = await loadConfig();
         await pool.reloadConfig(
-          key === "model.name" ? { model: config.model?.name } : {},
+          key === "model.name" && !getModelProfileSettings(config).enabled ? { model: config.model?.name } : {},
         );
-        jsonResponse(res, { ok: true, config: publicConfig(config) });
+        jsonResponse(res, { ok: true, config: settingsConfig(config) });
       } catch (err) {
         jsonResponse(res, { error: true, message: err.message }, 500);
       }

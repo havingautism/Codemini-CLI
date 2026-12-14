@@ -1,3 +1,4 @@
+import { getAssignedModelProfile } from './model-profiles.js';
 import { getEnabledFastModel } from './model-settings.js';
 
 // Whether the configured model takes image input. Codemini has no model
@@ -5,6 +6,10 @@ import { getEnabledFastModel } from './model-settings.js';
 // config says `model.vision: false` for a text-only model.
 export function modelSupportsVision(config = {}) {
   const settings = config?.model;
+  if (config?.model_profiles?.enabled && (!config.runtime?.model_profile_id || config.runtime.use_fast_model)) {
+    const profile = getAssignedModelProfile(config, config.runtime?.use_fast_model ? 'background' : 'main');
+    return profile.vision ?? (settings?.vision !== false && settings?.vision !== 'false');
+  }
   const setting = config?.runtime?.use_fast_model && getEnabledFastModel(config)
     ? settings.fast_vision ?? settings.vision : settings?.vision;
   return !(setting === false || setting === 'false');
