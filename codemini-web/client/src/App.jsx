@@ -503,6 +503,7 @@ function Shell() {
         onOpenProjectSelector={openProjectSelector}
         onRefreshSessions={actions.loadSessions}
         onRegenerateSessionTitle={actions.regenerateSessionTitle}
+        onRenameSessionTitle={actions.renameSessionTitle}
         onDeleteSession={actions.deleteSession}
         onCollapseSidebar={handleCollapseSidebar}
         hideHeader={desktopTitleBar}

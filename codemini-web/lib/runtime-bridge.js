@@ -1931,6 +1931,13 @@ export class RuntimeBridge {
     };
   }
 
+  async renameSessionTitle(title) {
+    return this.#runtime.renameSessionTitle?.(title) || {
+      error: true,
+      message: 'Title rename is unavailable'
+    };
+  }
+
   getSessionCompactMeta() {
     const compact = this.#runtime.getSessionCompact();
     if (!compact) return null;

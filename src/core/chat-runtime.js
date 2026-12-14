@@ -74,6 +74,7 @@ import {
 import {
   buildSessionTitleMessages,
   normalizeGeneratedSessionTitle,
+  normalizeManualSessionTitle,
   retrySessionTitleRequest,
   shouldReplaceSessionTitle
 } from './session-title.js';
@@ -9904,6 +9905,25 @@ export async function createChatRuntime({
       });
       if (!title) return { error: true, message: 'Title generation failed or was cancelled' };
       return { ok: true, title, unchanged: title === previousTitle };
+    },
+    renameSessionTitle: async (title) => {
+      const next = normalizeManualSessionTitle(title);
+      if (!next) return { error: true, message: 'Title is required' };
+      if (!currentSession?.id) return { error: true, message: 'No session' };
+      const previousTitle = currentSession.title;
+      if (next === previousTitle) return { ok: true, title: next, unchanged: true };
+      const persisted = await loadSession(currentSession.id).catch(() => currentSession);
+      currentSession.title = next;
+      try {
+        await saveSession(currentSession, {
+          preserveUpdatedAt: persisted?.updatedAt || currentSession.updatedAt || ''
+        });
+      } catch (error) {
+        if (currentSession.title === next) currentSession.title = previousTitle;
+        return { error: true, message: error?.message || 'Failed to save title' };
+      }
+      titleCoordinator.emit(currentSession.id, next, { preserveUpdatedAt: true });
+      return { ok: true, title: next };
     },
     updatePendingReflect: async (patch = {}) => {
       const next = updatePendingReflectState(currentSession, patch, root);

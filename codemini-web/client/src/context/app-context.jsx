@@ -4205,6 +4205,27 @@ export function AppProvider({ children }) {
         }
       },
 
+      renameSessionTitle: async (sessionId, title) => {
+        try {
+          const result = await api.renameSessionTitle(sessionId, title);
+          if (result?.error || !result?.title) return result;
+          setState((prev) => ({
+            ...prev,
+            runtimeState:
+              prev.runtimeState?.sessionId === sessionId
+                ? { ...prev.runtimeState, sessionTitle: result.title }
+                : prev.runtimeState,
+            sessions: patchSidebarSession(prev.sessions, {
+              id: sessionId,
+              title: result.title,
+            }),
+          }));
+          return result;
+        } catch (err) {
+          return { error: true, message: err.message };
+        }
+      },
+
       regenerateSessionTitle: async (sessionId) => {
         setState((prev) => ({
           ...prev,

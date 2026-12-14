@@ -1937,6 +1937,19 @@ export function createWebRuntimeApi({
       return true;
     }
 
+    const renameTitleMatch = url.pathname.match(
+      /^\/api\/sessions\/([^/]+)\/title$/,
+    );
+    if (req.method === "POST" && renameTitleMatch) {
+      const sessionId = decodeURIComponent(renameTitleMatch[1]);
+      const bridge = await loadBridge(res, sessionId);
+      if (!bridge) return true;
+      const body = await readBody(req);
+      const result = await bridge.renameSessionTitle(body?.title);
+      jsonResponse(res, result, result?.error ? 400 : 200);
+      return true;
+    }
+
     const regenerateTitleMatch = url.pathname.match(
       /^\/api\/sessions\/([^/]+)\/title\/regenerate$/,
     );

@@ -468,7 +468,7 @@ export function ToolCard({
             </DisclosureLeading>
             {intent ? (
               <>
-                <span className="min-w-0 truncate text-(--text-primary)" title={intent.description}>{intent.description}</span>
+                <span className="min-w-0 truncate" title={intent.description}>{intent.description}</span>
                 <code className="codemini-tool-chip shrink-0 text-xs text-(--text-secondary)">{intent.name}</code>
               </>
             ) : <ToolCardHeaderMeta

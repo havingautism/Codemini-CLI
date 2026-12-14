@@ -378,6 +378,15 @@ export async function regenerateSessionTitle(sessionId) {
   return res.json();
 }
 
+export async function renameSessionTitle(sessionId, title) {
+  const res = await api(`/api/sessions/${encodeURIComponent(sessionId)}/title`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ title })
+  });
+  return res.json();
+}
+
 export async function newSession(projectDir) {
   const res = await api('/api/sessions/new', {
     method: 'POST',

@@ -116,6 +116,12 @@ function truncateTitle(title) {
   return title.length > 48 ? `${title.slice(0, 45).trimEnd()}...` : title;
 }
 
+export function normalizeManualSessionTitle(value) {
+  const cleaned = String(value || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return ensureSessionTitleEmoji(truncateTitle(cleaned));
+}
+
 export function normalizeGeneratedSessionTitle(value, fallback = '') {
   const raw = String(value || '').trim();
   const safeFallback = ensureSessionTitleEmoji(truncateTitle(String(fallback || '').trim()));
