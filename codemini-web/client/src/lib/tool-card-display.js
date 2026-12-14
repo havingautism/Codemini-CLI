@@ -1,5 +1,6 @@
 import { formatToolLabel, parseToolDisplayName } from "../../../../src/core/tool-display.js";
 import { isMcpToolName } from "../../../../src/core/mcp-tool-display.js";
+import { isShellToolName } from "./tool-names.js";
 
 export const FILE_PATH_ARG_TOOLS = new Set([
   "read",
@@ -120,6 +121,7 @@ export function extractKeyArg(args, toolName) {
     }
   }
   if (typeof obj !== "object") return String(obj);
+  if (isShellToolName(toolName)) return String(obj?.command || "");
   if (toolName === "apply_patch") {
     const patchText = String(obj.patch_text || "");
     const paths = [...patchText.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)]
@@ -135,7 +137,6 @@ export function extractKeyArg(args, toolName) {
     write: "path",
     apply_patch: "patch_text",
     delete: "path",
-    run: "command",
     grep: "pattern",
     glob: "pattern",
     list: "path",

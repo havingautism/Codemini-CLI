@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildSkillBatchMetadata,
   groupSkillsByPackage,
   skillPackageGroupKey,
   skillPackageSourceKind,
@@ -85,4 +86,18 @@ test("skillPackageGroupKey groups a remote package in the single installation do
     skillPackageGroupKey(globalSkill),
     skillPackageGroupKey(projectSkill),
   );
+});
+
+test("batch updates preserve every field the user did not choose", () => {
+  const manual = { scope: "global", mode: "manual" };
+  assert.deepEqual(buildSkillBatchMetadata(manual, {}), {});
+  assert.deepEqual(buildSkillBatchMetadata(manual, { enabled: false }), { enabled: false });
+  assert.deepEqual(buildSkillBatchMetadata(manual, { contexts: ["daily"] }), { contexts: ["daily"] });
+  assert.deepEqual(buildSkillBatchMetadata(manual, { mode: "agent_requested" }), {
+    mode: "agent_requested", disableModelInvocation: false,
+  });
+  const builtin = { scope: "builtin", mode: "manual" };
+  assert.deepEqual(buildSkillBatchMetadata(builtin, { enabled: true, mode: "always" }), { mode: "always" });
+  const locked = { source: "https://github.com/acme/tools", routingAuthorLocked: true };
+  assert.deepEqual(buildSkillBatchMetadata(locked, { mode: "always", enabled: true }), { enabled: true });
 });

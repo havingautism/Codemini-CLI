@@ -24,6 +24,7 @@ import {
   Monitor,
   Moon,
   Notebook,
+  PencilSimple,
   PlugsConnected,
   Plus,
   SidebarSimple,
@@ -220,6 +221,154 @@ function getSessionLabel(session) {
   );
 }
 
+function editableSessionTitle(session) {
+  const title = String(session?.title || "").replace(/\s+/g, " ").trim();
+  return title ? displaySessionTitle(title) : "";
+}
+
+function sessionTitleFailure(result, fallbackKey) {
+  return /session is active/i.test(result?.message || "")
+    ? t("sessionTitleBusy")
+    : t(fallbackKey);
+}
+
+function SessionTitleDialog({
+  session,
+  open,
+  onOpenChange,
+  regenerating,
+  onRegenerate,
+  onRename,
+}) {
+  const inputRef = useRef(null);
+  const [value, setValue] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [feedbackTone, setFeedbackTone] = useState("muted");
+  const [saving, setSaving] = useState(false);
+  const descriptionId = `session-title-${session?.id || "dialog"}`;
+  const busy = saving || regenerating;
+
+  useEffect(() => {
+    if (!open) return;
+    setValue(editableSessionTitle(session));
+    setFeedback("");
+    setFeedbackTone("muted");
+    setSaving(false);
+  }, [open, session?.id]);
+
+  async function handleGenerate() {
+    if (busy) return;
+    setFeedbackTone("muted");
+    setFeedback(t("generatingSessionTitle"));
+    const result = await onRegenerate?.(session.id);
+    if (!result?.title || result.error) {
+      setFeedbackTone("alert");
+      setFeedback(sessionTitleFailure(result, "titleRetryFailed"));
+      return;
+    }
+    setValue(displaySessionTitle(result.title));
+    if (result.unchanged) {
+      setFeedbackTone("muted");
+      setFeedback(t("titleUnchanged"));
+      return;
+    }
+    setFeedback("");
+  }
+
+  async function handleSave(event) {
+    event.preventDefault();
+    const title = value.trim();
+    if (!title || busy) return;
+    setSaving(true);
+    setFeedback("");
+    const result = await onRename?.(session.id, title);
+    setSaving(false);
+    if (result?.error || !result?.title) {
+      setFeedbackTone("alert");
+      setFeedback(sessionTitleFailure(result, "titleSaveFailed"));
+      return;
+    }
+    onOpenChange(false);
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
+      <DialogContent
+        className="sm:max-w-[420px]"
+        data-compact="true"
+        aria-describedby={descriptionId}
+        onClick={(event) => event.stopPropagation()}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }}
+      >
+        <DialogHeader showCloseButton={!busy}>
+          <DialogTitle>{t("sessionTitleDialogTitle")}</DialogTitle>
+          <DialogDescription id={descriptionId}>
+            {t("sessionTitleDialogDescription")}
+          </DialogDescription>
+        </DialogHeader>
+        <form className="grid min-w-0 gap-4 pt-3" onSubmit={handleSave}>
+          <Input
+            ref={inputRef}
+            value={value}
+            aria-label={t("sessionTitleDialogTitle")}
+            placeholder={t("sessionTitlePlaceholder")}
+            maxLength={80}
+            disabled={busy}
+            onChange={(event) => {
+              setValue(event.target.value);
+              setFeedback("");
+            }}
+          />
+          {feedback ? (
+            <p
+              role={feedbackTone === "alert" ? "alert" : "status"}
+              className={cn(
+                "text-xs",
+                feedbackTone === "alert" ? "text-(--accent-red)" : "text-(--text-muted)",
+              )}
+            >
+              {feedback}
+            </p>
+          ) : null}
+          <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 sm:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={handleGenerate}
+            >
+              {regenerating ? <Spinner className="size-3.5" /> : <ArrowClockwise size={14} />}
+              {t("generateSessionTitleAction")}
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onOpenChange(false)}
+              >
+                {t("cancel")}
+              </Button>
+              <Button type="submit" disabled={busy || !value.trim()}>
+                {t(saving ? "saving" : "save")}
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function SessionTitle({ session, className }) {
   if (session?.titleGenerating) {
     return (
@@ -236,58 +385,60 @@ function SessionTitle({ session, className }) {
   );
 }
 
-function SessionActions({ session, regenerating, onRegenerate, onDelete, triggerClassName }) {
+function SessionActions({ session, regenerating, onRegenerate, onRename, onDelete, triggerClassName }) {
   const [open, setOpen] = useState(false);
-  const [feedback, setFeedback] = useState("");
+  const [titleOpen, setTitleOpen] = useState(false);
   return (
-    <Popover open={open} onOpenChange={(next) => {
-      setOpen(next);
-      setFeedback("");
-    }}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-(--text-muted) opacity-0 hover:text-(--text-primary) group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 data-[state=open]:opacity-100",
-            triggerClassName,
-          )}
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-(--text-muted) opacity-0 hover:text-(--text-primary) group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 data-[state=open]:opacity-100",
+              triggerClassName,
+            )}
+            onClick={(event) => event.stopPropagation()}
+            aria-label={t("sessionActions")}
+          >
+            <DotsThree size={14} />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          className="w-40 rounded-md p-1"
           onClick={(event) => event.stopPropagation()}
-          aria-label={t("sessionActions")}
         >
-          <DotsThree size={14} />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="w-40 rounded-md p-1"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <button
-          type="button"
-          disabled={regenerating}
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary) disabled:cursor-wait disabled:opacity-60"
-          onClick={async () => {
-            setFeedback("");
-            const result = await onRegenerate?.(session.id);
-            if (!result?.title || result.error) setFeedback(t("titleRetryFailed"));
-            else if (result.unchanged || result.title === session.title) setFeedback(t("titleUnchanged"));
-            else setOpen(false);
-          }}
-        >
-          {regenerating ? <Spinner className="size-3.5" /> : <ArrowClockwise size={14} />}
-          <span>{t("regenerateSessionTitle")}</span>
-        </button>
-        {feedback && <p role="status" className="px-2.5 py-1 text-xs text-(--text-muted)">{feedback}</p>}
-        <button
-          type="button"
-          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--accent-red) hover:bg-(--accent-red-bg)"
-          onClick={() => onDelete(session)}
-        >
-          <X size={14} />
-          <span>{t("deleteSession")}</span>
-        </button>
-      </PopoverContent>
-    </Popover>
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
+            onClick={() => {
+              setOpen(false);
+              setTitleOpen(true);
+            }}
+          >
+            <PencilSimple size={14} />
+            <span>{t("editSessionTitle")}</span>
+          </button>
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-(--accent-red) hover:bg-(--accent-red-bg)"
+            onClick={() => onDelete(session)}
+          >
+            <X size={14} />
+            <span>{t("deleteSession")}</span>
+          </button>
+        </PopoverContent>
+      </Popover>
+      <SessionTitleDialog
+        session={session}
+        open={titleOpen}
+        onOpenChange={setTitleOpen}
+        regenerating={regenerating}
+        onRegenerate={onRegenerate}
+        onRename={onRename}
+      />
+    </>
   );
 }
 
@@ -315,6 +466,7 @@ function ProjectSessionRow({
   onSwitchSession,
   onSwitchView,
   onRegenerateSessionTitle,
+  onRenameSessionTitle,
   onDeleteSession,
 }) {
   const isRunning = ACTIVE_SESSION_STATUSES.has(session.runtimeStatus);
@@ -412,6 +564,7 @@ function ProjectSessionRow({
           session={session}
           regenerating={Boolean(session.titleGenerating)}
           onRegenerate={onRegenerateSessionTitle}
+          onRename={onRenameSessionTitle}
           onDelete={onDeleteSession}
           triggerClassName="absolute right-0 top-1/2 -translate-y-1/2"
         />
@@ -467,6 +620,7 @@ export function Sidebar({
   onOpenProjectSelector,
   onRefreshSessions,
   onRegenerateSessionTitle,
+  onRenameSessionTitle,
   onDeleteSession,
   onCollapseSidebar,
   hideHeader = false,
@@ -1488,6 +1642,7 @@ export function Sidebar({
                                       onRegenerateSessionTitle={
                                         onRegenerateSessionTitle
                                       }
+                                      onRenameSessionTitle={onRenameSessionTitle}
                                       onDeleteSession={setPendingDelete}
                                     />
                                   ))}
@@ -1533,6 +1688,7 @@ export function Sidebar({
                             onSwitchSession={onSwitchSession}
                             onSwitchView={onSwitchView}
                             onRegenerateSessionTitle={onRegenerateSessionTitle}
+                            onRenameSessionTitle={onRenameSessionTitle}
                             onDeleteSession={setPendingDelete}
                           />
                         ))}
@@ -1661,6 +1817,7 @@ export function Sidebar({
                     session={session}
                     regenerating={Boolean(session.titleGenerating)}
                     onRegenerate={onRegenerateSessionTitle}
+                    onRename={onRenameSessionTitle}
                     onDelete={setPendingDelete}
                   />
                 </div>

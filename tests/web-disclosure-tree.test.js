@@ -75,7 +75,7 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
     'collapsed running tool groups use the same inline dots loader',
   );
   assert.match(bubble, /formatToolGroupSummaryLabel/);
-  assert.match(plan, /formatToolGroupSummaryLabel/);
+  assert.match(plan, /const fold = !segments\.some\(item => item\.type === "tools"/);
   assert.match(
     bubble,
     /codemini-answer-fold codemini-disclosure my-2"\s*,\s*PROCESS_META_CLASS/,

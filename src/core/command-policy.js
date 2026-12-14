@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DEFAULT_BLOCKED_COMMAND_PATTERNS, getEffectivePolicy, getShellProfile, resolveShellContext } from './shell-profile.js';
 import { getBaseConfigDir, getSkillsDir } from './paths.js';
 import { inspectShellCommandPaths } from './shell-path-policy.js';
-import { globalAppWritableRoots, isOsSandbox } from './sandbox-policy.js';
+import { isOsSandbox, sessionAppRoots } from './sandbox-policy.js';
 
 const SHELL_KEYWORDS = new Set([
   'if',
@@ -270,15 +270,13 @@ function suggestionForToken(token, config) {
   return 'Prefer structured tools like read, edit, create, grep, glob, and list first. If you need shell fallback, use allowed shell commands for search and local context such as rg, find, grep, sed, cat, or ls.';
 }
 
-function allowedPathRoots(workspaceRoot, config = {}) {
+function allowedPathRoots(workspaceRoot, config = {}, sandbox) {
+  const { shellPaths = [] } = sessionAppRoots(sandbox);
   return [
     workspaceRoot,
     path.join(getBaseConfigDir(), 'workspace'),
     getSkillsDir(),
-    // Global app dirs stay reachable from shell commands: session artifacts,
-    // uploaded attachments and the memory engine. Platform paths come from
-    // getBaseConfigDir().
-    ...globalAppWritableRoots(),
+    ...shellPaths,
     ...(Array.isArray(config?.policy?.allowed_paths) ? config.policy.allowed_paths : [])
   ]
     .map((item) => String(item || '').trim())
@@ -326,7 +324,7 @@ export function evaluateCommandPolicy(command, config, workspaceRoot = process.c
 
   const ambiguousSyntax = /[`]|\$\(|[<>]\(/.test(cmd);
 
-  const allowedRoots = allowedPathRoots(workspaceRoot, config);
+  const allowedRoots = allowedPathRoots(workspaceRoot, config, shellContext.sandbox);
   const pathInspection = inspectShellCommandPaths({
     command: cmd,
     shell: shellContext.shell,

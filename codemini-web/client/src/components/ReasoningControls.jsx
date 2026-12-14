@@ -7,6 +7,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "../../i18n/index.js";
 import {
   clearSettledReasoningGesture,
@@ -379,71 +380,101 @@ async function persistReasoningConfig({ enabled, auto, effort }) {
   return latestConfig;
 }
 
-export function ReasoningQuickControl({ enabled, auto = false, effort, disabled = false }) {
+const REASONING_PURPOSE_TABS = [
+  ["main", "modelProfilePurpose_main"],
+  ["subagent", "modelProfilePurpose_subagent"],
+  ["background", "reasoningPurposeBackground"],
+];
+
+export function ReasoningQuickControl({
+  sessionId,
+  enabled,
+  auto = false,
+  effort,
+  disabled = false,
+  modelProfilesEnabled = false,
+  reasoningByPurpose,
+}) {
   const actions = useAppActions();
   const [open, setOpen] = useState(false);
+  const [activePurpose, setActivePurpose] = useState("main");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [errorPurpose, setErrorPurpose] = useState(null);
   // Optimistic values so the controls don't flash while config persists.
-  const [optimisticEffort, setOptimisticEffort] = useState(null);
-  const [optimisticAuto, setOptimisticAuto] = useState(null);
-  const reasoningEnabled = normalizeReasoningEnabled(enabled);
-  const reasoningAuto = optimisticAuto ?? normalizeReasoningAuto(auto);
-  const reasoningEffort = normalizeReasoningEffort(effort);
-  const displayEffort = optimisticEffort ?? reasoningEffort;
-  const triggerLabel = !reasoningEnabled
+  const [optimistic, setOptimistic] = useState(null);
+  const lastManualEffort = useRef({});
+  const purpose = modelProfilesEnabled ? activePurpose : "main";
+  const reasoning = (key) => {
+    const saved = (modelProfilesEnabled && reasoningByPurpose?.[key])
+      || (key === "main" ? { enabled, auto, effort } : {});
+    const pending = optimistic?.purpose === key ? optimistic : null;
+    const savedEnabled = normalizeReasoningEnabled(saved.enabled);
+    const savedAuto = normalizeReasoningAuto(saved.auto);
+    const remembered = saved.inherited === false && (!savedEnabled || savedAuto)
+      ? lastManualEffort.current[key]
+      : null;
+    return {
+      enabled: savedEnabled,
+      auto: pending?.auto ?? savedAuto,
+      effort: pending?.effort ?? remembered ?? normalizeReasoningEffort(saved.effort),
+      inherited: saved.inherited,
+    };
+  };
+  const summary = (value) => !value.enabled
     ? t("reasoningOffShort")
-    : reasoningAuto
+    : value.auto
       ? t("reasoningEffortAutoShort")
-      : getReasoningEffortShortLabel(displayEffort);
+      : getReasoningEffortShortLabel(value.effort);
+  const main = reasoning("main");
+  const current = reasoning(purpose);
+  const canEdit = !disabled && (!modelProfilesEnabled
+    || (Boolean(sessionId) && Boolean(reasoningByPurpose?.[purpose])));
 
-  useEffect(() => {
-    if (optimisticEffort != null && reasoningEffort === optimisticEffort) {
-      setOptimisticEffort(null);
-    }
-  }, [reasoningEffort, optimisticEffort]);
-
-  useEffect(() => {
-    if (optimisticAuto != null && normalizeReasoningAuto(auto) === optimisticAuto) {
-      setOptimisticAuto(null);
-    }
-  }, [auto, optimisticAuto]);
-
-  const applyChange = async (nextEnabled, nextAuto, nextEffort) => {
-    if (saving || disabled) return;
+  const applyChange = async (nextEnabled, nextAuto, nextEffort, { inherit = false, preview = false } = {}) => {
+    if (savingRef.current || !canEdit) return;
+    savingRef.current = true;
     setSaving(true);
+    setErrorPurpose(null);
+    if (preview) setOptimistic({ purpose, effort: nextEffort, auto: nextAuto });
     try {
-      const savedConfig = await persistReasoningConfig({
-        enabled: nextEnabled,
-        auto: nextAuto,
-        effort: nextEffort,
-      });
-      if (savedConfig) {
-        actions.patchRuntimeReasoning(savedConfig);
+      if (modelProfilesEnabled) {
+        const next = inherit ? "inherit" : !nextEnabled ? "off" : nextAuto ? "auto" : nextEffort;
+        await actions.setPurposeReasoning(sessionId, purpose, next);
+        if (inherit) delete lastManualEffort.current[purpose];
+        else lastManualEffort.current[purpose] = nextEffort;
+      } else {
+        const savedConfig = await persistReasoningConfig({
+          enabled: nextEnabled, auto: nextAuto, effort: nextEffort,
+        });
+        if (savedConfig) actions.patchRuntimeReasoning(savedConfig);
+        await actions.refreshRuntimeState();
       }
-      await actions.refreshRuntimeState();
     } catch {
-      setOptimisticEffort(null);
-      setOptimisticAuto(null);
+      if (modelProfilesEnabled) setErrorPurpose(purpose);
     } finally {
+      setOptimistic(null);
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
-  const handleEnabledChange = async (checked) => {
-    await applyChange(checked, reasoningAuto, displayEffort);
-  };
-
-  const handleAutoChange = async (checked) => {
-    setOptimisticAuto(checked);
-    await applyChange(true, checked, displayEffort);
-  };
-
-  const handleEffortChange = async (level) => {
-    const next = normalizeReasoningEffort(level);
-    setOptimisticEffort(next);
-    setOptimisticAuto(false);
-    await applyChange(true, false, next);
-  };
+  const panel = (
+    <div className={cn(saving && "pointer-events-none")}>
+      <ReasoningControlsPanel
+        key={purpose}
+        idPrefix={purpose === "main" ? "input-reasoning" : `input-reasoning-${purpose}`}
+        enabled={current.enabled}
+        auto={current.auto}
+        effort={current.effort}
+        onEnabledChange={(checked) => applyChange(checked, current.auto, current.effort)}
+        onAutoChange={(checked) => applyChange(true, checked, current.effort, { preview: true })}
+        onEffortChange={(level) => applyChange(true, false, normalizeReasoningEffort(level), { preview: true })}
+        disabled={!canEdit}
+        compactStepper
+      />
+    </div>
+  );
 
   return (
     <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
@@ -458,8 +489,8 @@ export function ReasoningQuickControl({ enabled, auto = false, effort, disabled 
           disabled={disabled}
           title={t("reasoningQuickControl")}
         >
-          <Brain size={14} weight={reasoningEnabled ? "fill" : "regular"} />
-          <span className="truncate">{triggerLabel}</span>
+          <Brain size={14} weight={main.enabled ? "fill" : "regular"} />
+          <span className="truncate">{summary(main)}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -469,19 +500,47 @@ export function ReasoningQuickControl({ enabled, auto = false, effort, disabled 
         collisionPadding={12}
         className="w-[min(24rem,calc(100vw-1.5rem))] p-3.5 sm:w-96 sm:p-4"
       >
-        <div className={cn(saving && "pointer-events-none")}>
-          <ReasoningControlsPanel
-            idPrefix="input-reasoning"
-            enabled={reasoningEnabled}
-            auto={reasoningAuto}
-            effort={displayEffort}
-            onEnabledChange={handleEnabledChange}
-            onAutoChange={handleAutoChange}
-            onEffortChange={handleEffortChange}
-            disabled={disabled}
-            compactStepper
-          />
-        </div>
+        {modelProfilesEnabled ? (
+          <Tabs value={purpose} onValueChange={setActivePurpose}>
+            <TabsList aria-label={t("reasoningPurposeTabs")} className="w-full">
+              {REASONING_PURPOSE_TABS.map(([key, label]) => (
+                <TabsTrigger key={key} value={key} className="text-[11px] sm:text-[12px]">
+                  {t(label)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {REASONING_PURPOSE_TABS.map(([key]) => (
+              <TabsContent key={key} value={key}>
+                {key === purpose && (
+                  <>
+                    <div className="mb-3 flex min-h-5 items-center justify-between gap-2 text-[11px] text-(--text-muted)">
+                      <span>{reasoningByPurpose?.[purpose]
+                        ? t("reasoningPurposeEffective").replace("{{effort}}", summary(current))
+                        : "…"}</span>
+                      {current.inherited === true ? <span>{t("reasoningPurposeInherited")}</span> : null}
+                      {current.inherited === false && (
+                        <button
+                          type="button"
+                          className="rounded text-(--text-secondary) underline-offset-2 hover:underline disabled:opacity-50"
+                          disabled={!canEdit || saving}
+                          onClick={() => applyChange(null, null, null, { inherit: true })}
+                        >
+                          {t("reasoningPurposeReset")}
+                        </button>
+                      )}
+                    </div>
+                    {panel}
+                    {errorPurpose === purpose && (
+                      <p role="status" className="mt-2 text-[11px] text-(--text-muted)">
+                        {t("reasoningPurposeSaveFailed")}
+                      </p>
+                    )}
+                  </>
+                )}
+              </TabsContent>
+            ))}
+          </Tabs>
+        ) : panel}
       </PopoverContent>
     </Popover>
   );

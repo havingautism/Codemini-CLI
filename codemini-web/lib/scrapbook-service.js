@@ -1,3 +1,4 @@
+import { getModelProfileSettings, resolveModelProfileRequest } from '../../src/core/model-profiles.js';
 import {
   completeScrapbookSummaryJob,
   createScrapbookSummaryJob,
@@ -251,8 +252,12 @@ function combineNotebookSources(sources = [], maxChars = 24000) {
   return sections.join('\n\n---\n\n');
 }
 
-function resolveFastModel(config) {
-  return String(config?.model?.fast_name || config?.model?.lite_name || config?.model?.name || '').trim();
+function resolveNoteModel(config) {
+  const settings = getModelProfileSettings(config);
+  const background = settings.enabled && settings.profiles.find(({ id }) =>
+    id === (settings.assignments.background || settings.assignments.main));
+  if (background) return resolveModelProfileRequest(config, background);
+  return { model: String(config?.model?.fast_name || config?.model?.lite_name || config?.model?.name || '').trim() };
 }
 
 function isPlaceholderTitle(title, sourceUrl) {
@@ -269,8 +274,8 @@ async function generateSummaryWithModel({
   onTextDelta = null,
 }) {
   const config = await loadConfig();
-  const model = resolveFastModel(config);
-  if (!model) throw new Error('No model configured for note summaries');
+  const options = resolveNoteModel(config);
+  if (!options.model) throw new Error('No model configured for note summaries');
   const sourceBody = truncateForSummaryInput(contentText);
   if (!sourceBody) return 'No summary available yet.';
   let partialText = '';
@@ -278,7 +283,7 @@ async function generateSummaryWithModel({
     sdkProvider: config.sdk?.provider,
     baseUrl: config.gateway.base_url,
     apiKey: config.gateway.api_key,
-    model,
+    ...options,
     messages: [
       { role: 'system', content: buildScrapbookSummarySystemPrompt(config) },
       {
@@ -300,7 +305,7 @@ async function generateSummaryWithModel({
       },
     ],
     tools: [],
-    timeoutMs: Math.min(Number(config.gateway?.timeout_ms || 30000), 120000),
+    timeoutMs: options.timeoutMs ?? Math.min(Number(config.gateway?.timeout_ms || 30000), 120000),
     maxRetries: config.gateway?.max_retries ?? 1,
     onTextDelta: (delta) => {
       partialText = `${partialText}${String(delta || '')}`;
@@ -656,8 +661,8 @@ export async function generateScrapbookArtifact(entryId, kind) {
   const sourceText = combineNotebookSources(selectedNotebookSources(entry));
   if (!sourceText) throw new Error('No selected source content is available');
   const config = await loadConfig();
-  const model = resolveFastModel(config);
-  if (!model) throw new Error('No model configured for note generation');
+  const options = resolveNoteModel(config);
+  if (!options.model) throw new Error('No model configured for note generation');
   const instruction = kind === 'mindmap'
     ? [
         'Create a concise Mermaid mindmap grounded only in the provided sources.',
@@ -673,7 +678,7 @@ export async function generateScrapbookArtifact(entryId, kind) {
     sdkProvider: config.sdk?.provider,
     baseUrl: config.gateway.base_url,
     apiKey: config.gateway.api_key,
-    model,
+    ...options,
     messages: [
       { role: 'system', content: appendStructuredOutputLanguageRule(instruction, config, {
         fields: kind === 'mindmap' ? 'all mindmap labels' : 'the complete report',
@@ -681,7 +686,7 @@ export async function generateScrapbookArtifact(entryId, kind) {
       { role: 'user', content: sourceText },
     ],
     tools: [],
-    timeoutMs: Math.min(Number(config.gateway?.timeout_ms || 30000), 120000),
+    timeoutMs: options.timeoutMs ?? Math.min(Number(config.gateway?.timeout_ms || 30000), 120000),
     maxRetries: config.gateway?.max_retries ?? 1,
   });
   const content = String(result?.text || '').trim();

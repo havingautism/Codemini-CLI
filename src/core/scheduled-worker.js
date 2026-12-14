@@ -1,3 +1,4 @@
+import { resolveProfileConfig } from './model-profiles.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +41,7 @@ export async function executeScheduledRun(run, { onRuntime = () => {}, isInterru
   try {
     const root = run.task.projectDir;
     if (!(await fs.stat(root)).isDirectory()) throw new Error('Project directory is unavailable.');
-    const loaded = await loadConfig();
+    const loaded = resolveProfileConfig(await loadConfig());
     // This copy is local to the task. Never call setExecutionMode, which saves
     // a global preference and would change the user's interactive sessions.
     const config = { ...loaded, execution: { ...loaded.execution, mode: run.task.mode, approval_mode: run.task.approvalMode || loaded.execution?.approval_mode || 'auto' } };

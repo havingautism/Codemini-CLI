@@ -1,3 +1,4 @@
+import { validateModelProfileSettings } from './model-profiles.js';
 import { resolveLiteTimeoutMs } from './model-settings.js';
 import { normalizeMaxOutputTokens } from './provider/output-limit.js';
 import { normalizeExecutionMode } from './execution-mode.js';
@@ -403,6 +404,7 @@ function normalizePolicyLists(config) {
   next.shell = next.shell || {};
   next.shell.default = normalizeShellName(next.shell.default);
   next.execution = next.execution || {};
+  if (next.model_profiles != null) next.model_profiles = validateModelProfileSettings(next.model_profiles);
   next.model = next.model || {};
   if (typeof next.model.lite_name === 'string') {
     if (!next.model.fast_name) next.model.fast_name = next.model.lite_name;
@@ -808,6 +810,7 @@ export async function saveConfig(config) {
 
 async function saveConfigAtPath(configPath, config) {
   const toWrite = structuredClone(config);
+  if (toWrite.model_profiles != null) toWrite.model_profiles = validateModelProfileSettings(toWrite.model_profiles);
   if (isObject(toWrite.memory)) delete toWrite.memory.engine;
   if (toWrite?.execution && Object.prototype.hasOwnProperty.call(toWrite.execution, 'mode')) {
     toWrite.execution.mode = normalizeExecutionMode(toWrite.execution.mode);

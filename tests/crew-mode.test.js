@@ -202,13 +202,14 @@ async function withRuntime({ mode = 'plan', gitRepo = true, firstCompletion, fol
           res.end(followUpCompletion.sse);
           return;
         }
-        for (const [marker, delayMs] of Object.entries(workerDelays)) {
+        for (const [marker, delay] of Object.entries(workerDelays)) {
           const userText = messages
             .filter((message) => message?.role === 'user')
             .map((message) => typeof message.content === 'string' ? message.content : JSON.stringify(message.content))
             .join('\n');
           if (userText.includes(marker)) {
-            await new Promise((resolve) => setTimeout(resolve, Number(delayMs) || 0));
+            if (typeof delay === 'number') await new Promise((resolve) => setTimeout(resolve, delay));
+            else await delay;
             break;
           }
         }
@@ -755,11 +756,14 @@ test('crew-on run_subagent creates two worktrees; session overlay has no workers
 });
 
 test('crew queues workers beyond crew.max_workers and exposes queued status', async () => {
+  // Hold the first worker only until the queue is observable. Fixed delays
+  // also slow down every follow-up request from both workers.
+  const gate = Promise.withResolvers();
   await withRuntime({
     mode: 'code',
     firstCompletion: twoSubagentCompletion,
     crewMaxWorkers: 1,
-    workerDelays: { 'Implement frontend in isolation': 1500, 'Implement backend in isolation': 1500 },
+    workerDelays: { 'Implement frontend in isolation': gate.promise, 'Implement backend in isolation': gate.promise },
   }, async ({ dir, runtime }) => {
     await runtime.setCrewMode(true);
     await planBuildMissions(dir, [
@@ -767,11 +771,15 @@ test('crew queues workers beyond crew.max_workers and exposes queued status', as
       { title: 'Backend', paths: ['backend/**'] },
     ]);
     const submitted = runtime.submitMessage({ text: '使用子代理分别实现 frontend 和 backend' });
-    await waitForCondition(async () => {
-      const state = await readCrewStateFile(dir);
-      const statuses = listCrewWorkersFromState(state).map((worker) => worker.runStatus);
-      return statuses.includes('running') && statuses.includes('queued');
-    }, 12_000);
+    try {
+      await waitForCondition(async () => {
+        const state = await readCrewStateFile(dir);
+        const statuses = listCrewWorkersFromState(state).map((worker) => worker.runStatus);
+        return statuses.includes('running') && statuses.includes('queued');
+      }, 12_000);
+    } finally {
+      gate.resolve();
+    }
     await submitted;
     await runtime.waitForCrewIdle();
     const completed = listCrewWorkersFromState(await readCrewStateFile(dir));

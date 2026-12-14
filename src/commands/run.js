@@ -1,3 +1,4 @@
+import { resolveProfileConfig } from '../core/model-profiles.js';
 import { loadConfig } from '../core/config-store.js';
 import { buildDefaultSystemPrompt } from '../core/default-system-prompt.js';
 import { runAgentLoop } from '../core/agent-loop.js';
@@ -368,9 +369,10 @@ export async function handleRun(args) {
     throw new Error('run requires <task>');
   }
 
-  const config = applyRunApprovalMode(await loadConfig(), parsed.approvalMode);
+  const config = resolveProfileConfig(applyRunApprovalMode(await loadConfig(), parsed.approvalMode),
+    parsed.fast ? 'background' : 'main');
   const fastModel = parsed.fast ? getEnabledFastModel(config) : '';
-  config.runtime = { ...config.runtime, use_fast_model: Boolean(fastModel) };
+  config.runtime = { ...config.runtime, use_fast_model: !config.model_profiles?.enabled && Boolean(fastModel) };
   const selectedModel = parsed.fast ? (fastModel || config.model?.name) : parsed.model;
   const workspaceRoot = process.cwd();
   const imageCount = files.filter((file) => file.kind === 'image').length;
@@ -438,6 +440,7 @@ export async function handleRun(args) {
     const result = await runAgentLoop({
       systemPrompt,
       userPrompt: effectiveTask,
+      reviewRequest: parsed.task,
       userImages: attached.modelImages || [],
       model: selectedModel || config.model.name,
       toolRuntime: createToolRuntime({

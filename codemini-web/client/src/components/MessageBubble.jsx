@@ -210,7 +210,6 @@ const SKILL_DOT_STYLES = {
   always: "bg-(--accent-green)",
 };
 
-const TOOL_COLLAPSE_THRESHOLD = 1;
 const PROCESS_META_CLASS = "msg-process-meta";
 
 function compactBytes(bytes = 0) {
@@ -408,26 +407,11 @@ function isProcessGroupRunning(group) {
   return false;
 }
 
-function getProcessGroupItemCount(group) {
-  if (group?.type === "thinking") return 1;
-  if (group?.type === "tools") return Math.max(1, group.cards?.length || 0);
-  return 0;
-}
-
 function shouldCollapseProcessGroups(groups) {
-  if (!groups.length || groups.some(isProcessGroupRunning)) return false;
-  const itemCount = groups.reduce(
-    (sum, group) => sum + getProcessGroupItemCount(group),
-    0,
-  );
-  const toolCount = groups.reduce(
-    (sum, group) =>
-      group.type === "tools"
-        ? sum + Math.max(1, group.cards?.length || 0)
-        : sum,
-    0,
-  );
-  return itemCount >= 4 || (toolCount >= 2 && groups.length >= 3);
+  if (!groups.length || groups.some(group => group.type === "tools" || isProcessGroupRunning(group))) {
+    return false;
+  }
+  return groups.length >= 4;
 }
 
 function collapseProcessGroups(groups, { disabled = false } = {}) {
@@ -550,7 +534,6 @@ function DreamNotice({ notice }) {
 }
 
 function ToolGroup({ cards }) {
-  const [expanded, setExpanded] = useState(false);
   const planCards = cards.filter(isCreatePlanCard);
   const userInputCards = cards.filter(isRequestUserInputCard);
   const htmlArtifactCards = cards.filter(isHtmlArtifactCard);
@@ -560,14 +543,6 @@ function ToolGroup({ cards }) {
       !isRequestUserInputCard(card) &&
       !isHtmlArtifactCard(card),
   );
-  const total = otherCards.length;
-  const hasRunningTool = otherCards.some((card) => card.status === "running");
-  let groupStatus = "done";
-  if (otherCards.some((card) => card.status === "blocked"))
-    groupStatus = "blocked";
-  if (hasRunningTool) groupStatus = "running";
-  const shouldUseSummaryHeader = total > TOOL_COLLAPSE_THRESHOLD;
-  const summaryLabel = formatToolGroupSummaryLabel(otherCards, t);
 
   return (
     <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)}>
@@ -593,32 +568,12 @@ function ToolGroup({ cards }) {
           ))}
         </div>
       )}
-      {total > 0 && shouldUseSummaryHeader && (
-        <DisclosureRowButton
-          open={expanded}
-          className={cn(
-            "codemini-process-trigger",
-            (planCards.length > 0 ||
-              userInputCards.length > 0 ||
-              htmlArtifactCards.length > 0) &&
-              "mt-4",
-          )}
-          onClick={() => setExpanded((value) => !value)}
-          icon={<SkillStatusDot status={groupStatus} />}
-        >
-          <span>{summaryLabel}</span>
-        </DisclosureRowButton>
-      )}
-      {total > 0 && (!shouldUseSummaryHeader || expanded) && (
+      {otherCards.length > 0 && (
         <div
           className={cn(
-            shouldUseSummaryHeader
-              ? "codemini-disclosure-tree"
-              : "flex flex-col gap-2",
-            planCards.length > 0 && !shouldUseSummaryHeader && "mt-4",
-            (userInputCards.length > 0 || htmlArtifactCards.length > 0) &&
-              !shouldUseSummaryHeader &&
-              "mt-2",
+            "flex flex-col gap-2",
+            planCards.length > 0 && "mt-4",
+            (userInputCards.length > 0 || htmlArtifactCards.length > 0) && "mt-2",
           )}
         >
           {otherCards.map((card) => (
@@ -2247,7 +2202,7 @@ function renderGroupItem(group, i, pin = null) {
     )?.id;
     const firstId = group.cards?.[0]?.id;
     return (
-      <ToolGroup key={planId || firstId || `tg-${i}`} cards={group.cards} />
+              <ToolGroup key={planId || firstId || `tg-${i}`} cards={group.cards} />
     );
   }
   if (group.type === "thinking") {

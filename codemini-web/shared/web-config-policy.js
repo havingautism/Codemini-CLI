@@ -73,6 +73,7 @@ const WEB_CONFIG_SWITCHES = Object.freeze({
 });
 
 export function isWebConfigReadOnly(key) {
+  if (key === 'model_profiles' || key.startsWith('model_profiles.')) return true;
   if (Object.hasOwn(WEB_CONFIG_SWITCHES, key) || key === 'policy.allowed_paths' || key === 'policy.shell_denies') return false;
   return /^(policy|sandbox|execution|shell|webui|feishu)(\.|$)/.test(key)
     && key !== 'shell.default'

@@ -1,12 +1,17 @@
+import { getAssignedModelProfile, resolveModelProfileRequest } from './model-profiles.js';
 import { resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js';
 
 export function getEnabledFastModel(config) {
+  if (config?.model_profiles?.enabled) return getAssignedModelProfile(config, 'background').model;
   const settings = config?.model;
   if (settings?.fast_enabled === false || settings?.fast_enabled === 'false') return '';
   return String(settings?.fast_name || settings?.lite_name || '').trim();
 }
 
 export function resolveModelReasoningEffort(config, useFastModel = config?.runtime?.use_fast_model) {
+  if (config?.model_profiles?.enabled && (useFastModel || !config.runtime?.model_profile_id)) {
+    return getAssignedModelProfile(config, useFastModel ? 'background' : 'main').reasoning ?? 'auto';
+  }
   const settings = config?.model || {};
   if (useFastModel && getEnabledFastModel(config)) {
     return resolveConfiguredReasoningEffort({
@@ -35,16 +40,32 @@ export function resolveLiteTimeoutMs(config) {
 }
 
 export function resolveModelTimeoutMs(config) {
+  if (config?.model_profiles?.enabled && (!config.runtime?.model_profile_id || config.runtime.use_fast_model)) {
+    const profile = getAssignedModelProfile(config, config.runtime?.use_fast_model ? 'background' : 'main');
+    return profile.timeout_ms ?? config.gateway?.timeout_ms ?? 1800000;
+  }
   return config?.runtime?.use_fast_model && getEnabledFastModel(config)
     ? resolveLiteTimeoutMs(config)
     : config?.gateway?.timeout_ms || 1800000;
 }
 
-export function resolveAuxiliaryModel(config) {
+export function resolveAuxiliaryModel(config, purpose = 'background') {
+  const profile = getAssignedModelProfile(config, purpose);
+  if (profile) return resolveModelProfileRequest(config, profile, purpose);
   const fastModel = getEnabledFastModel(config);
   return {
     model: fastModel || String(config?.model?.name || '').trim(),
     reasoningEffort: resolveModelReasoningEffort(config, Boolean(fastModel)),
     ...(fastModel ? { timeoutMs: resolveLiteTimeoutMs(config) } : {}),
+  };
+}
+
+// Planning and spec prompts previously relied on the gateway's own defaults.
+// Respect the selected profile there too, without changing legacy payloads.
+export function resolvePlanningOptions(config) {
+  if (!config?.model_profiles?.enabled) return {};
+  return {
+    reasoningEffort: resolveModelReasoningEffort(config),
+    maxTokens: config.model?.max_output_tokens,
   };
 }

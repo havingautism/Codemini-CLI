@@ -53,6 +53,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog.jsx";
 import { cn } from "@/lib/utils";
 import {
+  buildSkillBatchMetadata,
   groupSkillsByPackage,
   skillAuthorLabel,
   skillPackageIsUpdatable,
@@ -1351,20 +1352,28 @@ function PackageBatchDialog({
   applying,
   onOpenChange,
   onApply,
-  defaultContext = "global",
 }) {
-  const [mode, setMode] = useState("agent_requested");
-  const [context, setContext] = useState(defaultContext);
+  const [mode, setMode] = useState("keep");
+  const [context, setContext] = useState("keep");
   const [enabled, setEnabled] = useState("keep");
   const isGroup = packageGroup?.kind === "group";
   const scopeName = packageGroup?.packageName || "";
 
   useEffect(() => {
     if (!open) return;
-    setMode("agent_requested");
-    setContext(defaultContext);
+    setMode("keep");
+    setContext("keep");
     setEnabled("keep");
-  }, [open, packageGroup?.key, defaultContext]);
+  }, [open, packageGroup?.key]);
+
+  const changes = {
+    ...(mode !== "keep" ? { mode } : {}),
+    ...(context !== "keep" ? { contexts: contextsFromTab(context) } : {}),
+    ...(enabled !== "keep" ? { enabled: enabled === "true" } : {}),
+  };
+  const canApply = packageGroup?.items?.some(
+    (skill) => Object.keys(buildSkillBatchMetadata(skill, changes)).length > 0,
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1387,6 +1396,7 @@ function PackageBatchDialog({
                 <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
                 <SelectContent align="start">
                   <SelectGroup>
+                    <SelectItem value="keep">{t("skillPackageKeepMode")}</SelectItem>
                     {SKILL_MODES.map((item) => (
                       <SelectItem key={item} value={item}>{t(`skillMode_${item}`)}</SelectItem>
                     ))}
@@ -1401,6 +1411,7 @@ function PackageBatchDialog({
                 </SelectTrigger>
                 <SelectContent align="start">
                   <SelectGroup>
+                    <SelectItem value="keep">{t("skillPackageKeepContext")}</SelectItem>
                     <SelectItem value="global">
                       {t("skillContextGlobal")}
                     </SelectItem>
@@ -1433,14 +1444,8 @@ function PackageBatchDialog({
           </SettingsSection>
           <div className="flex justify-end gap-2">
             <Button
-              disabled={applying || !packageGroup}
-              onClick={() =>
-                onApply?.(packageGroup, {
-                  mode,
-                  contexts: contextsFromTab(context),
-                  enabled: enabled === "keep" ? undefined : enabled === "true",
-                })
-              }
+              disabled={applying || !canApply}
+              onClick={() => onApply?.(packageGroup, changes)}
             >
               {applying ? t("loading") : t("skillPackageApplyAll")}
             </Button>
@@ -1820,18 +1825,10 @@ export function SkillPanel({ projectDirs = [] }) {
     setActionError("");
     try {
       for (const skill of packageGroup.items) {
-        const metadata = {
-          contexts: patch.contexts,
-        };
-        if (!skillRoutingAuthorLocked(skill)) {
-          metadata.mode = patch.mode;
-          metadata.disableModelInvocation = false;
-        }
-        // Builtin skills keep their own routing config; enabled isn't writable for them.
-        if (patch.enabled !== undefined && !isBuiltin(skill)) {
-          metadata.enabled = patch.enabled;
-        }
-        await api.updateSkillMetadata(skill.name, metadata);
+        const metadata = buildSkillBatchMetadata(skill, patch);
+        if (!Object.keys(metadata).length) continue;
+        const result = await api.updateSkillMetadata(skill.name, metadata);
+        if (result?.error) throw new Error(result.message);
       }
       setPendingBatchPackage(null);
       await loadSkills();
@@ -2074,7 +2071,6 @@ export function SkillPanel({ projectDirs = [] }) {
       <PackageBatchDialog
         packageGroup={pendingBatchPackage}
         open={!!pendingBatchPackage}
-        defaultContext={activeTab || "global"}
         applying={
           !!pendingBatchPackage &&
           applyingPackageKey === pendingBatchPackage.key

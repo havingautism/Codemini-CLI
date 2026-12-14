@@ -1205,3 +1205,30 @@ test('memory retrieve events attach to the user turn and merge recovery', () => 
   assert.equal(inject.recovery[0].tool, 'run');
   assert.equal(inject.recovery[0].hits[0].id, 'r1');
 });
+
+test('a response snapshot updates the current step without replacing prior prose', () => {
+  const previous = { type: 'text', text: 'Earlier step.', isStreaming: false };
+  const marker = { type: 'loop', phase: 'start', step: 2 };
+  const card = { type: 'tools', cards: [{ id: 'between', name: 'read', status: 'done' }] };
+  const next = applyStreamEventToMessage({ segments: [
+    previous, marker,
+    { type: 'text', text: 'draft A', isStreaming: true }, card,
+    { type: 'text', text: 'draft B', isStreaming: true },
+  ] }, { type: 'assistant:response', step: 2, text: 'Authoritative result.' });
+  assert.deepEqual(next.segments.map(seg => seg.text ?? seg.type),
+    ['Earlier step.', 'loop', 'Authoritative result.', 'tools']);
+  assert.equal(next.segments[0], previous);
+  assert.equal(next.segments.at(-1), card);
+  assert.equal(next.segments[2].isStreaming, false);
+});
+
+test('a step without streamed text appends the response after its marker', () => {
+  const next = applyStreamEventToMessage({
+    segments: [
+      { type: 'text', text: 'Earlier step.', isStreaming: false },
+      { type: 'loop', phase: 'start', step: 2 },
+    ],
+  }, { type: 'assistant:response', step: 2, text: 'Next step.' });
+  assert.deepEqual(next.segments.filter(seg => seg.type === 'text').map(seg => seg.text),
+    ['Earlier step.', 'Next step.']);
+});

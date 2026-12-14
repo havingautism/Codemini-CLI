@@ -4,12 +4,14 @@ import test from 'node:test';
 import { createChatCompletion, createChatCompletionStream } from '../src/core/provider/openai-compatible.js';
 import { runAgentLoop } from '../src/core/agent-loop.js';
 import { createToolRuntime } from '../src/core/tool-runtime.js';
+import { VERSION } from '../src/core/version.js';
 
 test('DeepSeek native requests replay historical thinking when tools are present', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   const requests = [];
   globalThis.fetch = async (_url, options) => {
+    assert.equal(new Headers(options.headers).get('user-agent'), `codemini/${VERSION}`);
     requests.push(JSON.parse(options.body));
     return Response.json({ choices: [{ message: { content: 'Done.' }, finish_reason: 'stop' }] });
   };
@@ -35,19 +37,22 @@ test('Kimi streaming completion returns usage nested on the final choice', async
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  globalThis.fetch = async () => new Response([
-    'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}',
-    '',
-    'data: {"usage":{},"choices":[{"delta":{},"finish_reason":"stop","usage":{"prompt_tokens":19,"completion_tokens":13,"total_tokens":32,"cached_tokens":10}}]}',
-    '',
-    'data: {"choices":[],"usage":{"total_tokens":false}}',
-    '',
-    'data: [DONE]',
-    ''
-  ].join('\n'), {
-    status: 200,
-    headers: { 'content-type': 'text/event-stream' }
-  });
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(new Headers(options.headers).get('user-agent'), `codemini/${VERSION}`);
+    return new Response([
+      'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}',
+      '',
+      'data: {"usage":{},"choices":[{"delta":{},"finish_reason":"stop","usage":{"prompt_tokens":19,"completion_tokens":13,"total_tokens":32,"cached_tokens":10}}]}',
+      '',
+      'data: {"choices":[],"usage":{"total_tokens":false}}',
+      '',
+      'data: [DONE]',
+      ''
+    ].join('\n'), {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' }
+    });
+  };
 
   let preparedPayload = null;
   const result = await createChatCompletionStream({

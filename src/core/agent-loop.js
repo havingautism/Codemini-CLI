@@ -44,7 +44,7 @@ import {
   inspectOutsideWorkspaceMutation,
 } from './approval-policy.js';
 import { remapCrewToolArguments, crewLedgerArgumentBlock } from './crew-worktree.js';
-import { requiresSandboxNetworkGrant, validateSandboxEscalationArgs } from './sandbox-policy.js';
+import { requiresSandboxNetworkGrant, validateSandboxEscalationArgs, withSandboxSession } from './sandbox-policy.js';
 import { resolveShellContext } from './shell-profile.js';
 import { fireSkillHookEvent, formatHookContextLines } from './skill-hooks-runtime.js';
 import {
@@ -619,6 +619,7 @@ export async function runAgentLoop({
   generateSummary = null,
   onCompaction = null,
 }) {
+  config = withSandboxSession(config, sessionId);
   const toolRuntime = providedToolRuntime || createToolRuntime({
     toolRegistry: providedToolRegistry,
     definitions: toolDefinitions,

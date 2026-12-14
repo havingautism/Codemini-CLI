@@ -281,3 +281,34 @@ test('read on an image can return metadata without image content', async (t) => 
     assert.equal(result.model_images, undefined);
   }
 });
+
+test('run, chat and Feishu honor model profiles, including the CLI fast role and vision settings', { timeout: 90_000 }, async t => {
+  const env = await setup(t);
+  const file = path.join(env.dir, 'config.json');
+  const config = JSON.parse(await fs.readFile(file, 'utf8'));
+  config.model_profiles = {
+    enabled: true,
+    profiles: [
+      { id: 'code', name: 'Coding', model: 'Qwen3.8-main', reasoning: 'auto', vision: false },
+      { id: 'fast', name: 'Quick', model: 'Qwen3.8-fast', reasoning: 'off', vision: true },
+    ],
+    assignments: { main: 'code', background: 'fast' },
+  };
+  await fs.writeFile(file, JSON.stringify(config));
+  for (const args of [
+    ['run', '--image', 'shot.png', 'Describe'],
+    ['chat', '--plain', 'Hello'],
+    ['feishu', 'run', 'p2p:ou_profiles', '--image', 'shot.png', '--', 'Describe'],
+    ['run', '--lite', '--image', 'shot.png', 'Describe'],
+  ]) {
+    const before = env.gateway.requests.length;
+    const result = await env.run(args);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(env.gateway.requests.length, before + 1);
+    const body = env.gateway.requests.at(-1);
+    const fast = args.includes('--lite');
+    assert.equal(body.model, fast ? 'Qwen3.8-fast' : 'Qwen3.8-main');
+    assert.equal(body.enable_thinking, fast ? false : undefined);
+    assert.equal(imagesOf(lastUser(body).content).length, fast ? 1 : 0);
+  }
+});

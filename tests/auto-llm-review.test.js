@@ -4,9 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgentLoop } from '../src/core/agent-loop.js';
-import { shouldLlmReviewAsk, describeReviewedOperation, llmReviewAutoApproves } from '../src/core/permission/llm-review.js';
+import { shouldLlmReviewAsk, describeReviewedOperation, llmReviewAutoApproves, reviewAskWithLlm } from '../src/core/permission/llm-review.js';
 import { parseRunArgs, applyRunApprovalMode, normalizeRunApprovalMode } from '../src/commands/run.js';
-import { EVAL_MAX_TOKENS } from '../src/core/command-evaluator.js';
+import { EVAL_MAX_TOKENS, evaluateCommandWithLLM } from '../src/core/command-evaluator.js';
 import { getBuiltinTools } from '../src/core/tools.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
@@ -144,6 +144,32 @@ test('LLM review helpers: auto only, ask only, rule-settled calls skipped', () =
   assert.equal(llmReviewAutoApproves({ risk: 'medium', recommendation: 'deny' }), false);
   assert.equal(llmReviewAutoApproves({ risk: 'low', recommendation: 'allow', failed: true }), false);
   assert.ok(EVAL_MAX_TOKENS <= 512);
+});
+
+test('Auto Review distinguishes built-in write from an identically named shell command', async (t) => {
+  const payloads = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const message = JSON.parse(init.body).messages.at(-1).content;
+    payloads.push(JSON.parse(message.slice(message.indexOf('{'))));
+    return Response.json({ choices: [{ message: { content: '{"risk":"medium","recommendation":"deny"}' } }] });
+  });
+  const options = {
+    config: { ...baseConfig, sdk: { provider: 'openai-compatible' }, model: { name: 'fixture' },
+      gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture' } },
+    workspaceRoot: workspace, evaluate: evaluateCommandWithLLM,
+    userRequest: 'Review lines.mjs without modifying it.',
+  };
+  await reviewAskWithLlm({ ...options, toolName: 'write', action: 'edit', args: { file_path: 'lines.mjs' } });
+  await reviewAskWithLlm({ ...options, toolName: 'Bash', action: 'shell', args: { command: 'write lines.mjs' } });
+  const [file, shell] = payloads;
+  assert.equal(file.command, shell.command);
+  assert.deepEqual(file.structuredTool, { name: 'write', action: 'edit' });
+  assert.equal(file.userRequest, options.userRequest);
+  assert.equal(file.shell, undefined);
+  assert.equal(file.powerShellVersion, undefined);
+  assert.equal(file.sandbox.enabled, false);
+  assert.equal(shell.structuredTool, undefined);
+  assert.ok(shell.shell);
 });
 
 test('1) hard denies never reach the LLM or a person', async () => {

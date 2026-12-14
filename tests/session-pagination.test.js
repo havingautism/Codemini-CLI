@@ -17,7 +17,7 @@ test('scoped cursor pages reach every session beyond 200, including timestamp ti
     closeSqliteDatabasesForTests(dir);
     if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
     else process.env.CODEMINI_GLOBAL_DIR = previous;
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
   const db = getGlobalDatabase();
   const insert = db.prepare('INSERT INTO sessions(id, created_at, updated_at, title, project_dir, message_count) VALUES (?, ?, ?, ?, ?, ?)');

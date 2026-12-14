@@ -1,3 +1,4 @@
+import { getAssignedModelProfile, profileReasoningFields, resolveProfileConfig } from './model-profiles.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
 import { normalizeModelUsage } from './model-usage.js';
@@ -44,7 +45,7 @@ import { resolveJevReviewConnection } from './jev-command-review.js';
 import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
 import { modelSupportsVision, omitModelImages } from './model-vision.js';
-import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningEffort, resolveModelTimeoutMs } from './model-settings.js';
+import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningEffort, resolveModelTimeoutMs, resolvePlanningOptions } from './model-settings.js';
 import { beginGoalState, controlGoalState, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
@@ -73,6 +74,7 @@ import {
 import {
   buildSessionTitleMessages,
   normalizeGeneratedSessionTitle,
+  normalizeManualSessionTitle,
   retrySessionTitleRequest,
   shouldReplaceSessionTitle
 } from './session-title.js';
@@ -3249,6 +3251,7 @@ async function buildAutoPlanFinalSummary({
       baseUrl: config.gateway.base_url,
       apiKey: config.gateway.api_key,
       model: model || config.model.name,
+      ...resolvePlanningOptions(config),
       messages: [
         {
           role: 'system',
@@ -3563,6 +3566,7 @@ async function buildSpecWithModel({
     baseUrl: config.gateway.base_url,
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
+    ...resolvePlanningOptions(config),
     messages: [
       { role: 'system', content: specSystemPrompt },
       { role: 'user', content: `Topic: ${topic}` }
@@ -3640,6 +3644,7 @@ async function buildPlanFromSpecWithModel({
     baseUrl: config.gateway.base_url,
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
+    ...resolvePlanningOptions(config),
     messages: [
       { role: 'system', content: planSystemPrompt },
       {
@@ -3960,6 +3965,7 @@ export function contextMeterMessages(session) {
 }
 
 export function buildRuntimeStateSnapshot({ currentSession, config, model, executionMode, extraSession, workspaceRoot, alwaysSkillNames = [], crewState, crewWorkers = [], crewInFlightIds = [], crewDirtyCount = 0 } = {}) {
+  if (!config?.runtime?.model_profile_id) config = resolveProfileConfig(config);
   const scheduledRun = getScheduledSessionInfo(currentSession?.id);
   const scheduledAttention = scheduledRun?.status === 'needs_attention'
     && !(currentSession?.messages || []).some(message => message.role === 'user' && Date.parse(message.at) > Date.parse(scheduledRun.finishedAt))
@@ -4009,7 +4015,7 @@ export function buildRuntimeStateSnapshot({ currentSession, config, model, execu
     sdkProvider: config.sdk?.provider || 'openai-compatible',
     agentRole: 'general',
     model: model || config.model?.name || '',
-    mainModel: config.model?.name || '',
+    mainModel: getAssignedModelProfile(config)?.model || config.model?.name || '',
     fastModel: getEnabledFastModel(config) || config.model?.name || '',
     jevReviewEnabled: config.jev?.enabled === true,
     jevReviewHasKey: Boolean(String(resolveJevReviewConnection(config).apiKey || '').trim()),
@@ -4018,6 +4024,15 @@ export function buildRuntimeStateSnapshot({ currentSession, config, model, execu
     reasoningEnabled: config.model?.reasoning_enabled !== false,
     reasoningAuto: normalizeReasoningAuto(config.model?.reasoning_auto),
     reasoningEffort: normalizeReasoningEffort(config.model?.reasoning_effort),
+    modelProfilesEnabled: config.model_profiles?.enabled === true,
+    reasoningByPurpose: config.model_profiles?.enabled ? Object.fromEntries(['main', 'subagent', 'background'].map(purpose => {
+      const override = config.runtime?.reasoningOverrides?.[purpose];
+      const effective = purpose === 'main' ? config.model : resolveProfileConfig(config, purpose).model;
+      return [purpose, { enabled: effective.reasoning_enabled !== false,
+        auto: normalizeReasoningAuto(effective.reasoning_auto),
+        effort: normalizeReasoningEffort(effective.reasoning_effort),
+        sendDisabled: effective.reasoning_send_disabled === true, inherited: !override }];
+    })) : null,
     activeSoul: getActiveSoulName(config, soulCategory),
     soulCategory,
     pendingPlanApproval: null,
@@ -4108,7 +4123,11 @@ export function buildPreviousTurnToolTrace(session, { maxTools = 8 } = {}) {
   return { recentTools: recentTools.reverse(), editCount };
 }
 
-export function resolveSubAgentModel(config, fallbackModel = '') {
+export function resolveSubAgentModel(config, fallbackModel = '', { planStep = false } = {}) {
+  if (config?.model_profiles?.enabled) {
+    const profile = !planStep && getAssignedModelProfile(config, 'subagent');
+    return profile?.model || String(fallbackModel || '').trim() || getAssignedModelProfile(config).model;
+  }
   return String(
     getEnabledFastModel(config)
       || fallbackModel
@@ -4119,11 +4138,11 @@ export function resolveSubAgentModel(config, fallbackModel = '') {
 
 export async function generateSessionTitle({ userText, assistantText = '', config, signal, previousTitle = '' }) {
   // Leave room for gateways that include their default reasoning in the output budget.
-  const TITLE_MAX_OUTPUT_TOKENS = 1024;
   const fallback = normalizeGeneratedSessionTitle(deriveSessionTitle([{ role: 'user', content: userText }]));
   const latestConfig = await loadConfig().catch(() => config);
   const effectiveConfig = latestConfig || config;
-  const modelOptions = resolveAuxiliaryModel(effectiveConfig);
+  const modelOptions = resolveAuxiliaryModel(effectiveConfig, 'title');
+  const TITLE_MAX_OUTPUT_TOKENS = Math.min(modelOptions.maxTokens ?? Infinity, 1024);
   if (!modelOptions.model) return previousTitle ? null : fallback;
   try {
     const result = await retrySessionTitleRequest(() => createChatCompletion({
@@ -4254,16 +4273,16 @@ function createCompactSummaryGenerator(config, signal) {
   return async (olderMessages) => {
     const latestConfig = await loadConfig().catch(() => config);
     const effectiveConfig = latestConfig || config;
-    const modelOptions = resolveAuxiliaryModel(effectiveConfig);
+    const modelOptions = resolveAuxiliaryModel(effectiveConfig, 'compact');
     if (!modelOptions.model) throw new Error('No model for context summarization');
-    const { window, ceiling } = resolveCompactBudget(effectiveConfig);
+    const { window, ceiling } = resolveCompactBudget(resolveProfileConfig(effectiveConfig, 'compact'));
     const prompt = appendStructuredOutputLanguageRule(COMPACT_SUMMARY_PROMPT, effectiveConfig, {
       fields: 'the entire summary',
     });
     const systemMessage = { role: 'system', content: prompt };
     const fixedTokens = estimateMessagesTokens([systemMessage, { role: 'user', content: '' }]);
     const historyBudget = Math.max(1, ceiling - fixedTokens);
-    const COMPACT_SUMMARY_MAX_OUTPUT_TOKENS = 4096;
+    const COMPACT_SUMMARY_MAX_OUTPUT_TOKENS = Math.min(modelOptions.maxTokens ?? Infinity, 4096);
     const outputBudget = Math.max(1, Math.min(window - ceiling, COMPACT_SUMMARY_MAX_OUTPUT_TOKENS));
     let previousSize = Infinity;
     let rejectedSize;
@@ -4578,6 +4597,7 @@ function askModel(options) {
 async function askModelInSession({
   text,
   modelText,
+  reviewRequest = text,
   modelImages = [],
   session,
   config,
@@ -4918,7 +4938,6 @@ async function askModelInSession({
       ...(config.policy || {}),
       allowed_paths: [
         ...(Array.isArray(config.policy?.allowed_paths) ? config.policy.allowed_paths : []),
-        path.join(getSessionsDir(), String(session.id)),
         getSkillsDir()
       ]
     }
@@ -6372,7 +6391,7 @@ async function askModelInSession({
     loopResult = await runAgentLoop({
       systemPrompt: skipSystemPromptInsert ? '' : effectiveSystemPrompt,
       userPrompt: loopUserPrompt,
-      reviewRequest: text,
+      reviewRequest,
       model: model || config.model.name,
       toolRuntime,
       initialMessages: initialMessagesForModel,
@@ -6615,6 +6634,7 @@ export async function runSubAgentTask({
   projectIsGit = Boolean(config?.runtime?.project_is_git),
   workspaceRoot = process.cwd(),
   inheritParentContext = false,
+  planStep = false,
 }) {
   const assignedTasks = normalizeTodos(initialTasks);
   const subSession = {
@@ -6622,7 +6642,11 @@ export async function runSubAgentTask({
     messages: [],
     todos: assignedTasks,
   };
-  const subAgentModel = resolveSubAgentModel(config, model);
+  const subAgentModel = resolveSubAgentModel(config, model, { planStep });
+  // Plan steps and forks inherit their parent. Only explicit delegation may
+  // select a worker profile, even if its wire model ID equals the parent's.
+  if (!config.runtime?.model_profile_id) config = resolveProfileConfig(config);
+  if (!planStep) config = resolveProfileConfig(config, 'subagent');
   const rolePrompt = getSubAgentRolePrompt(role);
   const cleanContextRole = role === 'reviewer' || role === 'tester';
   const copyParent = inheritParentContext === true && !cleanContextRole;
@@ -6768,7 +6792,7 @@ export async function runSubAgentTask({
       runtime: {
         ...(config.runtime || {}),
         agentTerminalSessionId: config.runtime?.agentTerminalSessionId || parentSession?.id,
-        use_fast_model: Boolean(getEnabledFastModel(config)),
+        use_fast_model: !config.model_profiles?.enabled && Boolean(getEnabledFastModel(config)),
         crew_session: crewSessionActive || Boolean(config?.runtime?.crew_session),
         crew_project_root: resolveCrewProjectRoot(workspaceRoot),
         crew_parent_shell: false,
@@ -7179,7 +7203,7 @@ async function executePlanWithSubAgents({
     const planningModel = model || config.model?.name || '';
 
     const stepGuidance = buildPipelineStepGuidance({ role: step.role, stepIndex: i, totalSteps: steps.length, isFirst: i === 0, isLast: i === steps.length - 1, priorSteps });
-    const firstModel = resolveSubAgentModel(config, planningModel);
+    const firstModel = resolveSubAgentModel(config, planningModel, { planStep: true });
 
     emitPlanEvent({
       type: 'plan:step_start',
@@ -7217,6 +7241,7 @@ async function executePlanWithSubAgents({
     }
 
     let output = await runSubAgentTask({
+      planStep: true,
       role: step.role,
       task: [renderStepContractBlock(step), step.task].filter(Boolean).join('\n\n'),
       goal,
@@ -7254,7 +7279,7 @@ ${diffReview}`.trim();
 
     while (stepFailed && retryCount < MAX_STEP_RETRIES && shouldRetryStepFailure(failureType, step.role) && !signal?.aborted) {
       retryCount += 1;
-      const retryModel = resolveSubAgentModel(config, planningModel);
+      const retryModel = resolveSubAgentModel(config, planningModel, { planStep: true });
       emitPlanEvent({
         type: 'assistant:delta',
         text: `\n[plan] Step ${i + 1}/${steps.length} retry ${retryCount}/${MAX_STEP_RETRIES} (previous: ${failureReason})\n`
@@ -7282,6 +7307,7 @@ ${diffReview}`.trim();
       });
 
       output = await runSubAgentTask({
+        planStep: true,
         role: step.role,
         task: [renderStepContractBlock(step), step.task].filter(Boolean).join('\n\n'),
         goal,
@@ -7520,6 +7546,7 @@ async function buildAutoPlanArtifact({
       baseUrl: config.gateway.base_url,
       apiKey: config.gateway.api_key,
       model: model || config.model.name,
+      ...resolvePlanningOptions(config),
       messages: [
         { role: 'system', content: plannerSystemPrompt },
         {
@@ -7697,6 +7724,7 @@ async function revisePendingPlanWithModel({
     baseUrl: config.gateway.base_url,
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
+    ...resolvePlanningOptions(config),
     messages: [
       { role: 'system', content: revisionSystemPrompt },
       {
@@ -7959,10 +7987,13 @@ export async function createChatRuntime({
   }
   let currentSession = session;
   const titleCoordinator = createSessionTitleTaskCoordinator();
-  let config = initialConfig;
+  const profilePurpose = preferFastModel ? 'background' : 'main';
+  let reasoningOverrides = {};
+  let rawConfig = initialConfig;
+  let config = resolveProfileConfig(initialConfig, profilePurpose);
   model = preferFastModel
     ? getEnabledFastModel(config) || resolveDefaultModel(config)
-    : model || currentSession?.model || resolveDefaultModel(config);
+    : model || (!config.model_profiles?.enabled && currentSession?.model) || resolveDefaultModel(config);
   scheduleMemoryReviewBacklog({ config, currentSessionId: currentSession?.id });
   if (currentSession && typeof currentSession === 'object') {
     currentSession.model = model;
@@ -8612,10 +8643,18 @@ export async function createChatRuntime({
       }).catch(() => null);
   const fileObservations = new Map();
   const attachRuntimeState = (nextConfig) => {
+    rawConfig = nextConfig;
+    nextConfig = resolveProfileConfig({
+      ...nextConfig,
+      runtime: { ...nextConfig.runtime, reasoningOverrides },
+    }, profilePurpose);
+    if (profilePurpose !== 'main' && reasoningOverrides.main && nextConfig.model_profiles?.enabled) {
+      Object.assign(nextConfig.model, profileReasoningFields(reasoningOverrides.main));
+    }
     nextConfig.runtime = {
       ...(nextConfig.runtime || {}),
       project_is_git: workspaceIsGit,
-      use_fast_model: preferFastModel && Boolean(getEnabledFastModel(nextConfig)),
+      use_fast_model: !nextConfig.model_profiles?.enabled && preferFastModel && Boolean(getEnabledFastModel(nextConfig)),
       fileObservations,
     };
     return nextConfig;
@@ -9287,8 +9326,11 @@ export async function createChatRuntime({
     const turnForbiddenTools = isCodingMode || isCrewMode ? codingTurnForbiddenTools(codingPolicy) : [];
     await persistLastSystemPrompt(activeReplySystemPrompt);
     const result = await askModel({
-      text: expandedText,
-      ...(optionModelText ? { modelText: optionModelText } : {}),
+      // Keep the original request in history (and therefore in retries).
+      // Referenced file bodies are model context, not user review instructions.
+      text: inputText,
+      modelText: optionModelText || expandedText,
+      reviewRequest: options.goalReviewRequest ?? inputText,
       modelImages: Array.isArray(options?.modelImages) ? options.modelImages : [],
       goalIteration: options.goalIteration === true,
       unattendedCommandReview: permissionBinding.unattended,
@@ -9501,11 +9543,14 @@ export async function createChatRuntime({
           execute: async (state, feedback) => {
             const first = firstIteration;
             firstIteration = false;
-            const prompt = [
-              'Work toward the active session objective. Gather actual verification evidence before claiming completion.',
+            const goalReviewRequest = [
               `Objective: ${state.objective}`,
               state.criteria && `Acceptance criteria: ${state.criteria}`,
-              state.constraints && `Constraints: ${state.constraints}`,
+              state.constraints && `Constraints: ${state.constraints}`
+            ].filter(Boolean).join('\n\n');
+            const prompt = [
+              'Work toward the active session objective. Gather actual verification evidence before claiming completion.',
+              goalReviewRequest,
               feedback && `Previous acceptance check: ${feedback}`,
               first && executionOptions.modelText
             ].filter(Boolean).join('\n\n');
@@ -9518,6 +9563,7 @@ export async function createChatRuntime({
             const result = await executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, observe, {
               ...executionOptions,
               modelText: prompt,
+              goalReviewRequest,
               modelImages: first ? executionOptions.modelImages : [],
               attachmentIds: first ? executionOptions.attachmentIds : [],
               abortSignal: signal,
@@ -9694,8 +9740,14 @@ export async function createChatRuntime({
     undoChangeSet: (id) => undoGitOplogChange(changeTracker, id),
     undoChangeSets: (ids) => undoGitOplogChanges(changeTracker, ids),
     reloadConfig: async (options = {}) => {
-      config = attachRuntimeState(await loadConfig());
-      await syncRuntimeFromConfig(options);
+      const previous = config;
+      const next = await loadConfig();
+      const profileChanged = JSON.stringify(previous.model_profiles) !== JSON.stringify(next.model_profiles);
+      if (!next.model_profiles?.enabled) reasoningOverrides = {};
+      config = attachRuntimeState(next);
+      const followsDefault = model === resolveDefaultModel(previous);
+      await syncRuntimeFromConfig(profileChanged && followsDefault && !options.model
+        ? { ...options, model: resolveDefaultModel(config) } : options);
       return config;
     },
     reloadCommandsAndSkills: async () => {
@@ -9743,10 +9795,20 @@ export async function createChatRuntime({
       config = attachRuntimeState(await loadConfig());
       return true;
     },
-    setReasoningEffort: async (next) => {
-      const raw = String(next || '').trim().toLowerCase();
-      if (!['off', 'auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(raw)) return false;
+    setReasoningEffort: async (next, { purpose = 'main' } = {}) => {
+      if (!['main', 'subagent', 'background'].includes(purpose)) return false;
+      const raw = String(next ?? 'inherit').trim().toLowerCase();
+      if (!['off', 'auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'inherit'].includes(raw)) return false;
       const normalized = raw === 'ultra' ? 'max' : raw;
+      if (config.model_profiles?.enabled) {
+        // A conversation quick control must never rewrite a shared profile.
+        reasoningOverrides = { ...reasoningOverrides };
+        if (normalized === 'inherit') delete reasoningOverrides[purpose];
+        else reasoningOverrides[purpose] = normalized;
+        config = attachRuntimeState(rawConfig);
+        return true;
+      }
+      if (purpose !== 'main' || normalized === 'inherit') return false;
       if (normalized === 'off') {
         await setConfigValue('model.reasoning_enabled', false);
       } else if (normalized === 'auto') {
@@ -9781,7 +9843,8 @@ export async function createChatRuntime({
       const soul = (await listSouls(config)).find((item) => item.category === resolvedCategory && soulNameEquals(item.name, next));
       if (!soul) return false;
       config.soul = { ...config.soul, [resolvedCategory]: soul.name, preset: soul.name, custom_path: '' };
-      await saveConfig(config);
+      // Never persist the runtime's model/gateway projection or transient fields.
+      await setConfigValue('soul', config.soul);
       config = attachRuntimeState(await loadConfig());
       return true;
     },
@@ -9842,6 +9905,25 @@ export async function createChatRuntime({
       });
       if (!title) return { error: true, message: 'Title generation failed or was cancelled' };
       return { ok: true, title, unchanged: title === previousTitle };
+    },
+    renameSessionTitle: async (title) => {
+      const next = normalizeManualSessionTitle(title);
+      if (!next) return { error: true, message: 'Title is required' };
+      if (!currentSession?.id) return { error: true, message: 'No session' };
+      const previousTitle = currentSession.title;
+      if (next === previousTitle) return { ok: true, title: next, unchanged: true };
+      const persisted = await loadSession(currentSession.id).catch(() => currentSession);
+      currentSession.title = next;
+      try {
+        await saveSession(currentSession, {
+          preserveUpdatedAt: persisted?.updatedAt || currentSession.updatedAt || ''
+        });
+      } catch (error) {
+        if (currentSession.title === next) currentSession.title = previousTitle;
+        return { error: true, message: error?.message || 'Failed to save title' };
+      }
+      titleCoordinator.emit(currentSession.id, next, { preserveUpdatedAt: true });
+      return { ok: true, title: next };
     },
     updatePendingReflect: async (patch = {}) => {
       const next = updatePendingReflectState(currentSession, patch, root);

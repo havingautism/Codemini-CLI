@@ -1,3 +1,4 @@
+import { resolveProfileConfig } from '../model-profiles.js';
 import { createChatRuntime } from '../chat-runtime.js';
 import { buildDefaultSystemPrompt } from '../default-system-prompt.js';
 
@@ -10,10 +11,10 @@ import { buildDefaultSystemPrompt } from '../default-system-prompt.js';
  * startup and background work such as title generation can finish.
  */
 export function createRuntimeRunner({ baseConfig, feishu, createRuntime = createChatRuntime, keepAliveMs = 300000 }) {
-  const config = {
+  const config = resolveProfileConfig({
     ...baseConfig,
     execution: { ...baseConfig.execution, mode: feishu.mode, approval_mode: feishu.approval_mode },
-  };
+  });
   const warm = new Map(); // session id -> { runtime, timer, approval }
 
   const release = async (sessionId) => {

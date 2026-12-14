@@ -41,6 +41,7 @@ import {
   isTodoToolCard,
   resolveToolHeaderParts,
 } from "@/lib/tool-card-display.js";
+import { shellIntent } from "@/lib/shell-intent.js";
 import { t } from "../../i18n/index.js";
 import { cn } from "@/lib/utils";
 import { PatchDiff } from "@pierre/diffs/react";
@@ -291,6 +292,7 @@ export function ToolCard({
   const [fileAction, setFileAction] = useState("");
   const [fileActionError, setFileActionError] = useState("");
   const showDetails = !collapsible || open;
+  const intent = showDetails ? null : shellIntent(card);
   const toolName = extractToolName(card.name);
   const Icon = TOOL_ICONS[toolName] || TOOL_ICONS.default;
   const isTasksTool = isTodoToolCard(card);
@@ -464,14 +466,19 @@ export function ToolCard({
             <DisclosureLeading open={open}>
               <ToolCardIcon toolName={toolName} Icon={Icon} />
             </DisclosureLeading>
-            <ToolCardHeaderMeta
+            {intent ? (
+              <>
+                <span className="min-w-0 truncate" title={intent.description}>{intent.description}</span>
+                <code className="codemini-tool-chip shrink-0 text-xs text-(--text-secondary)">{intent.name}</code>
+              </>
+            ) : <ToolCardHeaderMeta
               toolName={toolName}
               toolLabel={toolLabel}
               toolArg={toolArg}
               shouldRenderFileArg={shouldRenderFileArg}
               fileMeta={fileMeta}
               wrapArg={wrapArg}
-            />
+            />}
           </button>
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-1.5">

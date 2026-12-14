@@ -12,8 +12,9 @@ import {
   resolveSandboxPolicy,
   validateSandboxEscalationArgs,
   writableRootsForMode,
+  withSandboxSession,
 } from '../src/core/sandbox-policy.js';
-import { getSessionsDir, getSkillsDir } from '../src/core/paths.js';
+import { getSessionsDir, getSkillsDir, getUploadsDir } from '../src/core/paths.js';
 import { __setSandboxProbeTestHooks } from '../src/core/sandbox-probe.js';
 
 test('normalizeSandboxMode defaults to workspace-write on every platform', () => {
@@ -207,66 +208,41 @@ test('workspace-write crew workers can commit via parent git dirs only', () => {
   );
 });
 
-test('readonly sandbox roots expose global skills; app data dirs are writable', () => {
+test('only current-session artifacts are writable and current uploads are read-only', () => {
   const previous = process.env.CODEMINI_GLOBAL_DIR;
-  const globalDir = path.resolve('/opt/codemini-readonly-skills-global');
-  process.env.CODEMINI_GLOBAL_DIR = globalDir;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codemini-session-roots-'));
+  process.env.CODEMINI_GLOBAL_DIR = path.join(root, 'app');
   try {
-    const ws = path.join(os.tmpdir(), 'codemini-readonly-skills-ws');
-    const policy = { mode: 'workspace-write', workspaceRoot: ws, platform: 'darwin' };
-    const roots = readonlySandboxRoots(policy);
-    assert.deepEqual(roots, [getSkillsDir()]);
-    assert.equal(roots.includes(getSessionsDir()), false);
-
-    // Global app data stays outside the workspace on every platform, so the
-    // sessions and uploads dirs are writable roots.
-    const realOrResolved = (target) => {
-      try {
-        return fs.realpathSync(target);
-      } catch {
-        return target;
-      }
-    };
+    const ws = path.join(root, 'project');
+    const artifacts = path.join(getSessionsDir(), 'fixture-session');
+    const uploads = path.join(getUploadsDir(), 'fixture-session');
+    const otherArtifacts = path.join(getSessionsDir(), 'other-session');
+    for (const dir of [ws, artifacts, uploads, otherArtifacts]) fs.mkdirSync(dir, { recursive: true });
+    const input = { cwd: ws, platform: 'darwin' };
+    const config = { sandbox: { enabled: true } };
+    const policy = resolveSandboxPolicy({ ...input, config: withSandboxSession(config, 'fixture-session') });
     const writable = writableRootsForMode(policy);
-    for (const dir of [
-      getSessionsDir(),
-      path.join(globalDir, 'web-ui-uploads'),
+    assert.ok(writable.includes(fs.realpathSync(artifacts)));
+    assert.ok(!writable.includes(fs.realpathSync(os.tmpdir())));
+    assert.deepEqual(readonlySandboxRoots(policy), [
+      getSkillsDir(), fs.realpathSync(artifacts), fs.realpathSync(uploads),
+    ]);
+    assert.equal(assertSandboxWriteAllowed(path.join(artifacts, 'result.txt'), policy), null);
+    for (const file of [
+      path.join(uploads, 'photo.png'), path.join(otherArtifacts, 'result.txt'),
+      path.join(getSessionsDir(), 'index.json'), path.join(getSkillsDir(), 'demo.md'),
     ]) {
-      assert.ok(writable.includes(realOrResolved(dir)), `${dir} should be writable`);
+      assert.match(assertSandboxWriteAllowed(file, policy), /sandbox: file access denied/);
     }
-    assert.equal(writable.includes(getSkillsDir()), false);
-    assert.equal(
-      assertSandboxWriteAllowed(path.join(getSessionsDir(), 'session.json'), {
-        enabled: true,
-        mode: 'workspace-write',
-        workspaceRoot: ws,
-        platform: 'darwin',
-      }),
-      null,
-    );
-    // The memory dir stays out of the writable roots.
-    assert.equal(writable.includes(realOrResolved(path.join(globalDir, 'memory'))), false);
-    assert.match(
-      String(assertSandboxWriteAllowed(path.join(globalDir, 'memory', 'memory.db'), {
-        enabled: true,
-        mode: 'workspace-write',
-        workspaceRoot: ws,
-        platform: 'darwin',
-      }) || ''),
-      /sandbox: file access denied/,
-    );
-    assert.match(
-      String(assertSandboxWriteAllowed(path.join(getSkillsDir(), 'demo', 'SKILL.md'), {
-        enabled: true,
-        mode: 'workspace-write',
-        workspaceRoot: ws,
-        platform: 'darwin',
-      }) || ''),
-      /sandbox: file access denied/,
-    );
+    for (const sessionId of [undefined, '../other-session', '.', '..']) {
+      const unbound = resolveSandboxPolicy({ ...input, config: withSandboxSession(config, sessionId) });
+      assert.deepEqual(readonlySandboxRoots(unbound), [getSkillsDir()]);
+      assert.deepEqual(writableRootsForMode(unbound), [ws]);
+    }
   } finally {
     if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
     else process.env.CODEMINI_GLOBAL_DIR = previous;
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

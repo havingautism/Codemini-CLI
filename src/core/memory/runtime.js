@@ -278,15 +278,16 @@ function llmCaller(config, complete) {
   return async (messages, { maxTokens } = {}) => {
     const { resolveAuxiliaryModel } = await import('../model-settings.js');
     const call = complete || (await import('../provider/index.js')).createChatCompletion;
+    const modelOptions = resolveAuxiliaryModel(config);
     const result = await call({
       sdkProvider: config?.sdk?.provider,
       baseUrl: config?.gateway?.base_url,
       apiKey: config?.gateway?.api_key,
       timeoutMs: 30000,
-      ...resolveAuxiliaryModel(config),
+      ...modelOptions,
       messages,
       temperature: 0,
-      ...(maxTokens ? { maxTokens } : {})
+      ...(maxTokens ? { maxTokens: Math.min(modelOptions.maxTokens ?? Infinity, maxTokens) } : {})
     });
     const { parseModelJsonObject } = await import('../model-json.js');
     return parseModelJsonObject(result?.text || '');

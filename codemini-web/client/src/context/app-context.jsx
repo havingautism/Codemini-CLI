@@ -1280,7 +1280,9 @@ export function AppProvider({ children }) {
         api.fetchConfig().catch(() => null),
       ]);
       if (!isAlive()) return null;
-      const reasoningPatch = cfg ? extractReasoningRuntimePatch(cfg) : {};
+      const reasoningPatch = cfg && rs.modelProfilesEnabled !== true
+        ? extractReasoningRuntimePatch(cfg)
+        : {};
       const busy = !!rs.busy;
       setState((prev) => ({
         ...prev,
@@ -4203,6 +4205,27 @@ export function AppProvider({ children }) {
         }
       },
 
+      renameSessionTitle: async (sessionId, title) => {
+        try {
+          const result = await api.renameSessionTitle(sessionId, title);
+          if (result?.error || !result?.title) return result;
+          setState((prev) => ({
+            ...prev,
+            runtimeState:
+              prev.runtimeState?.sessionId === sessionId
+                ? { ...prev.runtimeState, sessionTitle: result.title }
+                : prev.runtimeState,
+            sessions: patchSidebarSession(prev.sessions, {
+              id: sessionId,
+              title: result.title,
+            }),
+          }));
+          return result;
+        } catch (err) {
+          return { error: true, message: err.message };
+        }
+      },
+
       regenerateSessionTitle: async (sessionId) => {
         setState((prev) => ({
           ...prev,
@@ -4632,6 +4655,25 @@ export function AppProvider({ children }) {
             ...patch,
           },
         });
+      },
+      setPurposeReasoning: async (sessionId, purpose, effort) => {
+        const result = await api.setRuntimeReasoning(sessionId, purpose, effort);
+        const reasoningByPurpose = result?.state?.reasoningByPurpose;
+        if (result?.ok !== true || !reasoningByPurpose?.[purpose]) {
+          throw new Error("Missing reasoning state");
+        }
+        const patch = { reasoningByPurpose };
+        setState((prev) => ({
+          ...prev,
+          runtimeState: prev.currentSessionId === sessionId
+            ? { ...prev.runtimeState, ...patch }
+            : prev.runtimeState,
+          sessionRuntimeById: {
+            ...prev.sessionRuntimeById,
+            [sessionId]: { ...prev.sessionRuntimeById[sessionId], ...patch },
+          },
+        }));
+        return result;
       },
       setCrewMode: async (sessionId, active) => {
         const sid = String(sessionId || stateRef.current.currentSessionId || "").trim();

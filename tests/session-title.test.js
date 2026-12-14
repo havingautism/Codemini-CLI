@@ -10,6 +10,7 @@ import {
   buildSessionTitleSystemPrompt,
   ensureSessionTitleEmoji,
   normalizeGeneratedSessionTitle,
+  normalizeManualSessionTitle,
   retrySessionTitleRequest,
   shouldReplaceSessionTitle,
   stripInternalTitleContext
@@ -422,6 +423,13 @@ test('title task coordinator disposal waits for an in-progress save and suppress
 
   assert.deepEqual(events, []);
   assert.equal(coordinator.schedule({ session: { id: 's2' } }), null);
+});
+
+test('manual session titles keep user wording and add a fallback emoji', () => {
+  assert.equal(normalizeManualSessionTitle('  登录修复  '), '💬 登录修复');
+  assert.equal(normalizeManualSessionTitle('🔐 已有图标'), '🔐 已有图标');
+  assert.equal(normalizeManualSessionTitle('   '), '');
+  assert.equal(normalizeManualSessionTitle('a'.repeat(60)), `💬 ${'a'.repeat(45)}...`);
 });
 
 test('manual title generation asks for different wording without changing automatic titles', () => {

@@ -6,7 +6,7 @@
  * ordinary allows run directly unless the call requests additional access.
  */
 import { isSandboxCommandApproval } from '../command-risk.js';
-import { getEnabledFastModel, resolveLiteTimeoutMs } from '../model-settings.js';
+import { resolveAuxiliaryModel } from '../model-settings.js';
 import { parsePatchText } from '../patch-parser.js';
 import { redactReviewText } from './privacy.js';
 
@@ -88,7 +88,7 @@ export async function reviewAskWithLlm({
     return { evaluation: failed('unverifiable_operation'), autoApproved: false, risk: '', command: '' };
   }
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), getEnabledFastModel(config) ? resolveLiteTimeoutMs(config) : 15000);
+  const deadline = setTimeout(() => controller.abort(), resolveAuxiliaryModel(config, 'review').timeoutMs ?? 15000);
   const reviewSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   let onAbort;
   let evaluation;
@@ -99,6 +99,7 @@ export async function reviewAskWithLlm({
     });
     evaluation = await Promise.race([halted, evaluate({
       command: operation.command,
+      ...(action && action !== 'shell' && { structuredTool: { name: toolName, action } }),
       config,
       workspaceRoot,
       capability: capability || operation.capability,

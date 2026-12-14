@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getSessionsDir, getSkillsDir, getUploadsDir } from './paths.js';
+import { getBaseConfigDir, getSessionsDir, getSkillsDir, getUploadsDir } from './paths.js';
 import { inspectSandboxAvailability, selectSandboxBackend } from './sandbox-probe.js';
 import { crewGitWritableRoots } from './crew-worktree.js';
 
@@ -10,6 +10,13 @@ export const SANDBOX_MODES = Object.freeze([
   'workspace-write',
   'danger-full-access',
 ]);
+
+const SANDBOX_SESSION = Symbol('sandbox session');
+
+// Bind the runtime-owned session, never a value loaded from config or tool args.
+export function withSandboxSession(config, sessionId) {
+  return { ...config, [SANDBOX_SESSION]: sessionId };
+}
 
 /** Network access must be explicitly enabled. */
 export function normalizeSandboxNetwork(value) {
@@ -82,6 +89,7 @@ export function resolveSandboxPolicy({
   const workspaceRoot = path.resolve(
     String(config?.sandbox?.workspace_root || cwd || process.cwd()),
   );
+  const sessionScope = config?.[SANDBOX_SESSION] ? { sessionId: config[SANDBOX_SESSION] } : {};
   if (!enabled) {
     return {
       enabled: false,
@@ -89,6 +97,7 @@ export function resolveSandboxPolicy({
       backend: 'none',
       workspaceRoot,
       platform,
+      ...sessionScope,
     };
   }
   const mode = normalizeSandboxMode(
@@ -102,6 +111,7 @@ export function resolveSandboxPolicy({
       backend: 'none',
       workspaceRoot,
       platform,
+      ...sessionScope,
     };
   }
   const backend = selectSandboxBackend(sandboxBackendOptions(config, platform));
@@ -111,6 +121,7 @@ export function resolveSandboxPolicy({
     backend,
     workspaceRoot,
     platform,
+    ...sessionScope,
   };
 }
 
@@ -161,17 +172,17 @@ export function writableRootsForMode(policy) {
   if (mode === 'danger-full-access') return null; // unrestricted
   if (mode === 'read-only') return [];
   const roots = [path.resolve(policy.workspaceRoot || process.cwd())];
-  try {
-    roots.push(fs.realpathSync(os.tmpdir()));
-  } catch {
-    roots.push(path.resolve(os.tmpdir()));
-  }
-  // Also grant the unresolved tmpdir spelling for in-process file tools.
   const tmp = path.resolve(os.tmpdir());
-  if (!roots.includes(tmp)) roots.push(tmp);
-  for (const extra of globalAppWritableRoots()) {
-    if (!roots.includes(extra)) roots.push(extra);
+  const realTmp = realOrResolved(tmp);
+  const appDir = realOrResolved(getBaseConfigDir());
+  // A broad temp grant must not cover the app store when CODEMINI_GLOBAL_DIR
+  // is itself under the system temp directory.
+  if (!pathUnderRoot(appDir, realTmp)) {
+    if (!roots.includes(realTmp)) roots.push(realTmp);
+    if (!roots.includes(tmp)) roots.push(tmp);
   }
+  const artifactRoot = sessionAppRoots(policy).artifacts;
+  if (artifactRoot && !roots.includes(artifactRoot)) roots.push(artifactRoot);
   // Crew worktrees are not a separate git repo: commit writes the parent
   // objects/worktree gitdir/crew refs. Do not grant the parent checkout,
   // hooks, or config.
@@ -181,35 +192,48 @@ export function writableRootsForMode(policy) {
   return roots;
 }
 
-/**
- * Global app dirs that stay writable in workspace-write mode. They live outside
- * every workspace: session artifacts (transcripts, tool results, task logs) and
- * attachments uploaded through the Web UI / `--image`. Paths are derived per
- * platform (%APPDATA% on Windows, ~/Library/Preferences on macOS,
- * XDG_CONFIG_HOME on Linux). Memory and config stay out.
- */
-export function globalAppWritableRoots() {
-  return [getSessionsDir(), getUploadsDir()].map((entry) => {
-    const dir = path.resolve(entry);
-    try {
-      return fs.realpathSync(dir);
-    } catch {
-      return dir;
-    }
-  });
+function realOrResolved(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
 }
 
-/**
- * Host paths the sandbox may read in addition to the workspace.
- * Global skills stay available for SKILL.md scripts/references; config and
- * memory stay out. Sessions and uploads are writable roots instead (see
- * globalAppWritableRoots), not read-only ones.
- */
+export function sessionAppRoots(policy = {}) {
+  const id = policy.sessionId;
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/.test(id)) return {};
+  const appDir = realOrResolved(getBaseConfigDir());
+  const scoped = (base) => {
+    const requested = path.join(base, id);
+    const expected = path.join(appDir, path.basename(base), id);
+    try {
+      const actual = fs.realpathSync(requested);
+      // Never mount a symlink to a different session or outside the app store.
+      if (!path.relative(expected, actual) && fs.statSync(actual).isDirectory()) {
+        return { actual, requested };
+      }
+    } catch {
+      // The app creates these directories as needed.
+    }
+    return {};
+  };
+  const artifacts = scoped(getSessionsDir());
+  const uploads = scoped(getUploadsDir());
+  return {
+    artifacts: artifacts.actual,
+    uploads: uploads.actual,
+    shellPaths: [...new Set([artifacts.actual, artifacts.requested, uploads.actual, uploads.requested].filter(Boolean))],
+  };
+}
+
+/** Additional read roots on backends that require an explicit read allowlist. */
 export function readonlySandboxRoots(policy = {}) {
   const workspace = path.resolve(policy.workspaceRoot || process.cwd());
-  const skillsDir = path.resolve(getSkillsDir());
-  if (pathUnderRoot(skillsDir, workspace)) return [];
-  return [skillsDir];
+  const { artifacts, uploads } = sessionAppRoots(policy);
+  return [path.resolve(getSkillsDir()), artifacts, uploads].filter(
+    (dir) => dir && !pathUnderRoot(dir, workspace),
+  );
 }
 
 function pathUnderRoot(targetAbs, rootAbs) {

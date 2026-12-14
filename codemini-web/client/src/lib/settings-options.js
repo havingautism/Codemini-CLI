@@ -203,8 +203,9 @@ export function getSettingsOptions(key, context) {
 }
 
 export const SETTINGS_TABS = [
-  { id: "connection", labelKey: "gateway" },
-  { id: "model", labelKey: "model" },
+  { id: "connection", labelKey: "modelProviderTab" },
+  { id: "model", labelKey: "modelProfilesTitle" },
+  { id: "model-assignments", labelKey: "profileAssignments" },
   { id: "decision", labelKey: "decision" },
   { id: "execution", labelKey: "execution" },
   { id: "web", labelKey: "webSearch" },
