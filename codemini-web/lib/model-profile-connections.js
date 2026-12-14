@@ -15,7 +15,13 @@ export function mergeModelProfileConnectionKeys(config, input) {
         if (legacyKey && (old.base_url !== connection.base_url || old.protocol !== connection.protocol)) {
           throw new Error('Replace or clear the saved API key before changing the provider endpoint or protocol.');
         }
-        return legacyKey ? { ...connection, api_key: legacyKey } : connection;
+        if (legacyKey) return { ...connection, api_key: legacyKey };
+        const gatewayKey = String(config?.gateway?.api_key || '');
+        const gatewayUrl = String(config?.gateway?.base_url || '').trim().replace(/\/+$/, '');
+        const sameGateway = gatewayKey
+          && connection.protocol === config?.sdk?.provider
+          && connection.base_url.replace(/\/+$/, '') === gatewayUrl;
+        return sameGateway ? { ...connection, api_key: gatewayKey } : connection;
       }
       return connection;
     }),

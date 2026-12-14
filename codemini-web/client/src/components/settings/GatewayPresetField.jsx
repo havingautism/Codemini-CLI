@@ -20,15 +20,15 @@ export function findGatewayPreset(id, protocol, baseUrl) {
     || catalog.providers.find(matches);
 }
 
-const fieldShellClass = "flex min-h-9 w-full min-w-0 items-center rounded-(--radius-control) border border-(--border-strong) bg-(--bg-input) text-[13px] font-normal text-(--text-primary) transition-[border-color,background-color] outline-none hover:border-(--control-border-hover) hover:bg-(--bg-primary)";
+const fieldShellClass = "gateway-field-shell flex h-9 min-h-9 w-full min-w-0 items-center rounded-(--radius-control) border border-(--border-strong) bg-(--bg-input) text-[13px] font-normal text-(--text-primary) transition-[border-color,background-color] outline-none hover:border-(--control-border-hover) hover:bg-(--bg-primary)";
 
 const menuItemClass = "relative z-1 flex min-h-8 cursor-pointer items-center gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-[13px] text-(--text-primary) outline-none transition-colors data-[selected=true]:bg-(--bg-hover) data-[disabled=true]:cursor-default data-[disabled=true]:text-(--text-muted) data-[disabled=true]:opacity-60";
 
-const popoverSearchInputClass = "min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-(--text-primary) outline-none placeholder:text-(--text-muted)";
+const popoverSearchInputClass = "gateway-preset-search-input h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent p-0 text-[13px] text-(--text-primary) shadow-none outline-none ring-0 placeholder:text-(--text-muted)";
 
 function PopoverSearchBar({ value, onValueChange, label, placeholder }) {
   return (
-    <div className="mb-1.5 flex h-8 items-center gap-2 rounded-(--radius-control) bg-(--bg-hover) px-2.5 text-(--text-muted)">
+    <div className="gateway-preset-search mb-1.5 flex h-8 items-center gap-2 rounded-(--radius-control) bg-(--bg-hover) px-2.5 text-(--text-muted)">
       <MagnifyingGlass size={14} aria-hidden="true" className="shrink-0" />
       <Command.Input
         value={value}
@@ -282,12 +282,17 @@ export function GatewayModelField({ id, value, models = [], placeholder, disable
   );
 }
 
-function GatewayLogo({ index, custom = false, fallbackLabel = "" }) {
+export function ProviderLogo({ connection, className = "" }) {
+  const preset = connection ? findGatewayPreset(connection.preset, connection.protocol, connection.base_url) : undefined;
+  return <GatewayLogo className={className} index={preset?.logoIndex} custom={!connection || (!preset && !connection.base_url)} fallbackLabel={connection?.name || preset?.name} />;
+}
+
+function GatewayLogo({ index, custom = false, fallbackLabel = "", className = "" }) {
   if (custom) {
     return (
       <span
         aria-hidden="true"
-        className="inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-(--bg-hover) text-(--text-muted)"
+        className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-(--bg-hover) text-(--text-muted)", className)}
       >
         <SlidersHorizontal size={12} />
       </span>
@@ -298,7 +303,7 @@ function GatewayLogo({ index, custom = false, fallbackLabel = "" }) {
     return (
       <span
         aria-hidden="true"
-        className="inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-(--bg-hover) text-[10px] font-semibold text-(--text-muted)"
+        className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-(--bg-hover) text-[10px] font-semibold text-(--text-muted)", className)}
       >
         {initial}
       </span>
@@ -311,7 +316,7 @@ function GatewayLogo({ index, custom = false, fallbackLabel = "" }) {
   return (
     <span
       aria-hidden="true"
-      className="inline-block size-5 shrink-0 rounded-[5px] bg-white bg-no-repeat shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)]"
+      className={cn("inline-block size-5 shrink-0 rounded-[5px] bg-white bg-no-repeat shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)]", className)}
       style={{
         backgroundImage: `url("${gatewayLogoSheet}")`,
         backgroundPosition: `${posX}% ${posY}%`,

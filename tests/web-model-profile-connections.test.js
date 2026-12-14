@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getModelProfileSettings, validateModelProfileSettings } from '../src/core/model-profiles.js';
 import { mergeModelProfileConnectionKeys } from '../codemini-web/lib/model-profile-connections.js';
-import { changesActiveProfileDestination, prepareModelProfileDraft } from '../codemini-web/client/src/lib/model-profile-draft.js';
+import { changesActiveProfileDestination, prepareModelProfileDraft, presentModelProfiles } from '../codemini-web/client/src/lib/model-profile-draft.js';
 
 const origin = { protocol: 'openai-compatible', base_url: 'https://work.example/v1' };
 const remote = { id: 'remote', name: 'Remote', protocol: 'openai-compatible', base_url: 'https://remote.example/v1' };
@@ -46,6 +46,40 @@ test('validating and posting an unrelated Profile edit cannot erase provider key
   assert.equal(submit(), 'replacement');
   draft.connections[0].api_key = null;
   assert.equal(submit(), '');
+});
+
+test('an older gateway is presented as one provider and keeps its key on save', () => {
+  const stored = getModelProfileSettings({
+    sdk: { provider: 'openai-compatible' },
+    gateway: { base_url: 'https://api.deepseek.com', api_key: 'legacy-key' },
+    model: { name: 'deepseek-chat' },
+  });
+  const view = {
+    sdk: { provider: 'openai-compatible' },
+    gateway: { base_url: 'https://api.deepseek.com', hasApiKey: true },
+    model_profiles: stored,
+  };
+  const presented = presentModelProfiles(view);
+  assert.equal(presented.enabled, true);
+  assert.equal(presented.connections[0].name, 'DeepSeek');
+  assert.equal(presented.connections[0].hasApiKey, true);
+  assert.equal(presented.profiles[0].connection_id, presented.connections[0].id);
+  const legacy = { protocol: 'openai-compatible', base_url: 'https://api.deepseek.com' };
+  assert.equal(changesActiveProfileDestination(stored, prepareModelProfileDraft(presented), legacy, legacy), false);
+  assert.equal(presentModelProfiles({ ...view, model_profiles: presented }), presented);
+  const saved = mergeModelProfileConnectionKeys({
+    sdk: view.sdk,
+    gateway: { base_url: 'https://api.deepseek.com', api_key: 'legacy-key' },
+    model_profiles: stored,
+  }, prepareModelProfileDraft(presented));
+  assert.equal(saved.connections[0].api_key, 'legacy-key');
+  const moved = prepareModelProfileDraft(structuredClone(presented));
+  moved.connections[0].base_url = 'https://other.example/v1';
+  assert.equal(Object.hasOwn(mergeModelProfileConnectionKeys({
+    sdk: view.sdk,
+    gateway: { base_url: 'https://api.deepseek.com', api_key: 'legacy-key' },
+    model_profiles: stored,
+  }, moved).connections[0], 'api_key'), false);
 });
 
 test('only an effective change of assigned model destination needs a routing warning', () => {

@@ -103,7 +103,7 @@ test('settings show new limits and security status with matching defaults and ra
     }
     assert.equal(fields.find(f => f.path === 'sandbox.network').onValue, 'allow-all');
     assert.equal(fields.find(f => f.path === 'policy.allowed_paths').control, 'textarea');
-    assert.ok(fields.some(f => f.path === 'model.fast_name'));
+    assert.equal(fields.some(f => f.path === 'model.fast_name'), false);
     const autoCompact = fields.find(f => f.path === 'context.auto_compact');
     assert.equal(autoCompact?.tab, 'context');
     assert.equal(autoCompact?.control, 'switch');

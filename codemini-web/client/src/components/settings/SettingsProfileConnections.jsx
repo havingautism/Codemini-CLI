@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { CaretLeft } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingsField } from "@/components/settings/SettingsField.jsx";
 import { SettingsSection } from "@/components/settings/SettingsSection.jsx";
 import { SettingsSecretField } from "@/components/settings/SettingsSecretField.jsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { findGatewayPreset, GatewayPresetField } from "@/components/settings/GatewayPresetField.jsx";
+import { findGatewayPreset, GatewayPresetField, ProviderLogo } from "@/components/settings/GatewayPresetField.jsx";
 import { t } from "../../../i18n/index.js";
 
 export function SettingsProfileConnections({ value, onChange, disabled }) {
@@ -37,7 +38,7 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
     const used = affected(target.id);
     return <SettingsSection title={t("profileProviderEdit")} description={t("profileEditorDraft")}>
       <div className="flex justify-between gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => setEditing("")}>{t("profileProviderBack")}</Button>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("profileProviderBack")} onClick={() => setEditing("")}><CaretLeft size={16} /></Button>
         <Button type="button" variant="ghost" size="sm" disabled={disabled || used.length > 0} onClick={() => {
           replace(connections.filter((c) => c.id !== editing));
           setEditing("");
@@ -85,15 +86,20 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
       {t("profileProviderAdd")}
     </Button></div>
     {connections.length > 0 && <div className="divide-y divide-(--border-default) rounded-lg border border-(--border-default)">
-      {connections.map((connection) => <div key={connection.id} className="flex items-start justify-between gap-3 p-3">
-        <div className="min-w-0">
-          <div className="break-words text-[13px] font-medium">{connection.name || t("profileProviderName")}</div>
-          <div className="break-all text-xs text-(--text-muted)">{connection.base_url || t("profileProviderUrl")}</div>
-          <div className="mt-1 text-xs text-(--text-muted)">{t("profileProviderUseCount").replace("{n}", String(affected(connection.id).length))}</div>
+      {connections.map((connection) => (
+        <div key={connection.id} className="flex items-start justify-between gap-3 p-3">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <ProviderLogo connection={connection} className="mt-0.5" />
+            <div className="min-w-0">
+              <div className="break-words text-[13px] font-medium">{connection.name || t("profileProviderName")}</div>
+              <div className="break-all text-xs text-(--text-muted)">{connection.base_url || t("profileProviderUrl")}</div>
+              <div className="mt-1 text-xs text-(--text-muted)">{t("profileProviderUseCount").replace("{n}", String(affected(connection.id).length))}</div>
+            </div>
+          </div>
+          <Button type="button" variant="outline" size="sm" disabled={disabled}
+            onClick={() => { setCustom(false); setEditing(connection.id); }}>{t("profileProviderEdit")}</Button>
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={disabled}
-          onClick={() => { setCustom(false); setEditing(connection.id); }}>{t("profileProviderEdit")}</Button>
-      </div>)}
+      ))}
     </div>}
   </SettingsSection>;
 }

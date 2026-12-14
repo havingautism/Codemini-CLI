@@ -122,6 +122,13 @@ test('equal model IDs keep per-purpose reasoning, timeout, token and vision sett
   assert.equal(resolveAuxiliaryModel(child, 'review').reasoningEffort, 'medium');
   assert.equal(config.model.name, 'legacy-main');
   assert.equal(config.gateway.timeout_ms, 15000);
+  config.model_profiles.profiles[0].max_retries = 4;
+  assert.equal(resolveProfileConfig(config).gateway.max_retries, 4);
+  assert.equal(resolveProfileConfig(config, 'subagent').gateway.max_retries, 0);
+  assert.throws(() => validateModelProfileSettings({
+    ...config.model_profiles,
+    profiles: [{ ...config.model_profiles.profiles[0], max_retries: -1 }],
+  }));
 });
 
 test('title and auto review issue separate requests through the same connection, with independent limits', async t => {

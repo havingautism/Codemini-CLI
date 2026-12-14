@@ -3,7 +3,7 @@ import { resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js
 const LEGACY = Symbol("legacy model connection");
 const PROTOCOLS = ["openai-compatible", "anthropic"];
 export const MODEL_PROFILE_PURPOSES = ['main', 'subagent', 'background', 'review', 'title', 'compact'];
-const PROFILE_FIELDS = ['id', 'name', 'model', 'reasoning', 'timeout_ms', 'max_context_tokens', 'max_output_tokens', 'vision', 'connection_id'];
+const PROFILE_FIELDS = ['id', 'name', 'model', 'reasoning', 'timeout_ms', 'max_retries', 'max_context_tokens', 'max_output_tokens', 'vision', 'connection_id'];
 const REASONING = new Set(['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max']);
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -34,6 +34,12 @@ function normalizeProfile(input) {
   };
   if (input.connection_id != null) profile.connection_id = label(input.connection_id, 'connection id', 64);
   if (!REASONING.has(profile.reasoning)) throw new Error('Invalid profile reasoning');
+  if (input.max_retries != null && input.max_retries !== '') {
+    if (!Number.isSafeInteger(input.max_retries) || input.max_retries < 0 || input.max_retries > 10) {
+      throw new Error('Invalid profile max_retries');
+    }
+    profile.max_retries = input.max_retries;
+  }
   for (const key of ['timeout_ms', 'max_context_tokens', 'max_output_tokens']) {
     const value = input[key];
     if (value == null || value === '') continue;
@@ -221,7 +227,13 @@ export function resolveProfileConfig(config, purpose = 'main') {
       max_context_tokens: profile.max_context_tokens ?? config.model?.max_context_tokens,
       max_output_tokens: profile.max_output_tokens ?? null,
     },
-    gateway: { ...config.gateway, base_url: connection.baseUrl, api_key: connection.apiKey, timeout_ms: profile.timeout_ms ?? config.gateway?.timeout_ms },
+    gateway: {
+      ...config.gateway,
+      base_url: connection.baseUrl,
+      api_key: connection.apiKey,
+      timeout_ms: profile.timeout_ms ?? config.gateway?.timeout_ms,
+      ...(Number.isSafeInteger(profile.max_retries) ? { max_retries: profile.max_retries } : {}),
+    },
     runtime: { ...config.runtime, model_profile_id: profile.id, use_fast_model: false },
   };
 }

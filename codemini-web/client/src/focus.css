@@ -21,7 +21,9 @@
 /* Draw focus on the search shell so the icon and text share one edge. */
 .panel-search-field:focus-within,
 .scrapbook-picker-search-shell:focus-within,
-.action-skill-palette-search-shell:focus-within {
+.action-skill-palette-search-shell:focus-within,
+.gateway-preset-search:focus-within,
+.gateway-field-shell:focus-within {
   outline: 1px solid var(--focus-indicator);
   outline-offset: -1px;
 }
@@ -34,7 +36,9 @@
   .codemini-sidebar-search-field,
   .codemini-input-shell,
   .scrapbook-picker-search-shell,
-  .action-skill-palette-search-shell
+  .action-skill-palette-search-shell,
+  .gateway-preset-search,
+  .gateway-field-shell
 ) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):is(:hover, :focus, :focus-visible) {
   background: transparent;
   background-color: transparent;
@@ -42,7 +46,7 @@
   box-shadow: none;
 }
 
-:root[data-theme] :is(.panel-search-field, .codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell, .project-picker-address, .project-picker-search, .codemini-sidebar-search-field) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
+:root[data-theme] :is(.panel-search-field, .codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell, .project-picker-address, .project-picker-search, .codemini-sidebar-search-field, .gateway-preset-search, .gateway-field-shell) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
   outline: none;
   box-shadow: none;
 }
@@ -77,12 +81,14 @@
   :root[data-theme] .codemini-input-shell:has(textarea:focus),
   .panel-search-field:focus-within,
   .scrapbook-picker-search-shell:focus-within,
-  .action-skill-palette-search-shell:focus-within {
+  .action-skill-palette-search-shell:focus-within,
+  .gateway-preset-search:focus-within,
+  .gateway-field-shell:focus-within {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
 
-  :root[data-theme] :is(.panel-search-field, .codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
+  :root[data-theme] :is(.panel-search-field, .codemini-input-shell, .scrapbook-picker-search-shell, .action-skill-palette-search-shell, .gateway-preset-search, .gateway-field-shell) :is(input, textarea):not([type="checkbox"]):not([type="radio"]):focus {
     outline: none;
   }
 }
