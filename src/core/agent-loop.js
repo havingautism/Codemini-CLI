@@ -106,7 +106,7 @@ function buildApprovalBlockedResult(toolName, args = {}, approvalReason = '', au
       ...(feedback ? { [automaticReview ? 'review_feedback' : 'user_feedback']: feedback } : {}),
       guidance: feedback
         ? 'Follow the feedback. Choose an operation with less privilege or narrower side effects. Do not rephrase or retry the same restricted operation.'
-        : 'Do not retry this command or similar test/build/dev-server verification commands unless the user explicitly asks. If code edits are already complete, treat the implementation task as done: summarize the changes, set Verified to none or deferred, and hand off verification to the user or a later tester step instead of looping on run.'
+        : 'Do not retry this command or similar test/build/dev-server verification commands unless the user explicitly asks. If code edits are already complete, treat the implementation task as done: summarize the changes, set Verified to none or deferred, and hand off verification to the user or a later tester step instead of looping on the same shell command.'
     };
   }
   return {
@@ -1033,6 +1033,17 @@ export async function runAgentLoop({
       calls: callsWithMeta,
       visibleNames: visibleToolNames,
     } = toolRuntime.beginModelResponse(toolCalls, { completionTruncated });
+    // Aliased/case-corrected names: record the registered name in history so the
+    // model sees the canonical tool name on later turns instead of repeating it.
+    for (const { call, toolName, requestedName } of callsWithMeta) {
+      if (!requestedName || requestedName === toolName) continue;
+      call.name = toolName;
+      for (const tc of Array.isArray(assistantMessage.tool_calls) ? assistantMessage.tool_calls : []) {
+        if (String(tc?.id || '') !== String(call.id || '')) continue;
+        if (tc.function && typeof tc.function === 'object') tc.function.name = toolName;
+        else if ('name' in tc) tc.name = toolName;
+      }
+    }
 
     // Approval checks first — must be done synchronously before any execution
     const approvalResults = new Map();

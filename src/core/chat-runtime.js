@@ -1147,7 +1147,7 @@ export function getSubAgentRolePrompt(role) {
       'Your job is to synthesize the results of all prior steps into a concise, actionable final summary.',
       'Primary input: the accumulated plan file context and handoff packets already included in your task.',
       'Do NOT browse the codebase. Your only tools are read, tool_search, and skill.',
-      'Do NOT call list, grep, run, edit, write, apply_patch, delete, or any other tool — they are unavailable and will fail.',
+      'Do NOT call list, grep, the shell tool (Bash or Powershell), edit, write, apply_patch, delete, or any other tool — they are unavailable and will fail.',
       'Use read ONLY when you have a specific artifact path from handoff/context that is not already covered in the plan file.',
       'If the plan file and handoff evidence are sufficient, produce the summary without any tool calls.',
       'Output format — keep it short and direct:',
