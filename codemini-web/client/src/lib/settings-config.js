@@ -1,3 +1,4 @@
+import { AGENT_STEP_PRESETS } from "./settings-number-presets.js";
 import { WEB_CONFIG_INTEGER_LIMITS } from '../../../shared/web-config-policy.js';
 import { t } from "../../i18n/index.js";
 
@@ -12,6 +13,7 @@ export function buildSettingsFields() {
       ...WEB_CONFIG_INTEGER_LIMITS["execution.max_steps"],
       step: 1,
       placeholder: "500",
+      presets: AGENT_STEP_PRESETS,
     },
     {
       tab: "execution",

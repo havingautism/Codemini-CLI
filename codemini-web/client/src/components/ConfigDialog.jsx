@@ -50,6 +50,7 @@ import { SettingsSegmentedControl } from "@/components/settings/SettingsSegmente
 import { SettingsChoiceList } from "@/components/settings/SettingsChoiceList.jsx";
 import { SettingsProviderCards } from "@/components/settings/SettingsProviderCards.jsx";
 import { SettingsPercentField } from "@/components/settings/SettingsPercentField.jsx";
+import { SettingsNumberPresets } from "@/components/settings/SettingsNumberPresets.jsx";
 import { SettingsStorage } from "@/components/settings/SettingsStorage.jsx";
 import { ConfirmDialog } from "@/components/ConfirmDialog.jsx";
 import { SettingsAppearance } from "@/components/settings/SettingsAppearance.jsx";
@@ -562,6 +563,13 @@ export function ConfigDialog({
           className="font-mono text-[12px]"
         />
       );
+    }
+
+    if (field.control === "number" && field.presets?.length) {
+      return <SettingsNumberPresets id={field.path} label={field.label} options={field.presets}
+        value={value} min={field.min} max={field.max} step={field.step}
+        placeholder={field.placeholder || ""} disabled={disabled}
+        onChange={(next) => handleChange(field.path, next)} />;
     }
 
     return (

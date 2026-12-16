@@ -311,3 +311,76 @@ test('a prompt sent during a live turn is rejected with BUSY instead of being dr
     }
   });
 });
+
+test('live web events and reopened SQLite transcript preserve each delegation outcome and its checklist', async () => {
+  const previousGlobalDir = process.env.CODEMINI_GLOBAL_DIR;
+  const globalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-delegation-status-'));
+  process.env.CODEMINI_GLOBAL_DIR = globalDir;
+  const sessionId = 'delegation-status';
+  const done = Promise.withResolvers();
+  let client = { sessionMessagesById: {} };
+  const { reduceSessionTranscriptEvent } = await import('../codemini-web/client/src/lib/session-state.js');
+  const { findCreatePlanCard, planCardPresentation, settleCompletedPlanToolCards } = await import('../codemini-web/client/src/lib/plan-ui-state.js');
+  const { getTodoToolItems } = await import('../codemini-web/client/src/lib/tool-card-display.js');
+  const tasks = Array.from({ length: 5 }, (_, index) => ({
+    content: `Check item ${index + 1}`, status: index < 2 ? 'completed' : 'pending',
+  }));
+  const runtime = {
+    getCurrentSessionId: () => sessionId,
+    getRuntimeState: () => ({ sessionId }),
+    getLastSystemPrompt: () => '',
+    setRequestToolApproval() {},
+    setRequestUserInput() {},
+    setOnTitleUpdate() {},
+    setOnTitleStatus() {},
+    async submit(_line, emit) {
+      emit({ type: 'assistant:start' });
+      for (const [id, name] of [['sub', 'run_subagent'], ['fork', 'fork_task']]) {
+        emit({ type: 'tool:start', id, name, arguments: JSON.stringify({ name: id, tasks }) });
+        emit({ type: 'plan:step_start', toolCallId: id, step: 1, total: 1, status: 'running' });
+      }
+      emit({ type: 'plan:step_done', toolCallId: 'sub', step: 1, total: 1, status: 'done' });
+      emit({ type: 'tool:end', id: 'sub', name: 'run_subagent' });
+      // Runtime result metadata also covers a missing plan:step_done (e.g. reconnect).
+      const resultMeta = { status: 'incomplete', stopReason: 'max_steps' };
+      emit({ type: 'tool:end', id: 'fork', name: 'fork_task', resultMeta });
+      emit({ type: 'tool:result', id: 'fork', name: 'fork_task', content: 'Partial branch result', resultMeta });
+      return { type: 'assistant', text: 'Parent replied' };
+    },
+  };
+  const bridge = new RuntimeBridge(runtime, {
+    sessionId,
+    onEvent(event) {
+      client = reduceSessionTranscriptEvent(client, { ...event, sessionId });
+      if (event.type === 'submit:done') done.resolve();
+    },
+  });
+  let restoredBridge;
+  try {
+    bridge.handleSubmit('Review two branches');
+    await done.promise;
+    await bridge.dispose();
+    restoredBridge = new RuntimeBridge(runtime, { sessionId });
+    for (const messages of [
+      client.sessionMessagesById[sessionId],
+      await restoredBridge.getUiMessages(),
+    ]) {
+      const restored = settleCompletedPlanToolCards(repairSettledTranscriptMessages(messages));
+      const getCard = (id) => restored.map((message) => findCreatePlanCard(message, id)).find(Boolean);
+      const sub = getCard('sub');
+      const fork = getCard('fork');
+      for (const card of [sub, fork]) {
+        assert.deepEqual(getTodoToolItems(card.arguments, {}).map((todo) => todo.status), tasks.map((todo) => todo.status));
+      }
+      assert.equal(planCardPresentation(sub, { todoCompleted: 2, todoTotal: 5 }).phase, 'returned');
+      assert.deepEqual(planCardPresentation(fork), { phase: 'incomplete', stopReason: 'max_steps' });
+      assert.equal(fork.resultMeta.stopReason, 'max_steps');
+    }
+  } finally {
+    await restoredBridge?.dispose();
+    closeSqliteDatabasesForTests();
+    if (previousGlobalDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousGlobalDir;
+    await fs.rm(globalDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
+  }
+});

@@ -328,3 +328,11 @@ From the `/help` dialog:
 ### Release Checklist
 
 For information on how to perform a release, please see the [Release Checklist](RELEASE_CHECKLIST.md) document. Desktop installers are described in [DESKTOP.md](./DESKTOP.md).
+
+### Goal rounds and progress handoffs
+
+Acceptance checks retain up to 64 tool receipts. The latest 12 keep detailed output and the older 52 use shorter excerpts, prioritizing successful receipts cited for earlier criteria. Each check reassesses those receipts against later changes. Failed operations, including partially applied patches, cannot establish completion.
+
+A Goal can finish in one round if its acceptance criteria already have evidence. For larger work, each round targets the next verifiable milestone instead of attempting the entire plan. The existing Goal round limit still applies. There is no Goal-specific fixed step limit: the usual execution step limit and automatic context compaction still apply. The separate acceptance check decides whether there is more work, and another round can start without the user sending a message.
+
+The agent submits a short Markdown handoff at a milestone boundary. Codemini saves the latest structured checkpoint and tool receipt references in the Goal state, injects the handoff into the next round, and shows it on the Goal card; it also attempts to save a local Markdown snapshot under `goal-progress/<goal-id>/round-<n>.md` in the Codemini config directory, outside the repository. If the agent does not submit a handoff, the runtime records that fact and references available tool receipts. Handoffs are not acceptance evidence. Resume retries an interrupted acceptance check without replaying the completed round.

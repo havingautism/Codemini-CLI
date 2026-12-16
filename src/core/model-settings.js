@@ -29,6 +29,18 @@ export function resolveModelReasoningEffort(config, useFastModel = config?.runti
   });
 }
 
+export function resolveModelReasoningOptions(config) {
+  const options = { reasoningEffort: resolveModelReasoningEffort(config) };
+  if (config?.model_profiles?.enabled) {
+    const runtime = config.runtime;
+    const profile = runtime?.model_profile_id && !runtime.use_fast_model
+      ? config.model_profiles.profiles.find(item => item.id === runtime.model_profile_id)
+      : getAssignedModelProfile(config, runtime?.use_fast_model ? 'background' : 'main');
+    if (profile?.reasoning_parameter) options.reasoningParameter = profile.reasoning_parameter;
+  }
+  return options;
+}
+
 export const DEFAULT_LITE_TIMEOUT_MS = 60000;
 export const MIN_LITE_TIMEOUT_MS = 1000;
 export const MAX_LITE_TIMEOUT_MS = 1800000;
@@ -65,7 +77,7 @@ export function resolveAuxiliaryModel(config, purpose = 'background') {
 export function resolvePlanningOptions(config) {
   if (!config?.model_profiles?.enabled) return {};
   return {
-    reasoningEffort: resolveModelReasoningEffort(config),
+    ...resolveModelReasoningOptions(config),
     maxTokens: config.model?.max_output_tokens,
   };
 }

@@ -518,7 +518,7 @@ export async function createChatCompletionStream({
   const controller = new AbortController();
   const onTimeoutAbort = () => {
     controller.abort(
-      new Error(`Gateway request timed out after ${timeoutMs}ms`)
+      Object.assign(new Error(`Gateway request timed out after ${timeoutMs}ms`), { code: 'MODEL_REQUEST_TIMEOUT' })
     );
   };
   timeoutSignal.addEventListener('abort', onTimeoutAbort, { once: true });

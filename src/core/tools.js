@@ -4283,7 +4283,7 @@ export function getBuiltinTools({
       function: {
         name: "tasks",
         description:
-          "Replace the whole task list. Use it for multi-step work, keep one item in_progress, and mark finished items completed. Skip a single trivial step.",
+          "Replace the whole task list. Use it for multi-step work, keep one item in_progress, and mark items completed as you verify them. Before your final response, update any remaining statuses from the actual results; leave unfinished work open. Skip a single trivial step.",
         parameters: {
           type: "object",
           properties: {

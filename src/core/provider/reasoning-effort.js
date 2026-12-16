@@ -214,10 +214,36 @@ function resolveOpenAIEffort(model, effort) {
   return { reasoning_effort: mapEffortToCeiling(effort, openAIEffortCeiling(model)) };
 }
 
-export function resolveOpenAICompatibleReasoning({ baseUrl, model, effort } = {}) {
+// Restrict both the namespace and the leaf. Never treat a profile as a
+// general-purpose payload patch or traverse arbitrary object paths.
+export function normalizeReasoningParameter(value, protocol = 'openai-compatible') {
+  if (value == null) return '';
+  if (typeof value !== 'string') throw new Error('Invalid reasoning_parameter');
+  const key = value.trim();
+  if (!key) return '';
+  if (protocol !== 'openai-compatible') throw new Error('reasoning_parameter requires openai-compatible');
+  if (/^(?:reasoning|thinking)(?:_|[.])(?:effort|level|intensity|depth)$/.test(key)
+    || /^(?:reasoning|thinking)(?:Effort|Level|Intensity|Depth)$/.test(key)
+    || ['enable_thinking', 'chat_template_kwargs.enable_thinking', 'thinking.type',
+      'output_config.effort', 'chat_template_kwargs.reasoning_effort'].includes(key)) return key;
+  throw new Error('Invalid reasoning_parameter: expected reasoning_effort, reasoning.effort or a supported thinking field');
+}
+
+function customReasoning(key, effort) {
+  const [root, leaf] = key.split('.');
+  const enabled = effort !== 'off';
+  let value = enabled ? effort : 'none';
+  if (key.endsWith('enable_thinking')) value = enabled;
+  if (key === 'thinking.type') value = enabled ? 'enabled' : 'disabled';
+  return { [root]: leaf ? { [leaf]: value } : value };
+}
+
+export function resolveOpenAICompatibleReasoning({ baseUrl, model, effort, reasoningParameter } = {}) {
   const normalizedModel = normalizeModelName(model);
   const normalizedEffort = normalizeResolvedReasoningEffort(effort);
   if (normalizedEffort === 'auto') return {};
+  const key = normalizeReasoningParameter(reasoningParameter);
+  if (key) return customReasoning(key, normalizedEffort);
   const native = resolveNativeReasoning(baseUrl, normalizedModel, normalizedEffort);
   if (native) return native;
 

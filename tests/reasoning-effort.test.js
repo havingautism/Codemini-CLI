@@ -273,3 +273,20 @@ test('native endpoint variants use the provider wire field and preserve gateway 
     baseUrl: 'https://example.invalid', model: 'kimi-k3.1-pro', effort: 'max',
   }), {});
 });
+
+test('custom effort paths retain explicit types and never add a second native toggle', () => {
+  const send = (reasoningParameter, effort) => resolveOpenAICompatibleReasoning({
+    model: 'Qwen3.8-27B-LB', reasoningParameter, effort,
+  });
+  for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    assert.deepEqual(send('reasoning.effort', effort), { reasoning: { effort } });
+  }
+  assert.deepEqual(send('reasoning_effort', 'off'), { reasoning_effort: 'none' });
+  assert.deepEqual(send('thinking.type', 'off'), { thinking: { type: 'disabled' } });
+  assert.deepEqual(send('thinking.type', 'low'), { thinking: { type: 'enabled' } });
+  assert.deepEqual(send('chat_template_kwargs.enable_thinking', 'off'), { chat_template_kwargs: { enable_thinking: false } });
+  assert.deepEqual(send('enable_thinking', 'high'), { enable_thinking: true });
+  assert.deepEqual(send('reasoning.effort', 'auto'), {});
+  assert.deepEqual(send('chat_template_kwargs.enable_thinking', 'auto'), {});
+  assert.deepEqual(send('', 'off'), { enable_thinking: false });
+});

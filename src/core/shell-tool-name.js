@@ -17,11 +17,10 @@ export function toolNameAllowed(allowed = [], name = '') {
   return allowed.includes(name) || (isShellToolName(name) && allowed.includes('run'));
 }
 
-// Names models commonly emit for the shell tool: the legacy internal name
-// (`run`), the interpreter names, and generic "shell" spellings.
-const SHELL_TOOL_ALIASES = new Set([
-  'run', 'shell', 'run_shell', 'shell_command', 'run_command', 'execute_command',
-  'bash', 'sh', 'zsh', 'terminal', 'powershell', 'pwsh', 'cmd',
+// Generic aliases do not specify command syntax. Explicit interpreter names
+// must not fall back to an unrelated shell.
+const GENERIC_SHELL_ALIASES = new Set([
+  'run', 'shell', 'run_shell', 'shell_command', 'run_command', 'execute_command', 'terminal',
 ]);
 
 function isRegisteredShellTool(name) {
@@ -33,7 +32,8 @@ function isRegisteredShellTool(name) {
  * Map a model-emitted tool name onto a registered one.
  * 1. exact match wins;
  * 2. unique case-insensitive match (e.g. `PowerShell`/`powershell` -> `Powershell`);
- * 3. a shell alias resolves to the single registered shell tool, when exactly one exists.
+ * 3. `pwsh` is a shorthand for the registered PowerShell tool;
+ * 4. a generic alias resolves to the sole registered shell tool.
  * Returns the requested name unchanged when nothing resolves.
  */
 export function resolveToolCallName(requested, registeredNames = []) {
@@ -45,7 +45,11 @@ export function resolveToolCallName(requested, registeredNames = []) {
   const caseMatches = names.filter((name) => name.toLowerCase() === lower);
   if (caseMatches.length === 1) return caseMatches[0];
   if (caseMatches.length > 1) return raw;
-  if (SHELL_TOOL_ALIASES.has(lower)) {
+  if (lower === 'pwsh') {
+    const powerShells = names.filter((name) => name.toLowerCase() === 'powershell');
+    if (powerShells.length === 1) return powerShells[0];
+  }
+  if (GENERIC_SHELL_ALIASES.has(lower)) {
     const shells = names.filter(isRegisteredShellTool);
     if (shells.length === 1) return shells[0];
   }

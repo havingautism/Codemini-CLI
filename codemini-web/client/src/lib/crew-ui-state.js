@@ -124,6 +124,7 @@ export function settleCrewReviewDispatchCards(messages, reviewOf = "") {
   return (Array.isArray(messages) ? messages : []).map((message) =>
     settleRunningCreatePlanCards(message, {
       reason: "completed",
+      confirmCompletion: true,
       match: (card) => {
         if (!isCrewDispatchCard(card)) return false;
         const review = String(card?.arguments?.review || "").trim().toLowerCase();
@@ -140,6 +141,7 @@ export function settleLingeringCrewDispatchCards(messages = []) {
   return (Array.isArray(messages) ? messages : []).map((message) =>
     settleRunningCreatePlanCards(message, {
       reason: "completed",
+      confirmCompletion: true,
       match: isCrewDispatchCard,
     })
   );

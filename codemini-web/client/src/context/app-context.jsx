@@ -69,6 +69,7 @@ import {
 import { repairCrewSessionMessages } from "../lib/crew-ui-state.js";
 import {
   addSkillToSegments,
+  applyTaskReconciliationSnapshot,
   finishStreamingTextSegments,
   finishThinkingSegments,
   mergeUsage,
@@ -1731,7 +1732,6 @@ export function AppProvider({ children }) {
                     ""
                   : "");
               const planRun = planRunFromTranscript(goal, msg.planTranscript);
-              planRun.phase = "completed";
               if (!assistantGroup) {
                 assistantGroup = {
                   id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-a${processed.length}`,
@@ -1750,8 +1750,8 @@ export function AppProvider({ children }) {
               const planCard = {
                 id: `create_plan-history-${processed.length}`,
                 name: "create_plan",
-                status: "done",
-                displayName: "Plan · 完成",
+                status: planRun.phase === "incomplete" ? "incomplete" : "done",
+                displayName: planRun.phase === "incomplete" ? "Plan · 未完成" : "Plan · 完成",
                 arguments: { goal },
                 planRun,
               };
@@ -1858,6 +1858,9 @@ export function AppProvider({ children }) {
                 text: msg.content,
                 isStreaming: false,
               });
+            if (msg.taskReconciliation) {
+              assistantGroup.segments = applyTaskReconciliationSnapshot(assistantGroup, msg.taskReconciliation).segments;
+            }
             if (msg.toolCalls && msg.toolCalls.length) {
               const cards = msg.toolCalls.map((tc) => ({
                 id: tc.id,
@@ -1890,6 +1893,7 @@ export function AppProvider({ children }) {
                 card.durationMs = msg.toolDurationMs;
               if (msg.toolStatus === "error") card.status = "error";
               if (msg.toolStatus === "blocked") card.status = "blocked";
+              if (msg.toolStatus === "incomplete") card.status = "incomplete";
               if (msg.toolResultMeta) card.resultMeta = msg.toolResultMeta;
               if (msg.content) card.result = msg.content;
               const change = msg.toolFileChange?.path

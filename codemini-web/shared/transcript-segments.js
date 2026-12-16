@@ -5,7 +5,7 @@ import {
 } from "./tool-segments.js";
 import { buildHookSegmentEvent } from "./hook-ui.js";
 import { formatToolLabel as coreFormatToolLabel } from "../../src/core/tool-display.js";
-import { settleTodoCardsInSegments } from "../../src/core/todo-state.js";
+import { buildReconciledTodoCard, isTodoToolName } from "../../src/core/todo-state.js";
 import { mergeTiming, sanitizeTiming } from "../../src/core/usage-timing.js";
 import { hasRecordedFileChanges } from "../../src/core/retry-turn.js";
 
@@ -361,6 +361,9 @@ const TERMINAL_TOOL_STATUSES = new Set([
   "blocked",
   "aborted",
   "completed",
+  "incomplete",
+  "cancelled",
+  "canceled",
   "skipped",
 ]);
 
@@ -390,7 +393,8 @@ function settleOpenToolCard(card, { status, summary }) {
   );
   return {
     ...card,
-    status,
+    // Do not make an unconfirmed task-list write look successful at turn end.
+    status: isTodoToolName(card.name) ? "error" : status,
     summary: card.summary || summary,
     isStreaming: false,
     ...(Number.isFinite(durationMs) ? { durationMs } : {}),
@@ -460,11 +464,7 @@ export function settleIncompleteTranscriptMessage(message, { reason = "aborted" 
     isComplete: true,
     loading: false,
     ...(reason === "aborted" ? { manualAborted: true } : {}),
-    segments: reason === "completed"
-      ? settleTodoCardsInSegments(
-          settleOpenWorkInSegments(message.segments, { status, summary }),
-        )
-      : settleOpenWorkInSegments(message.segments, { status, summary }),
+    segments: settleOpenWorkInSegments(message.segments, { status, summary }),
     skillBadges,
     planStep,
   };
@@ -782,6 +782,8 @@ export function applyStreamEventToMessage(message, event, options = {}) {
         usage: mergeUsage(message.usage, incomingUsage),
       };
     }
+    case "tasks:reconciled":
+      return applyTaskReconciliationSnapshot(message, event);
     case "assistant:tool_call_delta":
     case "tool:start": {
       const toolCard = buildToolCardFromEvent(event, options);
@@ -963,6 +965,13 @@ export function applyStreamEventToMessage(message, event, options = {}) {
   }
 }
 
+export function applyTaskReconciliationSnapshot(message, snapshot) {
+  const card = buildReconciledTodoCard(snapshot);
+  return card
+    ? { ...message, segments: upsertSingletonToolCardInSegments(message.segments, card) }
+    : message;
+}
+
 export function isTranscriptStreamEvent(type) {
   const value = String(type || "");
   return (
@@ -974,6 +983,7 @@ export function isTranscriptStreamEvent(type) {
     value === "tool:start" ||
     value === "tool:end" ||
     value === "tool:result" ||
+    value === "tasks:reconciled" ||
     value === "tool:error" ||
     value === "tool:blocked" ||
     value === "skill:start" ||

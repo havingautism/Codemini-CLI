@@ -272,7 +272,7 @@ function normalizeToolChoice(toolChoice) {
   return 'auto';
 }
 
-function buildPayload({ baseUrl, model, temperature, messages, tools, stream = false, toolChoice, payloadExtras, reasoningEffort, maxTokens }) {
+function buildPayload({ baseUrl, model, temperature, messages, tools, stream = false, toolChoice, payloadExtras, reasoningEffort, reasoningParameter, maxTokens }) {
   const endpoint = URL.parse(baseUrl);
   const sanitizedMessages = sanitizeGatewayMessages(messages);
   const payload = {
@@ -309,7 +309,7 @@ function buildPayload({ baseUrl, model, temperature, messages, tools, stream = f
       payload.extra_body = { reasoning_split: true };
     }
   }
-  Object.assign(payload, resolveOpenAICompatibleReasoning({ baseUrl, model, effort: reasoningEffort }));
+  Object.assign(payload, resolveOpenAICompatibleReasoning({ baseUrl, model, effort: reasoningEffort, reasoningParameter }));
   if (payloadExtras && typeof payloadExtras === 'object') {
     Object.assign(payload, payloadExtras);
   }
@@ -457,12 +457,13 @@ export async function createChatCompletion({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
+  reasoningParameter,
   maxTokens,
   timeoutMs = 1800000,
   maxRetries = 2,
   signal: externalSignal,
 }) {
-  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, toolChoice, payloadExtras, reasoningEffort, maxTokens });
+  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, toolChoice, payloadExtras, reasoningEffort, reasoningParameter, maxTokens });
   onPayloadPrepared?.(payload);
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = externalSignal ? AbortSignal.any([timeoutSignal, externalSignal]) : timeoutSignal;
@@ -523,6 +524,7 @@ export async function createChatCompletionStream({
   payloadExtras,
   onPayloadPrepared,
   reasoningEffort,
+  reasoningParameter,
   maxTokens,
   onTextDelta,
   onReasoningDelta,
@@ -535,7 +537,7 @@ export async function createChatCompletionStream({
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const controller = new AbortController();
   const onTimeoutAbort = () => controller.abort(
-    new Error(`Gateway request timed out after ${timeoutMs}ms`)
+    Object.assign(new Error(`Gateway request timed out after ${timeoutMs}ms`), { code: 'MODEL_REQUEST_TIMEOUT' })
   );
   timeoutSignal.addEventListener('abort', onTimeoutAbort, { once: true });
   const onExternalAbort = () => controller.abort();
@@ -547,7 +549,7 @@ export async function createChatCompletionStream({
     }
   }
   const url = buildChatCompletionsUrl(baseUrl);
-  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, stream: true, toolChoice, payloadExtras, reasoningEffort, maxTokens });
+  const payload = buildPayload({ baseUrl, model, temperature, messages, tools, stream: true, toolChoice, payloadExtras, reasoningEffort, reasoningParameter, maxTokens });
   onPayloadPrepared?.(payload);
   const headers = { ...createHeaders(apiKey), ...gatewaySessionHeaders(baseUrl) };
   const buildRequest = (bodyPayload) => ({

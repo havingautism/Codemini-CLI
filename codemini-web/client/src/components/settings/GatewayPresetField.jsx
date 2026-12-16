@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
 import { Command } from "cmdk";
-import { CaretDown, Check, MagnifyingGlass, SlidersHorizontal, X } from "@/lib/icons";
+import { CaretDown, CaretRight, Check, MagnifyingGlass, SlidersHorizontal, X } from "@/lib/icons";
 import gatewayLogoSheet from "@/assets/gateway-provider-logos.png";
 import GlideMenu from "@/components/beautiful-ui/GlideMenu.jsx";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { t } from "../../../i18n/index.js";
 import catalog from "../../../../shared/gateway-provider-catalog.json";
@@ -76,97 +78,111 @@ export function ModelProviderSummary({ preset, baseUrl, protocol, disabled, onMa
   );
 }
 
-export function GatewayPresetField({ id, value, disabled, onSelect }) {
+const available = catalog.providers.filter((item) => item.baseUrl);
+const featured = [
+  "deepseek", "openrouter", "alibaba-cn", "volcengine", "moonshotai-cn", "minimax-cn",
+  "zai", "siliconflow-cn", "openai", "anthropic", "google", "modelscope",
+].map((id) => available.find((item) => item.id === id)).filter(Boolean);
+
+function providerHost(item) {
+  try { return new URL(item.baseUrl || item.base_url).host; }
+  catch { return ""; }
+}
+
+export function GatewayProviderPicker({ children, title, connections, selected, onSelect, disabled }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [browse, setBrowse] = useState(false);
+  const body = useRef(null);
   const search = query.trim().toLowerCase();
-  const results = catalog.providers.filter((entry) =>
-    `${entry.name} ${entry.id}`.toLowerCase().includes(search));
-  const select = (entry) => {
-    onSelect(entry);
-    setQuery("");
-    setOpen(false);
+  const source = connections || available;
+  const results = search
+    ? source.filter((item) => [item.name, item.id, providerHost(item)].join(" ").toLowerCase().includes(search))
+    : browse || connections ? source : featured;
+  const changeOpen = (next) => {
+    setOpen(next);
+    if (!next) {
+      setQuery("");
+      setBrowse(false);
+    }
   };
-  const isCustom = !value;
+  const select = (item) => {
+    if (disabled) return;
+    changeOpen(false);
+    onSelect(item);
+  };
+  const card = (item) => {
+    const chosen = selected === (item?.id ?? "custom");
+    return (
+      <button key={item?.id ?? "custom"} type="button" disabled={disabled}
+        aria-current={chosen ? "true" : undefined}
+        className={cn(
+          "flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg border border-(--border-default) bg-(--bg-subtle) px-3 py-2 text-left text-[13px] text-(--text-primary) transition-colors hover:border-(--control-border-hover) hover:bg-(--bg-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--text-primary)",
+          chosen && "border-(--control-border-hover) bg-(--selected-bg)",
+          !item && "w-full",
+        )} onClick={() => select(item)}>
+        {connections ? <ProviderLogo connection={item} /> :
+          <GatewayLogo index={item?.logoIndex} fallbackLabel={item?.name} custom={!item} />}
+        <span className="min-w-0 flex-1 leading-5 [overflow-wrap:anywhere]">
+          <span className="block font-medium">{item ? item.name || t("modelProviderNotConfigured") : t("gatewayPresetCustom")}</span>
+          {connections && <span className="block truncate text-xs text-(--text-muted)">{providerHost(item)}</span>}
+        </span>
+        {chosen ? <Check size={14} aria-hidden="true" /> :
+          <CaretRight size={14} aria-hidden="true" className="shrink-0 text-(--text-muted)" />}
+      </button>
+    );
+  };
   return (
-    <Popover open={open} onOpenChange={(next) => {
-      setOpen(next);
-      if (!next) setQuery("");
-    }}>
-      <PopoverTrigger asChild>
-        <button
-          id={id}
-          type="button"
-          role="combobox"
-          aria-expanded={open}
-          disabled={disabled}
-          className={cn(
-            fieldShellClass,
-            "gap-2.5 px-3 py-1 focus-visible:border-(--control-border-hover) focus-visible:bg-(--bg-primary)",
-            "disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
-            open && "border-(--control-border-hover) bg-(--bg-primary)",
-          )}
-        >
-          <GatewayLogo index={value?.logoIndex} custom={isCustom} fallbackLabel={value?.name} />
-          <span className="min-w-0 truncate leading-5">{value?.name || t("gatewayPresetCustom")}</span>
-          <CaretDown
-            size={14}
-            aria-hidden="true"
-            className={cn("ml-auto shrink-0 text-(--text-muted) transition-transform duration-150", open && "rotate-180")}
-          />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-(--radix-popover-trigger-width) max-w-[calc(100vw-2rem)] p-1.5">
-        <Command label={t("gatewayPreset")} shouldFilter={false}>
-          <PopoverSearchBar
-            value={query}
-            onValueChange={setQuery}
-            label={t("gatewayPresetSearch")}
-            placeholder={t("gatewayPresetSearch")}
-          />
-          <Command.List className="max-h-64 scroll-py-1 overflow-y-auto overscroll-contain">
-            <GlideMenu className="flex flex-col gap-0.5">
-              {!search && (
-                <Command.Item
-                  value="custom"
-                  data-menu-row
-                  aria-current={isCustom ? "true" : undefined}
-                  onSelect={() => select(null)}
-                  className={cn(menuItemClass, isCustom && "bg-(--selected-bg) font-medium")}
-                >
-                  <GatewayLogo custom />
-                  <span className="min-w-0 flex-1 truncate leading-5">{t("gatewayPresetCustom")}</span>
-                  {isCustom && <Check size={14} aria-hidden="true" className="ml-auto shrink-0 text-(--text-primary)" />}
-                </Command.Item>
-              )}
-              {!results.length && <p className="px-2.5 py-3 text-center text-xs text-(--text-muted)">{t("gatewayPresetEmpty")}</p>}
-              {results.map((entry) => {
-                const selected = value?.id === entry.id;
-                return (
-                  <Command.Item
-                    key={entry.id}
-                    value={entry.id}
-                    disabled={!entry.baseUrl}
-                    data-menu-row={entry.baseUrl ? "" : undefined}
-                    aria-current={selected ? "true" : undefined}
-                    onSelect={() => select(entry)}
-                    className={cn(menuItemClass, selected && "bg-(--selected-bg) font-medium")}
-                  >
-                    <GatewayLogo index={entry.logoIndex} fallbackLabel={entry.name} />
-                    <span className="min-w-0 flex-1 break-words leading-5">{entry.name}</span>
-                    {!entry.baseUrl ? (
-                      <span className="ml-auto shrink-0 text-[11px] text-(--text-muted)">{t("gatewayPresetUnsupported")}</span>
-                    ) : selected ? (
-                      <Check size={14} aria-hidden="true" className="ml-auto shrink-0 text-(--text-primary)" />
-                    ) : null}
-                  </Command.Item>
-                );
-              })}
-            </GlideMenu>
-          </Command.List>
-        </Command>
-      </PopoverContent>
-    </Popover>
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogTrigger asChild>{children}</DialogTrigger>
+      <DialogContent closeOnOutsideClick className="flex max-h-[88dvh] flex-col px-4 pb-4 sm:max-w-[38rem] sm:px-5 sm:pb-5">
+        <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
+        <div className="relative my-3">
+          <MagnifyingGlass aria-hidden="true" className="absolute top-1/2 left-3 -translate-y-1/2 text-(--text-muted)" size={14} />
+          <Input type="search" autoComplete="off" className="h-9 pl-9"
+            aria-label={t("gatewayPresetSearch")} placeholder={t("gatewayPresetSearch")} value={query}
+            onChange={(event) => { setQuery(event.target.value); body.current?.scrollTo(0, 0); }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && search && results.length === 1) {
+                event.preventDefault();
+                select(results[0]);
+              } else if (event.key === "ArrowDown") {
+                event.preventDefault();
+                body.current?.querySelector("button")?.focus();
+              }
+            }} />
+        </div>
+        {!connections && !search && <>
+          {card(null)}
+          <div className="my-2 flex items-center justify-between gap-2 text-xs text-(--text-muted)">
+            <span>{t(browse ? "providerAll" : "providerCommon")}</span>
+            <button type="button" className="flex min-h-7 items-center gap-1 rounded px-1 text-(--text-secondary) hover:text-(--text-primary)"
+              onClick={() => { setBrowse(!browse); body.current?.scrollTo(0, 0); }}>
+              {t(browse ? "providerCommon" : "providerAll")}
+              {!browse && <span className="tabular-nums">{available.length}</span>}
+              <CaretRight size={12} aria-hidden="true" />
+            </button>
+          </div>
+        </>}
+        <div ref={body} className="grid min-h-0 grid-cols-1 gap-2 overflow-y-auto overscroll-contain sm:grid-cols-2">
+          {results.map(card)}
+          {!results.length && <p role="status" className="col-span-full py-6 text-center text-xs text-(--text-muted)">{t("gatewayPresetEmpty")}</p>}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function GatewayPresetField({ id, value, disabled, onSelect }) {
+  return (
+    <GatewayProviderPicker title={t("gatewayPreset")} selected={value?.id || "custom"} disabled={disabled} onSelect={onSelect}>
+      <button id={id} type="button" disabled={disabled} className={cn(fieldShellClass, "gap-2.5 px-3 focus-visible:border-(--control-border-hover) disabled:opacity-50")}>
+        <GatewayLogo index={value?.logoIndex} custom={!value} fallbackLabel={value?.name} />
+        <span className="min-w-0 truncate">{value?.name || t("gatewayPresetCustom")}</span>
+        <CaretRight size={14} aria-hidden="true" className="ml-auto shrink-0 text-(--text-muted)" />
+      </button>
+    </GatewayProviderPicker>
   );
 }
 

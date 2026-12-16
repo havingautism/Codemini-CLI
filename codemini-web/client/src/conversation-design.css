@@ -699,6 +699,11 @@ textarea, input {
   color: var(--accent-green);
 }
 
+[data-task-status="incomplete"] .codemini-task-status {
+  background: var(--accent-orange-bg);
+  color: var(--accent-orange);
+}
+
 [data-task-status="failed"] .codemini-task-status {
   background: var(--accent-red-bg);
   color: var(--accent-red);

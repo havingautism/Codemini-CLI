@@ -3,7 +3,7 @@ import { loadConfig } from '../core/config-store.js';
 import { buildDefaultSystemPrompt } from '../core/default-system-prompt.js';
 import { runAgentLoop } from '../core/agent-loop.js';
 import { createChatCompletion } from '../core/provider/index.js';
-import { getEnabledFastModel, resolveModelReasoningEffort, resolveModelTimeoutMs } from '../core/model-settings.js';
+import { getEnabledFastModel, resolveModelReasoningOptions, resolveModelTimeoutMs } from '../core/model-settings.js';
 import { getBuiltinTools } from '../core/tools.js';
 import { toolNameAllowed } from '../core/shell-tool-name.js';
 import { createToolRuntime } from '../core/tool-runtime.js';
@@ -105,7 +105,7 @@ function makeCompletionFn(config) {
       maxTokens: config.model?.max_output_tokens,
       messages,
       tools,
-      reasoningEffort: resolveModelReasoningEffort(config),
+      ...resolveModelReasoningOptions(config),
       timeoutMs: resolveModelTimeoutMs(config),
       maxRetries: config.gateway.max_retries ?? 2
     });
@@ -231,7 +231,7 @@ async function planPipeline({ goal, config, systemPrompt, model }) {
     apiKey: config.gateway.api_key,
     model: model || config.model.name,
     maxTokens: config.model?.max_output_tokens,
-    reasoningEffort: resolveModelReasoningEffort(config),
+    ...resolveModelReasoningOptions(config),
     messages: [
       { role: 'system', content: plannerSystemPrompt },
       { role: 'user', content: `Plan the following task:\n${goal}` }

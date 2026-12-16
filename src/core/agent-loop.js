@@ -335,6 +335,13 @@ export function extractToolResultMeta(toolName, result) {
   if (!result || typeof result !== 'object') return null;
   const name = String(toolName || '');
 
+  if (['run_subagent', 'fork_task'].includes(name) && result.status === 'incomplete' && result.stopReason) {
+    return { status: 'incomplete', stopReason: String(result.stopReason) };
+  }
+
+  // A formatter may discard the structured failure flag, e.g. after a partial patch.
+  if (result.ok === false) return { ok: false };
+
   if (name === 'web_search' && Array.isArray(result.results) && result.results.length) {
     const results = Array.isArray(result.results) ? result.results : [];
     const items = results
@@ -1684,7 +1691,7 @@ export async function runAgentLoop({
         content: formatted,
         durationMs,
         summary,
-        status: 'done',
+        status: resultMeta?.status === 'incomplete' ? 'incomplete' : 'done',
         fileChange,
         fileChanges,
         resultMeta,
@@ -1777,7 +1784,7 @@ export async function runAgentLoop({
         ...(entry.modelImages ? { model_images: entry.modelImages } : {})
       });
       if (onEvent) {
-        onEvent({ type: 'tool:result', name: toolName, displayName, id: call.id, arguments: args, content: entry.content, ...(entry.modelImages ? { modelImages: entry.modelImages } : {}) });
+        onEvent({ type: 'tool:result', name: toolName, displayName, id: call.id, arguments: args, content: entry.content, ...(entry.resultMeta?.status === 'incomplete' ? { resultMeta: entry.resultMeta } : {}), ...(entry.modelImages ? { modelImages: entry.modelImages } : {}) });
       }
     }
 

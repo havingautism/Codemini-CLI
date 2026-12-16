@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { getAssignedModelProfile, profileReasoningFields, resolveProfileConfig } from './model-profiles.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
@@ -45,8 +46,8 @@ import { resolveJevReviewConnection } from './jev-command-review.js';
 import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
 import { modelSupportsVision, omitModelImages } from './model-vision.js';
-import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningEffort, resolveModelTimeoutMs, resolvePlanningOptions } from './model-settings.js';
-import { beginGoalState, controlGoalState, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
+import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningOptions, resolveModelTimeoutMs, resolvePlanningOptions } from './model-settings.js';
+import { beginGoalState, buildGoalRoundGuidance, controlGoalState, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
 import fs from 'node:fs/promises';
@@ -132,6 +133,7 @@ import { createCrewCoordinator } from './crew-coordinator.js';
 import { createCrewWorkerScheduler } from './crew-scheduler.js';
 import { createCrewCancelReason } from './crew-cancel.js';
 import { buildSubagentToolSegmentsFromMessages, runCrewWorkerJob } from './crew-worker-run.js';
+import { delegationStopFields, settleDelegationTimeout } from './delegation-outcome.js';
 import { buildCrewWorkerCompletedWake, compactCrewSpawnResultForParent, formatCrewReviewIncompleteGuidance, resolveCrewProjectRoot, buildCrewWorkerStatusRecord, parseCrewWakeHeadline } from './crew-snapshot.js';
 import { isMemoryEnabled } from './memory-prompt.js';
 import { composeSqliteCoreSnapshot, commitForkMemoryCandidates, prepareSqliteMemory, recallSqliteMemory, recordSqliteMemoryCitations, refreshSqliteCoreSnapshot, runSqliteDream, captureExplicitMemory, SQLITE_MEMORY_GUIDE } from './memory/runtime.js';
@@ -169,6 +171,7 @@ import {
 import { normalizePlanState } from './plan-state.js';
 import { normalizeSpecState } from './spec-state.js';
 import { normalizeTodos } from './todo-state.js';
+import { applyTaskReconciliation, buildTaskReconciliation } from './task-reconciliation.js';
 import {
   attachTimingToUsage,
   createStreamTimingTracker,
@@ -891,6 +894,8 @@ export function subAgentAllowListMayMutate(tools = []) {
 export function subAgentRunFailed(output = {}, signal = null) {
   return Boolean(
     signal?.aborted ||
+    output?.aborted ||
+    output?.stopReason ||
     output?.hasErrorLine ||
     !String(output?.text || '').trim()
   );
@@ -1822,6 +1827,8 @@ function buildPlanReviewApprovalText(action, { feedback = '', via = 'coding mode
       return `Execution completed at ${stamp} via ${via}.`;
     case 'aborted':
       return `Execution aborted at ${stamp} via ${via}.`;
+    case 'incomplete':
+      return `Execution stopped before completion at ${stamp} via ${via}${feedback ? ': ' + feedback : ''}.`;
     case 'rejected':
       return `Rejected at ${stamp} via ${via}.`;
     case 'revised':
@@ -1845,6 +1852,8 @@ function buildPlanReviewProgressLine(action, { feedback = '' } = {}) {
       return '- Plan execution completed.';
     case 'aborted':
       return '- Plan execution aborted before completion.';
+    case 'incomplete':
+      return `- Plan execution stopped before completion${feedback ? ': ' + feedback : ''}.`;
     case 'rejected':
       return '- Plan discarded.';
     case 'revised':
@@ -1919,8 +1928,8 @@ async function recordPlanReviewStatus(planState, action, options = {}) {
 }
 
 async function finalizeApprovedPlanFile(planState, result = {}) {
-  const action = result?.aborted ? 'aborted' : 'executed';
-  await writePlanReviewStatusToFile(planState?.filePath, action, { via: 'coding mode' });
+  const action = result?.aborted ? 'aborted' : result?.stopReason ? 'incomplete' : 'executed';
+  await writePlanReviewStatusToFile(planState?.filePath, action, { via: 'coding mode', feedback: result?.stopReason });
 }
 
 function normalizeLedgerItems(items = [], fallback = '- None recorded yet.') {
@@ -4947,6 +4956,7 @@ async function askModelInSession({
   });
 
   const subAgentDependencies = createSubAgentDependencyCoordinator();
+  let todosTouched = false;
   const { definitions, handlers, formatters, deferredDefinitions, displayLabels, dispose: disposeTools } = getBuiltinTools({
     workspaceRoot,
     config: toolConfig,
@@ -4987,6 +4997,7 @@ async function askModelInSession({
     ...(notifyCrewWorkerWake ? { onCrewWorkerWake: notifyCrewWorkerWake } : {}),
     getTodos: () => normalizeTodos(session.todos),
     onTodosUpdate: (todos) => {
+      todosTouched = true;
       session.todos = normalizeTodos(todos);
       scheduleSessionSave();
     },
@@ -5629,8 +5640,11 @@ async function askModelInSession({
               workspaceRoot: workerWorkspaceRoot
             });
             const failed = reviewingWorkerId
-              ? Boolean(signal?.aborted || output?.hasErrorLine)
+              ? Boolean(signal?.aborted || output?.aborted || output?.stopReason || output?.hasErrorLine)
               : subAgentRunFailed(output, signal);
+            const stopFields = delegationStopFields(output);
+            const terminalStatus = signal?.aborted || output?.aborted
+              ? 'cancelled' : stopFields.stopReason ? 'incomplete' : failed ? 'failed' : 'done';
             let crewDirty;
             if (crewState && !reviewingWorkerId && workerWorkspaceRoot !== workspaceRoot) {
               crewDirty = await isCrewWorktreeDirty(workerWorkspaceRoot).catch(() => true);
@@ -5705,7 +5719,8 @@ async function askModelInSession({
               total: 1,
               role: persona,
               title,
-              status: failed ? 'failed' : 'done',
+              status: terminalStatus,
+              ...stopFields,
               taskId: dependencyTaskId,
               dependsOn: dependencyRegistration.dependencies,
               summary: trimInline(output.text || '', 160),
@@ -5723,6 +5738,7 @@ async function askModelInSession({
               : [];
             const result = {
               ok: !failed && reviewIncomplete !== true,
+              ...(stopFields.stopReason ? { status: terminalStatus, ...stopFields } : {}),
               workflowComplete: false,
               name: persona,
               role: persona,
@@ -5734,7 +5750,9 @@ async function askModelInSession({
               ...(savedHandoff ? { handoffPath: savedHandoff.path } : {}),
               ...(fileChanges.length ? { fileChanges } : {}),
               ...(crewDirty === undefined ? {} : { dirty: crewDirty }),
-              message: compactSubAgentResultForParent({
+              message: stopFields.stopReason
+                ? `Subagent stopped without completing the task (${stopFields.stopReason}). ${output.text || ''}`.trim()
+                : compactSubAgentResultForParent({
                 text: output.text,
                 summary,
                 handoffPath: savedHandoff?.path,
@@ -5857,6 +5875,10 @@ async function askModelInSession({
               executionMode: normalizedExecutionMode
             });
             const failed = subAgentRunFailed(output, signal);
+            const stopFields = delegationStopFields(output);
+            const terminalStatus = signal?.aborted || output?.aborted
+              ? 'cancelled' : stopFields.stopReason ? 'incomplete' : failed ? 'failed' : 'done';
+            const stepSegments = buildSubagentToolSegmentsFromMessages(output.messages || []);
             emit({
               type: 'plan:step_done',
               toolCallId: callId,
@@ -5864,7 +5886,9 @@ async function askModelInSession({
               total: 1,
               role: branchName,
               title,
-              status: failed ? 'failed' : 'done',
+              status: terminalStatus,
+              ...stopFields,
+              ...(stepSegments.length ? { stepSegments } : {}),
               summary: trimInline(output.text || '', 160),
               output: formatPlanStepOutputForDisplay(output.text || ''),
               sdkProvider: stepSdkProvider,
@@ -5876,6 +5900,7 @@ async function askModelInSession({
             ]);
             return {
               ok: !failed,
+              ...(stopFields.stopReason ? { status: terminalStatus, ...stopFields } : {}),
               workflowComplete: false,
               name: branchName,
               memoryCandidates: output.memoryCandidates || [],
@@ -5886,7 +5911,7 @@ async function askModelInSession({
                 name: branchName,
                 text: output.text,
                 summary,
-                status: failed ? 'failed' : 'done',
+                status: stopFields.stopReason ? `${terminalStatus} (${stopFields.stopReason})` : terminalStatus,
                 fileChanges,
               }),
             };
@@ -6213,7 +6238,7 @@ async function askModelInSession({
               ? 'error'
               : event.type === 'tool:blocked'
                 ? 'blocked'
-                : 'done'
+                : event.resultMeta?.status === 'incomplete' ? 'incomplete' : 'done'
         };
         pendingToolMeta.set(toolId, meta);
         if (attachToolMetaToSessionCall(toolId, meta) && persistSession) scheduleSessionSave();
@@ -6477,7 +6502,7 @@ async function askModelInSession({
             maxTokens: config.model?.max_output_tokens,
             messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
             tools,
-            reasoningEffort: resolveModelReasoningEffort(config),
+            ...resolveModelReasoningOptions(config),
             timeoutMs: resolveModelTimeoutMs(config),
             maxRetries: config.gateway.max_retries ?? 2,
             onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
@@ -6544,6 +6569,48 @@ async function askModelInSession({
     return { text: '', aborted: true };
   }
 
+  // Only review a normal final response with a current checklist. Do not
+  // reopen the agent loop, use another profile, or run tools to update ticks.
+  const finalMessage = session.messages.at(-1);
+  const finalText = String(loopResult?.text || '').trim();
+  if ((todosTouched || !persistSession) && finalText && !/^error:/im.test(finalText)
+      && !loopResult?.checkpoint && !loopResult?.doomLoop && !loopResult?.workflowComplete
+      && finalMessage?.role === 'assistant' && !finalMessage.tool_calls?.length
+      && session.messages.length > sessionLenBeforeLoop) {
+    const packet = buildTaskReconciliation({
+      todos: session.todos,
+      messages: session.messages.slice(sessionLenBeforeLoop),
+    });
+    if (packet) {
+      let reviewed;
+      try {
+        reviewed = await createChatCompletion({
+          sdkProvider: config.sdk?.provider,
+          baseUrl: config.gateway.base_url,
+          apiKey: config.gateway.api_key,
+          model: model || config.model.name,
+          messages: packet.messages,
+          tools: [],
+          maxTokens: Math.min(Number(config.model?.max_output_tokens) || 1200, 1200),
+          timeoutMs: Math.min(resolveModelTimeoutMs(config) ?? 8000, 8000),
+          maxRetries: 0,
+          signal,
+        });
+      } catch {
+        // Optional bookkeeping must not change the outcome of finished work.
+      }
+      if (!signal?.aborted && !reviewed?.toolCalls?.length && reviewed?.finishReason !== 'length') {
+        const todos = applyTaskReconciliation(packet, reviewed?.text, session.todos);
+        if (todos) {
+          session.todos = todos;
+          const id = `tasks-reconciled-${randomUUID()}`;
+          finalMessage.task_reconciliation = { id, todos };
+          if (persistSession) onAgentEvent?.({ type: 'tasks:reconciled', id, todos });
+        }
+      }
+    }
+  }
+
   if (persistSession) {
     const view = acceptedCompaction?.view ?? compacted;
     if (view) {
@@ -6576,7 +6643,7 @@ async function askModelInSession({
     }
   }
 
-  return { text: loopResult.text, aborted: !!loopResult.aborted };
+  return { text: loopResult.text, aborted: !!loopResult.aborted, ...delegationStopFields(loopResult) };
 }
 
 function sameFsPath(left, right) {
@@ -6818,12 +6885,14 @@ export async function runSubAgentTask({
     workspaceRoot,
     projectIsGit: approvalOptions.projectIsGit,
     crewState: null,
-  });
+  }).catch((error) => settleDelegationTimeout(error, signal));
   collectSubAgentArtifactsFromMessages(subSession.messages, artifactPaths, seenArtifactPaths);
   const text = subResult.text || '';
   const hasErrorLine = /(^|\n)\s*error\s*:/i.test(text);
   return {
     text,
+    ...delegationStopFields(subResult),
+    ...(subResult.aborted ? { aborted: true } : {}),
     blockedCount,
     toolErrorCount,
     hasErrorLine,
@@ -6962,11 +7031,13 @@ export async function runForkTask({
     skipSystemPromptInsert: true,
     toolDefinitionsOverride: toolDefinitions,
     forbiddenTools: FORK_FORBIDDEN_TOOLS,
-  });
+  }).catch((error) => settleDelegationTimeout(error, signal));
   const text = result.text || '';
   const hasErrorLine = /(^|\n)\s*error\s*:/i.test(text);
   return {
     text,
+    ...delegationStopFields(result),
+    ...(result.aborted ? { aborted: true } : {}),
     hasErrorLine,
     memoryCandidates,
     messages: Array.isArray(branchSession.messages)
@@ -6996,42 +7067,7 @@ export function collectPlanImplementationFileChanges(priorSteps = []) {
 }
 
 export function buildPlanStepTranscript({ stepRecord, stepIndex, totalSteps, messages, extraFileChanges = [] }) {
-  const toolCardsById = new Map();
-  const toolCards = [];
-  const source = Array.isArray(messages) ? messages : [];
-
-  for (const msg of source) {
-    if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls)) {
-      for (const tc of msg.tool_calls) {
-        const id = String(tc?.id || `tool-${toolCards.length + 1}`);
-        if (toolCardsById.has(id)) continue;
-        const card = {
-          id,
-          name: tc?.function?.name || tc?.name || 'tool',
-          arguments: tc?.function?.arguments || tc?.arguments || {},
-          status: tc?.status || 'done',
-          durationMs: Number.isFinite(Number(tc?.durationMs)) ? Number(tc.durationMs) : null,
-          summary: tc?.summary || '',
-          result: ''
-        };
-        toolCardsById.set(id, card);
-        toolCards.push(card);
-      }
-    } else if (msg?.role === 'tool') {
-      const id = String(msg.tool_call_id || '');
-      const card = toolCardsById.get(id);
-      if (!card) continue;
-      card.result = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content || '');
-      if (typeof msg.tool_summary === 'string' && msg.tool_summary.trim()) card.summary = msg.tool_summary.trim();
-      if (Number.isFinite(Number(msg.tool_duration_ms))) card.durationMs = Number(msg.tool_duration_ms);
-      if (typeof msg.tool_status === 'string' && msg.tool_status.trim()) card.status = msg.tool_status.trim();
-    }
-  }
-
-  const segments = [];
-  if (toolCards.length > 0) {
-    segments.push({ type: 'tools', cards: toolCards });
-  }
+  const segments = buildSubagentToolSegmentsFromMessages(messages);
   const displayOutput = formatPlanStepOutputForDisplay(stepRecord.output || '');
   if (displayOutput) {
     segments.push({
@@ -7059,7 +7095,8 @@ export function buildPlanStepTranscript({ stepRecord, stepIndex, totalSteps, mes
     total: totalSteps,
     role: stepRecord.role || 'general',
     title: stepRecord.title || '',
-    status: stepRecord.failed ? 'failed' : 'done',
+    status: stepRecord.stopReason ? 'incomplete' : stepRecord.failed ? 'failed' : 'done',
+    ...delegationStopFields(stepRecord),
     summary: stepRecord.failed ? stepRecord.failureReason : trimInline(stepRecord.output || '', 160),
     segments,
     ...(fileChanges.length > 0 ? { fileChanges } : {}),
@@ -7272,12 +7309,12 @@ ${diffReview}`.trim();
     }
 
     const stepOutputOptions = { artifactPaths: output.artifactPaths || [] };
-    let stepFailed = stepOutputHasFailureSignals(step.role, output.text || '', stepOutputOptions);
-    let failureReason = stepFailed ? buildExitCriteriaFailureReason(step.role, output.text || '', stepOutputOptions) : '';
+    let stepFailed = Boolean(output.stopReason) || stepOutputHasFailureSignals(step.role, output.text || '', stepOutputOptions);
+    let failureReason = output.stopReason ? output.text || output.stopReason : stepFailed ? buildExitCriteriaFailureReason(step.role, output.text || '', stepOutputOptions) : '';
     let failureType = stepFailed ? classifyStepFailureType(step.role, output.text || '', output) : '';
     let retryCount = 0;
 
-    while (stepFailed && retryCount < MAX_STEP_RETRIES && shouldRetryStepFailure(failureType, step.role) && !signal?.aborted) {
+    while (stepFailed && !output.stopReason && retryCount < MAX_STEP_RETRIES && shouldRetryStepFailure(failureType, step.role) && !signal?.aborted) {
       retryCount += 1;
       const retryModel = resolveSubAgentModel(config, planningModel, { planStep: true });
       emitPlanEvent({
@@ -7337,9 +7374,9 @@ ${diffReview}`.trim();
         }
       }
       stepOutputOptions.artifactPaths = output.artifactPaths || [];
-      stepFailed = stepOutputHasFailureSignals(step.role, output.text || '', stepOutputOptions);
+      stepFailed = Boolean(output.stopReason) || stepOutputHasFailureSignals(step.role, output.text || '', stepOutputOptions);
       failureType = stepFailed ? classifyStepFailureType(step.role, output.text || '', output) : '';
-      failureReason = stepFailed ? buildExitCriteriaFailureReason(step.role, output.text || '', stepOutputOptions) : '';
+      failureReason = output.stopReason ? output.text || output.stopReason : stepFailed ? buildExitCriteriaFailureReason(step.role, output.text || '', stepOutputOptions) : '';
     }
 
     const stepUsage = collectAssistantUsage(output.messages || []);
@@ -7361,6 +7398,7 @@ ${diffReview}`.trim();
       usage: displayUsage,
       retryCount,
       failed: stepFailed,
+      ...delegationStopFields(output),
       failureType,
       failureReason
     };
@@ -7395,7 +7433,8 @@ ${diffReview}`.trim();
       total: steps.length,
       role: step.role,
       title: step.title,
-      status: stepRecord.failed ? 'failed' : 'done',
+      status: stepRecord.stopReason ? 'incomplete' : stepRecord.failed ? 'failed' : 'done',
+      ...delegationStopFields(stepRecord),
       summary: stepRecord.failed
         ? `[${stepRecord.retryCount > 0 ? `retried ${stepRecord.retryCount}x] ` : ''}${stepRecord.failureType ? `${stepRecord.failureType}: ` : ''}${stepRecord.failureReason}`
         : trimInline(stepRecord.output, 160),
@@ -7410,11 +7449,14 @@ ${diffReview}`.trim();
       total: steps.length,
       role: step.role,
       title: step.title,
-      status: stepRecord.failed ? 'failed' : 'done',
+      status: stepRecord.stopReason ? 'incomplete' : stepRecord.failed ? 'failed' : 'done',
+      ...delegationStopFields(stepRecord),
       summary: stepRecord.failed
         ? `[${stepRecord.retryCount > 0 ? `retried ${stepRecord.retryCount}x] ` : ''}${stepRecord.failureType ? `${stepRecord.failureType}: ` : ''}${stepRecord.failureReason}`
         : trimInline(stepRecord.output, 160),
       output: formatPlanStepOutputForDisplay(stepRecord.output),
+      ...(output.messages?.some((message) => message.task_reconciliation)
+        ? { stepSegments: buildSubagentToolSegmentsFromMessages(output.messages) } : {}),
       ...(stepRecord.retryCount > 0 ? { retryCount: stepRecord.retryCount } : {}),
       ...(displayUsage
         ? {
@@ -7424,6 +7466,7 @@ ${diffReview}`.trim();
         : {})
     });
 
+    if (stepRecord.stopReason) break;
     if (stepRecord.failed && i < steps.length - 1) {
       const summarizerIndex = steps.findIndex((candidate, index) => index > i && candidate.role === 'summarizer');
       if (summarizerIndex > i) {
@@ -7437,13 +7480,15 @@ ${diffReview}`.trim();
   const summaryLines = [];
   for (let i = 0; i < results.length; i += 1) {
     const r = results[i];
-    const tag = r.failed ? 'FAILED' : 'DONE';
+    const tag = r.stopReason ? 'INCOMPLETE' : r.failed ? 'FAILED' : 'DONE';
     summaryLines.push(`[${tag}] ${r.role}: ${r.title}`);
     summaryLines.push(r.output.slice(0, 400));
     summaryLines.push('');
   }
 
-  const failedSteps = results.filter((r) => r.failed);
+  const stoppedStep = results.find(r => r.stopReason);
+  if (stoppedStep) summaryLines.push(`Pipeline stopped before completion at [${stoppedStep.role}] ${stoppedStep.title}: ${stoppedStep.stopReason}.`);
+  const failedSteps = results.filter(r => r.failed && !r.stopReason);
   if (failedSteps.length > 0) {
     summaryLines.push(`${failedSteps.length} step(s) had errors.`);
     const firstFailed = failedSteps[0];
@@ -7478,6 +7523,7 @@ ${diffReview}`.trim();
     aborted: !!signal?.aborted,
     results,
     transcript,
+    ...delegationStopFields(results.find((step) => step.stopReason)),
     usage: totalUsage,
     verificationGap: Boolean(hadImplementation && (!testerRan || !testerPassed)),
     sessionText:
@@ -8972,7 +9018,7 @@ export async function createChatRuntime({
           skillHooksSession
         });
         syncExecutionModeWithSession();
-        return { type: 'assistant', text: result.text, aborted: !!result.aborted };
+        return { type: 'assistant', text: result.text, aborted: !!result.aborted, ...delegationStopFields(result) };
       }
       const auto = await buildAutoPlanArtifact({
         goal: planGoal,
@@ -9028,7 +9074,7 @@ export async function createChatRuntime({
       });
       restoreConfiguredExecutionMode();
       await persistApprovedPlanExecution(planState, result);
-      return { type: 'assistant', text: result.text, aborted: !!result.aborted };
+      return { type: 'assistant', text: result.text, aborted: !!result.aborted, ...delegationStopFields(result) };
     };
     const structuredAction = options?.structuredAction;
     if (structuredAction) {
@@ -9376,7 +9422,7 @@ export async function createChatRuntime({
       // Cited fact ids are the usage signal for L0 decay and promotion.
       try { recordSqliteMemoryCitations({ config, workspaceRoot: root, text: result.text }); } catch { /* best effort */ }
     }
-    return { type: 'assistant', text: result.text, aborted: !!result.aborted };
+    return { type: 'assistant', text: result.text, aborted: !!result.aborted, ...delegationStopFields(result) };
     } finally {
       activeTurnCount -= 1;
       // A finished turn's controller must not swallow a later stop.
@@ -9551,7 +9597,8 @@ export async function createChatRuntime({
             const prompt = [
               'Work toward the active session objective. Gather actual verification evidence before claiming completion.',
               goalReviewRequest,
-              feedback && `Previous acceptance check: ${feedback}`,
+              buildGoalRoundGuidance(state),
+              feedback && `Previous acceptance check: ${feedback}\nAddress only what is still missing. Verify any earlier side effect by inspecting its receipt or current state before considering a retry.`,
               first && executionOptions.modelText
             ].filter(Boolean).join('\n\n');
             const isGoalFollowUp = !first || goalCommand.action === 'resume';

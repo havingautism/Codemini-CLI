@@ -97,3 +97,15 @@ export function canonicalizeTodos(value) {
   }
   return { todos };
 }
+
+// A checklist snapshot from the runtime, not a model-issued tool call.
+export function buildReconciledTodoCard(snapshot) {
+  const id = typeof snapshot?.id === 'string' ? snapshot.id : '';
+  const todos = normalizeTodos(snapshot?.todos);
+  if (!id || !todos.length) return null;
+  return {
+    id, name: 'tasks', status: 'done', reconciled: true,
+    arguments: { tasks: todos },
+    result: { newTodos: todos },
+  };
+}

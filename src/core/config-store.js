@@ -404,7 +404,7 @@ function normalizePolicyLists(config) {
   next.shell = next.shell || {};
   next.shell.default = normalizeShellName(next.shell.default);
   next.execution = next.execution || {};
-  if (next.model_profiles != null) next.model_profiles = validateModelProfileSettings(next.model_profiles);
+  if (next.model_profiles != null) next.model_profiles = validateModelProfileSettings(next.model_profiles, next.sdk?.provider);
   next.model = next.model || {};
   if (typeof next.model.lite_name === 'string') {
     if (!next.model.fast_name) next.model.fast_name = next.model.lite_name;
@@ -810,7 +810,7 @@ export async function saveConfig(config) {
 
 async function saveConfigAtPath(configPath, config) {
   const toWrite = structuredClone(config);
-  if (toWrite.model_profiles != null) toWrite.model_profiles = validateModelProfileSettings(toWrite.model_profiles);
+  if (toWrite.model_profiles != null) toWrite.model_profiles = validateModelProfileSettings(toWrite.model_profiles, toWrite.sdk?.provider);
   if (isObject(toWrite.memory)) delete toWrite.memory.engine;
   if (toWrite?.execution && Object.prototype.hasOwnProperty.call(toWrite.execution, 'mode')) {
     toWrite.execution.mode = normalizeExecutionMode(toWrite.execution.mode);

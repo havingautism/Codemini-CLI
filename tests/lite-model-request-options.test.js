@@ -10,6 +10,7 @@ import {
   resolveModelTimeoutMs,
 } from '../src/core/model-settings.js';
 import { WEB_CONFIG_INTEGER_LIMITS } from '../codemini-web/shared/web-config-policy.js';
+import { getModelProfileSettings, validateModelProfileSettings } from '../src/core/model-profiles.js';
 import { loadConfig } from '../src/core/config-store.js';
 import { evaluateCommandWithLLM } from '../src/core/command-evaluator.js';
 import { generateSessionTitle } from '../src/core/chat-runtime.js';
@@ -188,13 +189,20 @@ test('Qwen3 hybrid thinking wire shape for the Lite profile', () => {
   assert.deepEqual(resolveOpenAICompatibleReasoning({ baseUrl, model: 'QWEN3.6-27B-LB', effort: 'auto' }), {});
 });
 
-test('settings expose the Lite timeout', async () => {
-  const settings = await fs.readFile(new URL('../codemini-web/client/src/lib/settings-config.js', import.meta.url), 'utf8');
-  assert.match(settings, /path: "model\.fast_timeout_ms"/);
+test('the background profile editor exposes and preserves the Lite timeout in seconds', async () => {
+  const config = liteConfig({ fast_timeout_ms: 75000 });
+  const draft = getModelProfileSettings(config);
+  const lite = draft.profiles.find(profile => profile.id === draft.assignments.background);
+  assert.equal(lite.timeout_ms, 75000);
+  const settings = await fs.readFile(new URL('../codemini-web/client/src/components/settings/SettingsModelProfiles.jsx', import.meta.url), 'utf8');
+  assert.match(settings, /optionalNumber\("timeout_ms", "profileTimeout", 1000\)/);
+  lite.timeout_ms = 90 * 1000;
+  config.model_profiles = validateModelProfileSettings({ ...draft, enabled: true });
+  assert.equal(resolveAuxiliaryModel(config).timeoutMs, 90000);
   for (const locale of ['en', 'zh']) {
     const text = await fs.readFile(new URL(`../codemini-web/client/i18n/${locale}.js`, import.meta.url), 'utf8');
-    assert.match(text, /liteTimeout:/);
-    assert.match(text, /liteTimeoutHelp:/);
+    assert.match(text, /profileTimeout:/);
+    assert.match(text, /modelProfilePurpose_background:/);
   }
 });
 

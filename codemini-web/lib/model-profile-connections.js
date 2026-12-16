@@ -3,7 +3,7 @@ import { validateModelProfileSettings } from '../../src/core/model-profiles.js';
 // The browser gets only presence flags. Omitted secrets are preserved for the
 // same saved endpoint and protocol; an explicit empty value clears the key.
 export function mergeModelProfileConnectionKeys(config, input) {
-  const normalized = validateModelProfileSettings(input);
+  const normalized = validateModelProfileSettings(input, config?.sdk?.provider);
   const previous = new Map((config?.model_profiles?.connections || []).map((connection) => [connection.id, connection]));
   const submitted = new Map((input.connections || []).map((connection) => [connection.id.trim(), connection]));
   return {

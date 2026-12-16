@@ -109,7 +109,9 @@ test('Chat Auto Review uses original intent, not expanded file bodies', { timeou
   assert.equal(reviewRequests.at(-1), goalRequest);
 
   proposeTool = true;
-  await runtime.submitMessage({ resumeGoalId: result.goalState.id });
+  const resumed = await runtime.submitMessage({ resumeGoalId: result.goalState.id });
+  assert.equal(resumed.goalState.status, 'paused', 'unusable verdict still needs acceptance');
+  assert.equal(resumed.goalState.iteration, result.goalState.iteration);
   assert.equal(reviewRequests.at(-1), goalRequest);
-  assert.equal(reviewRequests.length, 4);
+  assert.equal(reviewRequests.length, 3, 'retrying acceptance does not review or execute the command again');
 });

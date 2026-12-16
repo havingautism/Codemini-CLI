@@ -5,19 +5,31 @@ import path from 'node:path';
 import { resolveToolCallName } from '../src/core/shell-tool-name.js';
 import { getBuiltinTools } from '../src/core/tools.js';
 import { createToolRuntime } from '../src/core/tool-runtime.js';
+import { runAgentLoop } from '../src/core/agent-loop.js';
 import { buildDefaultSystemPrompt } from '../src/core/default-system-prompt.js';
 import { loadConfig } from '../src/core/config-store.js';
 
 const WIN = ['read', 'edit', 'write', 'Powershell', 'grep', 'tool_search'];
 const NIX = ['read', 'edit', 'write', 'Bash', 'grep', 'tool_search'];
 
-test('shell tool aliases and case variants resolve to the registered shell tool', () => {
-  for (const name of ['Powershell', 'PowerShell', 'powershell', 'POWERSHELL', 'pwsh', 'run', 'shell', 'Shell', 'bash', 'Bash', 'cmd']) {
+test('generic shell aliases select the sole shell; interpreter aliases stay in their family', () => {
+  for (const name of ['run', 'shell', 'Shell', 'run_shell', 'shell_command', 'run_command', 'execute_command', 'terminal']) {
     assert.equal(resolveToolCallName(name, WIN), 'Powershell', name);
-  }
-  for (const name of ['Bash', 'bash', 'shell', 'run', 'powershell', 'PowerShell', 'Powershell']) {
     assert.equal(resolveToolCallName(name, NIX), 'Bash', name);
   }
+  for (const name of ['Powershell', 'PowerShell', 'powershell', 'POWERSHELL', 'pwsh', 'PwSh']) {
+    assert.equal(resolveToolCallName(name, WIN), 'Powershell', name);
+    assert.equal(resolveToolCallName(name, NIX), name, name);
+  }
+  assert.equal(resolveToolCallName('bAsH', NIX), 'Bash');
+  assert.equal(resolveToolCallName('bAsH', WIN), 'bAsH');
+  for (const name of ['sh', 'zsh', 'cmd']) {
+    assert.equal(resolveToolCallName(name, WIN), name, name);
+    assert.equal(resolveToolCallName(name, NIX), name, name);
+  }
+  assert.equal(resolveToolCallName('pwsh', ['Bash', 'Powershell']), 'Powershell');
+  assert.equal(resolveToolCallName('pwsh', ['Powershell', 'PowerShell']), 'pwsh');
+  assert.equal(resolveToolCallName('pwsh', ['pwsh', 'Powershell']), 'pwsh');
 });
 
 test('non-shell names resolve case-insensitively, unknown names stay unchanged', () => {
@@ -42,9 +54,11 @@ test('ToolRuntime maps aliased model calls before visibility and validation', as
       handlers: builtin.handlers,
       formatters: builtin.formatters,
     });
+    const variant = platform === 'win32' ? 'powershell' : 'bash';
+    const mixedCase = platform === 'win32' ? 'PowerShell' : 'bAsH';
     const { calls } = runtime.beginModelResponse([
-      { id: 'a', name: 'powershell', arguments: '{"command":"mvn -v"}' },
-      { id: 'b', name: 'PowerShell', arguments: '{"command":"mvn -v"}' },
+      { id: 'a', name: variant, arguments: '{"command":"mvn -v"}' },
+      { id: 'b', name: mixedCase, arguments: '{"command":"mvn -v"}' },
       { id: 'c', name: 'run', arguments: '{"command":"mvn -v"}' },
       { id: 'd', name: expected, arguments: '{"command":"mvn -v"}' },
     ]);
@@ -53,8 +67,42 @@ test('ToolRuntime maps aliased model calls before visibility and validation', as
       assert.equal(call.isModelVisible, true);
       assert.equal(runtime.has(call.toolName), true);
     }
-    assert.equal(calls[0].requestedName, 'powershell');
+    assert.equal(calls[0].requestedName, variant);
     assert.equal(calls[3].requestedName, undefined);
+  }
+});
+
+test('agent loop reports an unavailable interpreter without rewriting or dispatching it', async () => {
+  for (const [registered, unavailable] of [['Bash', 'PowerShell'], ['Powershell', 'bash']]) {
+    const executed = [];
+    let round = 0;
+    const command = 'echo alias-ok';
+    const result = await runAgentLoop({
+      systemPrompt: 'test',
+      userPrompt: 'print a test marker',
+      model: 'test-model',
+      config: { memory: { enabled: false }, sandbox: { enabled: false } },
+      approvalMode: 'full_access',
+      skipAnalysisNudge: true,
+      toolDefinitions: [{ type: 'function', function: {
+        name: registered,
+        parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+      } }],
+      toolHandlers: { [registered]: async (args) => { executed.push(args.command); return { ok: true }; } },
+      requestCompletion: async () => ++round === 1
+        ? { toolCalls: [
+            { id: 'explicit', name: unavailable, arguments: JSON.stringify({ command }) },
+            { id: 'generic', name: 'shell', arguments: JSON.stringify({ command }) },
+          ] }
+        : { text: 'done', toolCalls: [] },
+    });
+    assert.deepEqual(executed, [command]);
+    const history = result.messages.find((message) => message.tool_calls);
+    assert.deepEqual(history.tool_calls.map((call) => call.function.name), [unavailable, registered]);
+    const blocked = result.messages.find((message) => message.tool_call_id === 'explicit');
+    const output = JSON.parse(blocked.content);
+    assert.equal(output.error, 'Tool "' + unavailable + '" is not available in this model turn');
+    assert.deepEqual(output.available_tools, [registered]);
   }
 });
 
