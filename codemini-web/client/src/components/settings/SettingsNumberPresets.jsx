@@ -14,7 +14,7 @@ export function SettingsNumberPresets({
           return (
             <Button key={option} type="button" variant="ghost" size="sm"
               disabled={disabled} aria-pressed={selected} title={String(option)}
-              className="h-8 w-10 px-1 text-xs font-medium tabular-nums text-(--text-secondary) aria-pressed:bg-(--bg-subtle) aria-pressed:text-(--text-primary) aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-(--control-border-hover)"
+              className="settings-field-action w-10 px-1 text-xs font-medium tabular-nums text-(--text-secondary) aria-pressed:bg-(--bg-subtle) aria-pressed:text-(--text-primary) aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-(--control-border-hover)"
               onClick={() => onChange(String(option))}>
               {text}
             </Button>

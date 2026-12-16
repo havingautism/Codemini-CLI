@@ -501,6 +501,7 @@ function normalizePolicyLists(config) {
   next.memory.sqlite = next.memory.sqlite || {};
   next.memory.sqlite.path = typeof next.memory.sqlite.path === 'string' ? next.memory.sqlite.path : '';
   next.memory.sqlite.llm_reflection = next.memory.sqlite.llm_reflection === true;
+  next.memory.sqlite.llm_index_aliases = next.memory.sqlite.llm_index_aliases !== false;
   next.memory.sqlite.auto_migrate = next.memory.sqlite.auto_migrate !== false;
   delete next.memory.sqlite.vector_extension;
   delete next.memory.sqlite.vector_extension_path;

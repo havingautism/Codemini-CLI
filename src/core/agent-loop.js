@@ -1344,6 +1344,7 @@ export async function runAgentLoop({
             ? evaluateCommand
             : (await import('./command-evaluator.js')).evaluateCommandWithLLM,
           toolName, args: approvalArgs, action: permissionDecision.action,
+          prepareFileReview: () => toolRuntime.prepareApproval(toolName, approvalArgs),
           config: reviewConfig, workspaceRoot, capability, userRequest: reviewRequest, deleteTarget, signal,
         });
         evaluation = review.evaluation;

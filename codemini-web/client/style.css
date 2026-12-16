@@ -1382,6 +1382,80 @@ body {
   margin-left: 20px;
 }
 
+.codemini-disclosure-tree.process-timeline {
+  min-width: 0;
+}
+
+.process-timeline > .message-text-row {
+  margin-block: 0;
+  padding: 4px 10px 4px 6px;
+  min-width: 0;
+}
+
+:root[data-theme] .codemini-chat-session .process-timeline > .message-text-row > .msg-body {
+  color: light-dark(var(--text-primary), #fff);
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.process-timeline > .message-text-row .msg-body :where(p, ul, ol) {
+  margin-block: 8px;
+}
+
+.process-timeline .codemini-tool-row .codemini-tool-chip {
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+}
+
+.process-timeline .process-file-directory,
+.process-timeline .process-success {
+  display: none;
+}
+
+.process-timeline .process-thought-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .process-timeline .codemini-tool-row:not(:hover, :focus-within) > [role="group"] {
+    opacity: 0;
+  }
+}
+
+.process-pages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--text-process);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+
+.process-pages button {
+  padding: 4px 6px;
+  min-height: 28px;
+  border-radius: 5px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.process-pages button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.process-pages button:enabled:is(:hover, :focus-visible) {
+  color: var(--text-process-hover);
+  background: var(--bg-hover);
+}
+
 .codemini-disclosure-body {
   padding: 4px 0 4px 22px;
   color: var(--text-process);

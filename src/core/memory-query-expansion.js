@@ -3,6 +3,11 @@ import { normalizeMemoryText, segmentSearchText } from './memory-policy.js';
 const EXPANSION_GROUPS = Object.freeze([
   ['test', 'tests', 'testing', 'unit-test', 'unittest', '单测', '测试', '用例', 'vitest', 'jest'],
   ['commit', 'commits', '提交'],
+  ['pr', 'mr', 'pull request', 'merge request', '合并请求', '拉取请求'],
+  ['reviewer', 'reviewers', '评审人', '审阅人', '审核人'],
+  ['ci', '持续集成', 'continuous integration'],
+  ['cli', '命令行', 'command line'],
+  ['sdk', '开发工具包'],
   ['deploy', 'deployment', 'release', '部署', '上线', '发布'],
   ['rollback', 'revert', '回滚', '回退'],
   ['cache', 'caching', '缓存'],
@@ -61,8 +66,8 @@ export function expandMemoryQuery(query, context = {}) {
   }
   const originalLower = original.toLowerCase();
   for (const group of EXPANSION_GROUPS) {
-    const matchesCjkPhrase = group.some((alias) => /[^\x00-\x7f]/.test(alias) && originalLower.includes(alias));
-    if (matchesCjkPhrase) for (const alias of group) add(alias);
+    const matchesPhrase = group.some((alias) => (/[^\x00-\x7f]/.test(alias) || alias.includes(' ')) && originalLower.includes(alias));
+    if (matchesPhrase) for (const alias of group) add(alias);
   }
   return expanded.slice(0, 24).join(' ');
 }

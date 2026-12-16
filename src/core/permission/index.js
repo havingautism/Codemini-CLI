@@ -6,10 +6,11 @@
  */
 
 import path from 'node:path';
-import { defaultRules, DEPRECATED_SETTINGS, DESTRUCTIVE_SHELL_DENIES, READONLY_SHELL_ALLOWS, ROUTINE_SHELL_ALLOWS } from './defaults.js';
+import { defaultRules, DEFAULT_EXTERNAL_ASK, DEPRECATED_SETTINGS, DESTRUCTIVE_SHELL_DENIES, READONLY_SHELL_ALLOWS, ROUTINE_SHELL_ALLOWS } from './defaults.js';
 import { evaluate, evaluateAll, evaluateMatchingRules, fromConfig, mergeRules, normalizeAction, normalizeEffect } from './evaluate.js';
 import { isPowerShellName, parseShellCommand, redirectSafeMatch } from './shell-parse.js';
 import { inspectShellCommandPaths } from '../shell-path-policy.js';
+import { isSessionReadFile } from '../sandbox-policy.js';
 import { parsePatchText } from '../patch-parser.js';
 import { isUniversalPattern, match as wildcardMatch } from './wildcard.js';
 
@@ -62,7 +63,7 @@ export function buildRuleset(config = {}, { sessionAllows = [], executionMode = 
   const baseline = hasExplicitPermissionConfig(config)
     ? [
         { action: 'doom_loop', resource: '*', effect: 'ask' },
-        { action: 'external_directory', resource: '*', effect: 'ask' },
+        DEFAULT_EXTERNAL_ASK,
       ]
     : defaultRules({ planReadOnly, allowAllCommands });
   // The policy list is additive. Editing it must never replace the baseline or other permission rules.
@@ -262,10 +263,15 @@ export function resolveToolPermission({
   let externalReadRoot;
   if (outside && (action === 'edit' || action === 'delete' || action === 'read')) {
     const targets = paths.length ? paths.map((item) => path.resolve(workspaceRoot, item)) : ['*'];
-    const external = evaluateAll(rules, 'external_directory', targets, { platform });
-    if (external === 'deny' || (external === 'ask' && effect === 'allow')) effect = external;
-    if (external === 'allow' && action === 'read' && targets.length === 1) {
-      const rule = evaluate(rules, 'external_directory', targets[0], { platform });
+    const rule = action === 'read' && targets.length === 1
+      ? evaluate(rules, 'external_directory', targets[0], { platform }) : null;
+    const external = rule?.effect ?? evaluateAll(rules, 'external_directory', targets, { platform });
+    // Session files are already reachable by the file tools. Skip only the
+    // default external prompt, never a read restriction or user-defined ask.
+    if (external === 'deny') effect = 'deny';
+    if (external === 'ask' && effect === 'allow'
+        && !(rule === DEFAULT_EXTERNAL_ASK && isSessionReadFile(config, targets[0]))) effect = 'ask';
+    if (rule?.effect === 'allow') {
       const root = rule.resource.replace(/[\\/]\*$/, path.sep);
       // Only an explicit absolute directory may supply a file-tool root.
       // A catch-all allow never widens the file system fence.

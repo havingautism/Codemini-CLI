@@ -10,6 +10,7 @@ import { buildExtractionMessages, buildReconcileMessages, buildReflectionMessage
 import { contentHash } from './text.js';
 import { redactSecretValues } from '../memory-policy.js';
 import { expandMemoryQuery } from '../memory-query-expansion.js';
+import { aliasMessages } from './index-aliases.js';
 import { classifyScope, placeUserScoped } from './admission.js';
 
 /**
@@ -94,11 +95,15 @@ export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
   const engine = getRuntimeMemoryEngine({ config, workspaceRoot });
   if (!engine) return null;
   const k = Math.max(1, Math.min(10, Number(config?.memory?.retrieval?.turn_top_k || 5)));
+  const multi = /[、,，;；\n]|[?？].+|分别|以及|同时|和|与|还有|哪些|列出|\b(?:and|both|list|all|compare)\b/i.test(text);
+  const limit = multi ? k : Math.min(2, k);
   const maxChars = Math.max(320, Number(config?.memory?.retrieval?.max_tokens || 1000) * 4);
   const skip = new Set((frozen?.facts || []).map((fact) => fact.factId || fact.id));
   const aliases = config?.memory?.retrieval?.query_expansion === false
     ? '' : expandMemoryQuery(text, { aliasesOnly: true });
-  const hits = engine.access.search(aliases ? `${text} ${aliases}` : text, { k: k + skip.size, layers: ['L1'], turn: true })
+  const hits = engine.access.search(aliases ? `${text} ${aliases}` : text, {
+    k: k + skip.size, layers: ['L1'], turn: true, originalQuery: text,
+  })
     .filter((hit) => !skip.has(hit.factId));
   if (!hits.length) return null;
   const top = Number(hits[0].score) || 0;
@@ -106,6 +111,7 @@ export function recallSqliteMemory({ config, workspaceRoot, query, frozen }) {
   const retrieved = [];
   let used = 0;
   for (const hit of hits.slice(0, k)) {
+    if (retrieved.length >= limit) break;
     if (top > 0 && Number(hit.score) < top * 0.35) break;
     const flag = hit.disputed ? `[DISPUTED: ${hit.disputeNote || 'contradicted by repo files'}] ` : '';
     const line = `- [${hit.factId}] ${scopeLabel(hit)}${flag}${String(hit.content).replace(/\s+/g, ' ').trim()}`;
@@ -153,17 +159,21 @@ const draining = new WeakMap();
 export function kickMemoryWorker(engine, { delayMs = 0, keepAlive = false } = {}) {
   if (!engine) return null;
   const store = engine.store;
+  // Several workspaces can share one DB. Keep the scoped hook for each
+  // pending workspace instead of running all follow-ups as the first one.
+  const key = engine.scopes?.project?.id || '';
   const current = draining.get(store);
-  if (current) { current.again = true; return current.promise; }
-  const state = { again: false, promise: null };
+  if (current) { current.pending.set(key, engine); return current.promise; }
+  const state = { pending: new Map([[key, engine]]), promise: null };
   state.promise = new Promise((resolve) => {
     const timer = setTimeout(async () => {
       let results = [];
       try {
-        do {
-          state.again = false;
-          results = results.concat(await engine.worker.drain());
-        } while (state.again);
+        while (state.pending.size) {
+          const [scope, next] = state.pending.entries().next().value;
+          state.pending.delete(scope);
+          results = results.concat(await next.worker.drain());
+        }
       } catch { /* jobs carry their own retry state */ }
       draining.delete(store);
       resolve(results);
@@ -275,7 +285,7 @@ export function captureExplicitMemory({ summary = '', details = '', scope = '', 
 }
 
 function llmCaller(config, complete) {
-  return async (messages, { maxTokens } = {}) => {
+  return async (messages, { maxTokens, bounded = false } = {}) => {
     const { resolveAuxiliaryModel } = await import('../model-settings.js');
     const call = complete || (await import('../provider/index.js')).createChatCompletion;
     const modelOptions = resolveAuxiliaryModel(config);
@@ -285,6 +295,7 @@ function llmCaller(config, complete) {
       apiKey: config?.gateway?.api_key,
       timeoutMs: 30000,
       ...modelOptions,
+      ...(bounded && { timeoutMs: Math.min(modelOptions.timeoutMs || 30000, 30000), maxRetries: 0 }),
       messages,
       temperature: 0,
       ...(maxTokens ? { maxTokens: Math.min(modelOptions.maxTokens ?? Infinity, maxTokens) } : {})
@@ -314,7 +325,13 @@ export function createLlmWorkerHooks({ config, complete, projectDir = '' } = {})
       if (!parsed) throw new Error('reconciler returned invalid JSON');
       return parsed;
     };
-  return { extractor, reviewer, reconciler };
+  const aliasGenerator = config?.memory?.background_review?.enabled === true
+    && config.memory.sqlite?.llm_index_aliases !== false && config.memory.retrieval?.enabled !== false
+    && config.memory.retrieval?.query_expansion !== false
+    // Automatic thinking shares the output budget with the JSON response.
+    ? facts => ask(aliasMessages(facts), { maxTokens: 3072, bounded: true })
+    : null;
+  return { extractor, reviewer, reconciler, aliasGenerator };
 }
 
 /**

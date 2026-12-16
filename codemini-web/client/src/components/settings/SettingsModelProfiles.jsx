@@ -30,6 +30,7 @@ function profileSnapshot(profile) {
     name: String(profile?.name || "").trim(),
     model: String(profile?.model || "").trim(),
     reasoning: profile?.reasoning || "auto",
+    reasoning_send_disabled: profile?.reasoning_send_disabled !== false,
     reasoning_parameter: profile?.reasoning_parameter?.trim() || "",
     connection_id: profile?.connection_id || "",
     timeout_ms: numberOrNull(profile?.timeout_ms),
@@ -58,7 +59,8 @@ export function SettingsModelProfiles({ value, onChange, disabled, dirty, onTest
   const customParameter = parameterSource === "custom";
   const parameter = customParameter ? profile?.reasoning_parameter?.trim() || "" : "";
   const supportsParameter = connection?.protocol === "openai-compatible";
-  const missingParameter = customParameter && !parameter;
+  const omitOff = profile?.reasoning === "off" && profile.reasoning_send_disabled === false;
+  const missingParameter = customParameter && !parameter && !omitOff;
   const toggleParameter = isThinkingToggle(parameter);
   let parameterError = "";
   if (customParameter && !supportsParameter) {
@@ -239,14 +241,14 @@ export function SettingsModelProfiles({ value, onChange, disabled, dirty, onTest
                             if (item.id !== profile.connection_id) editProfile({ connection_id: item.id, model: "" });
                           }}>
                           <Button id={profileId("connection")} type="button" variant="outline" disabled={disabled}
-                            className="w-full min-w-0 justify-start text-left font-normal">
+                            className="settings-field-action w-full min-w-0 justify-start text-left font-normal">
                             <ProviderLogo connection={connection} />
                             <span className="min-w-0 truncate">{connection?.name || t("profileSelectProvider")}</span>
                             <CaretRight size={14} aria-hidden="true" className="ml-auto text-(--text-muted)" />
                           </Button>
                         </GatewayProviderPicker>
                       ) : (
-                        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onOpenProviders}>{t("profileProviderAdd")}</Button>
+                        <Button type="button" variant="outline" size="sm" className="settings-field-action" disabled={disabled} onClick={onOpenProviders}>{t("profileProviderAdd")}</Button>
                       )}
                     </SettingsField>
                     <SettingsField id={profileId("model")} label={t("profileModelId")} className="sm:col-span-2">
@@ -278,7 +280,7 @@ export function SettingsModelProfiles({ value, onChange, disabled, dirty, onTest
                   {customParameter && (
                     <SettingsField id={profileId("reasoning_parameter")} label={t("profileCustomParameter")}
                       description={parameterError || parameter ? undefined : t("profileCustomParameterHelp")}>
-                      <Input id={profileId("reasoning_parameter")} disabled={disabled} required
+                      <Input id={profileId("reasoning_parameter")} disabled={disabled} required={!omitOff}
                         autoComplete="off" spellCheck={false} autoCapitalize="off" className="font-mono"
                         placeholder="enable_thinking / reasoning.effort"
                         value={profile.reasoning_parameter ?? ""} aria-invalid={Boolean(parameterError)}
@@ -288,12 +290,19 @@ export function SettingsModelProfiles({ value, onChange, disabled, dirty, onTest
                     </SettingsField>
                   )}
                   <SettingsField label={t("profileReasoning")}
-                    description={t(parameter && !parameterError ? parameterHelp : "profileReasoningHelp")}>
+                    description={omitOff ? undefined : t(parameter && !parameterError ? parameterHelp : "profileReasoningHelp")}>
                     <SettingsSegmentedControl label={t("profileReasoning")} idPrefix="profile-settings-reasoning" disabled={disabled}
                       value={EFFORTS.includes(profile.reasoning) ? "effort" : profile.reasoning || "auto"}
                       onValueChange={(mode) => editProfile({ reasoning: mode === "effort" ? "medium" : mode })}
                       options={[{ value: "auto", label: t("profileReasoningDefault") }, { value: "effort", label: t(toggleParameter ? "profileReasoningOn" : "profileReasoningExplicit") }, { value: "off", label: t("profileReasoningOff") }]} />
                   </SettingsField>
+                  {profile.reasoning === "off" && (
+                    <SettingsField id={profileId("reasoning_send_disabled")} label={t("sendThinkingOff")}
+                      description={t("sendThinkingOffHelp")} inline>
+                      <Switch id={profileId("reasoning_send_disabled")} disabled={disabled} checked={!omitOff}
+                        onCheckedChange={(checked) => editProfile({ reasoning_send_disabled: checked })} />
+                    </SettingsField>
+                  )}
                   {!toggleParameter && EFFORTS.includes(profile.reasoning) && (
                     <SettingsField label={t("reasoningEffort")}>
                       <ReasoningEffortStepper idPrefix={profileId("effort")} value={profile.reasoning}

@@ -8695,7 +8695,8 @@ export async function createChatRuntime({
       runtime: { ...nextConfig.runtime, reasoningOverrides },
     }, profilePurpose);
     if (profilePurpose !== 'main' && reasoningOverrides.main && nextConfig.model_profiles?.enabled) {
-      Object.assign(nextConfig.model, profileReasoningFields(reasoningOverrides.main));
+      const profile = getAssignedModelProfile(nextConfig, profilePurpose);
+      Object.assign(nextConfig.model, profileReasoningFields(reasoningOverrides.main, profile?.reasoning_send_disabled));
     }
     nextConfig.runtime = {
       ...(nextConfig.runtime || {}),

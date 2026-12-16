@@ -20,7 +20,28 @@ sqlite case in `tests/memory-cache-prefix.test.js`.
 - `memory.enabled` controls L0 `<core_memory>` injection. The core snapshot uses
   `memory.bootstrap.max_tokens` for its size budget.
 - Engine-specific sqlite flags stay under `memory.sqlite.*` (`path`, `llm_reflection`,
-  `llm_reconcile`, `auto_migrate`).
+  `llm_reconcile`, `llm_index_aliases`, `auto_migrate`).
+
+## Background search aliases
+
+With memory, retrieval, query expansion and background review enabled, the worker
+uses the background model (normally Lite) to generate search terms. Set
+`memory.sqlite.llm_index_aliases` to `false` to disable generation and lookup.
+Disabling background review alone stops new requests and keeps existing hints searchable.
+The model provider may charge for this work. Each drain sends at most ten eligible
+L1 facts per scope, processing the local user and current project separately.
+This also covers existing facts as the queue drains. Each fact must be active,
+undisputed, no longer than 600 characters and authorized for both retrieval and
+consolidation. Input consists of short references and screened fact text.
+Raw session evidence, internal IDs and project paths from metadata are excluded.
+
+Search uses local FTS5 at read time. The worker checks version and grants again
+before indexing. The derived `mem_alias_fts` rows use version IDs and never appear
+in summaries or the frozen system prefix. Queries match the original wording
+against aliases to avoid chaining synonyms. Simple turns inject at most two facts.
+Multi-part requests retain the configured `turn_top_k` budget. Explicit search
+keeps its own result limit. A failed batch leaves ordinary lexical search available
+and defers another attempt in the same scope for five minutes.
 
 ## Invariants
 

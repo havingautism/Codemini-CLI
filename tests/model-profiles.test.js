@@ -74,7 +74,8 @@ test('opening legacy settings only seeds a credential-free draft, with Lite revi
   const draft = getModelProfileSettings(config);
   assert.equal(draft.enabled, false);
   assert.deepEqual(draft.assignments, { main: 'main', subagent: '', background: 'lite', review: 'lite', title: '', compact: '' });
-  assert.equal(draft.profiles[1].reasoning, 'auto');
+  assert.equal(draft.profiles[1].reasoning, 'off');
+  assert.equal(draft.profiles[1].reasoning_send_disabled, false);
   assert.ok(!JSON.stringify(draft).includes('fixture-key'));
   assert.deepEqual(config, before);
   assert.equal(resolveSubAgentModel(config, 'active'), 'legacy-lite');
@@ -93,7 +94,7 @@ test('profile validation rejects broken references, duplicates, secrets and unsu
   const original = config.model_profiles;
   for (const fields of [{ timeout_ms: 999 }, { timeout_ms: 1800001 }, { max_context_tokens: -1 },
     { max_output_tokens: 1.2 }, { api_key: 'not-here' }, { endpoint: 'not-here' }, { model: ' ' },
-    { id: '__proto__' }, { reasoning: 'unknown' }, { vision: 'false' }]) {
+    { id: '__proto__' }, { reasoning: 'unknown' }, { reasoning_send_disabled: 'false' }, { vision: 'false' }]) {
     const next = structuredClone(original);
     Object.assign(next.profiles[0], fields);
     assert.throws(() => validateModelProfileSettings(next));
@@ -323,6 +324,39 @@ test('profile reasoning keys are constrained by path and provider, including leg
   assert.throws(() => validateModelProfileSettings(input), /openai-compatible/);
   input.profiles[0].reasoning_parameter = ' ';
   assert.ok(!Object.hasOwn(validateModelProfileSettings(input).profiles[0], 'reasoning_parameter'));
+});
+
+test('Off can omit native and custom reasoning fields independently per saved profile', async t => {
+  const { config, dir } = await isolated(t);
+  const [main, , quick, title] = config.model_profiles.profiles;
+  Object.assign(main, { reasoning: 'off', reasoning_send_disabled: false, reasoning_parameter: 'enable_thinking' });
+  Object.assign(title, { reasoning: 'off', reasoning_send_disabled: false });
+  await saveConfig(config);
+  const saved = await loadConfig();
+  const projected = resolveProfileConfig(saved);
+  assert.equal(projected.model.reasoning_enabled, false);
+  assert.equal(resolveModelReasoningEffort(saved), 'auto');
+  assert.equal(resolveAuxiliaryModel(saved, 'background').reasoningEffort, 'off');
+  quick.reasoning_send_disabled = false;
+  assert.equal(resolveModelReasoningEffort(config, true), 'auto');
+  const session = await createSession(dir);
+  const runtime = await createChatRuntime({ session, config: saved, systemPrompt: 'Test', workspaceRoot: dir });
+  t.after(() => runtime.dispose());
+  const calls = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    return body.stream ? stream({ content: 'Done.' }) : completion('Demo');
+  };
+  await runtime.submitMessage({ text: 'Hello' });
+  await generateSessionTitle({ userText: 'Fixture', config: projected });
+  assert.ok(calls.some(body => body.stream));
+  assert.ok(calls.some(body => body.max_tokens === 160));
+  for (const body of calls) {
+    for (const key of ['enable_thinking', 'thinking', 'reasoning', 'reasoning_effort', 'chat_template_kwargs']) {
+      assert.ok(!Object.hasOwn(body, key), key);
+    }
+  }
 });
 
 test('custom reasoning replaces provider defaults for streams, title and review without cross-profile leakage', async t => {

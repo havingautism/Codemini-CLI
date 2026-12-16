@@ -1,4 +1,4 @@
-import { getAssignedModelProfile, resolveModelProfileRequest } from './model-profiles.js';
+import { getAssignedModelProfile, profileRequestEffort, resolveModelProfileRequest } from './model-profiles.js';
 import { resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js';
 
 export function getEnabledFastModel(config) {
@@ -10,7 +10,7 @@ export function getEnabledFastModel(config) {
 
 export function resolveModelReasoningEffort(config, useFastModel = config?.runtime?.use_fast_model) {
   if (config?.model_profiles?.enabled && (useFastModel || !config.runtime?.model_profile_id)) {
-    return getAssignedModelProfile(config, useFastModel ? 'background' : 'main').reasoning ?? 'auto';
+    return profileRequestEffort(getAssignedModelProfile(config, useFastModel ? 'background' : 'main'));
   }
   const settings = config?.model || {};
   if (useFastModel && getEnabledFastModel(config)) {

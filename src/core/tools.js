@@ -7434,6 +7434,27 @@ export function getBuiltinTools({
     return Object.assign(wrapped, handler);
   };
 
+  // Only observed, unchanged workspace files can supply the old side of an
+  // Auto Review diff. Never put these bytes in the tool arguments or transcript.
+  handlers.write.prepareApproval = async (args) => {
+    const file = normalizeFilePathValue(args.path || args.file_path || "", { stripInlineRange: true }).trim();
+    const target = await resolveInWorkspace(workspaceRoot, file, config);
+    assertFsSandbox(target, args, true);
+    const stat = await fs.lstat(target).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (!stat) return { missing: true };
+    if (!stat.isFile() || stat.size > 512 * 1024 || !fileObservations.has(target)) {
+      throw new Error("Cannot review an unobserved or oversized file");
+    }
+    const bytes = await fs.readFile(target);
+    if (createHash("sha256").update(bytes).digest("hex") !== fileObservations.get(target)) {
+      throw createFileConflict(file);
+    }
+    return { before: bytes.toString("utf8") };
+  };
+
   // Register the access-layer memory tools and drop the retired definitions.
   if (isMemoryEnabled(config)) {
     const sqliteMemory = buildSqliteMemoryTools({ config, workspaceRoot });

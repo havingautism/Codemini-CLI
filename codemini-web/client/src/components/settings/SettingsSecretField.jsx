@@ -20,8 +20,8 @@ export function SettingsSecretField({ id, configured, draft, onChange, disabled 
     {editing && <>
       <div className="flex gap-2">
         <Input id={id} type={visible ? 'text' : 'password'} value={draft ?? ''} disabled={disabled} autoComplete="new-password" spellCheck={false} placeholder={t('secretPlaceholder')} onChange={e => onChange(e.target.value)} />
-        <Button type="button" variant="outline" size="sm" aria-label={t(visible ? 'secretHide' : 'secretShow')} aria-pressed={visible} onClick={() => setVisible(!visible)}>{t(visible ? 'secretHide' : 'secretShow')}</Button>
-        <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={reset}>{t('cancel')}</Button>
+        <Button type="button" variant="outline" size="sm" className="settings-field-action" aria-label={t(visible ? 'secretHide' : 'secretShow')} aria-pressed={visible} onClick={() => setVisible(!visible)}>{t(visible ? 'secretHide' : 'secretShow')}</Button>
+        <Button type="button" variant="ghost" size="sm" className="settings-field-action" disabled={disabled} onClick={reset}>{t('cancel')}</Button>
       </div>
       <p className="text-xs text-(--text-muted)">{t('secretKeepHint')}</p>
     </>}

@@ -154,13 +154,14 @@ export function preferProjectScope(items) {
  * @param {{ principal: string, defaultScopes?: {type:string,id:string}[] }} options
  *   defaultScopes: what a call without explicit scopes may see (current project + user).
  */
-export function createMemoryAccess(store, { principal, defaultScopes = [] } = {}) {
+export function createMemoryAccess(store, { principal, defaultScopes = [], indexAliases = true } = {}) {
   if (!principal) throw new Error('memory access needs a principal');
   const base = (purpose) => ({ principal, purpose, now: store.now() });
   const resolveScopes = (scopes) => (Array.isArray(scopes) && scopes.length ? scopes : defaultScopes);
 
   /** BM25 over FTS5. Authorization filters inside the ranked query, before LIMIT. */
-  function search(query, { k = 5, purpose = 'retrieval', layers = ['L0', 'L1'], scopes, includeCandidates = false, turn = false } = {}) {
+  function search(query, { k = 5, purpose = 'retrieval', layers = ['L0', 'L1'], scopes, includeCandidates = false,
+    turn = false, originalQuery = query } = {}) {
     if (!PURPOSES.includes(purpose)) throw new Error(`unknown purpose: ${purpose}`);
     const limit = Math.max(1, Math.min(50, Number(k) || 5));
     const match = toFtsQuery(query, { turn });
@@ -168,13 +169,28 @@ export function createMemoryAccess(store, { principal, defaultScopes = [] } = {}
     return freshRead(store, () => {
       const cte = authorizedCte({ layers, includeCandidates, scopes: resolveScopes(scopes) });
       // Over-fetch a little so project-over-user dedupe can still return k.
-      const rows = sql(store, `${cte.text}
-        SELECT ${RESULT_COLUMNS}, bm25(mem_fts) AS rank
-        FROM mem_fts JOIN auth ON auth.vid = mem_fts.rowid
+      const ranked = (table, terms) => sql(store, `${cte.text}
+        SELECT ${RESULT_COLUMNS}, bm25(${table}) AS rank
+        FROM ${table} JOIN auth ON auth.vid = ${table}.rowid
         JOIN mem_versions v ON v.vid = auth.vid JOIN mem_facts f ON f.fact_id = auth.fact_id
-        WHERE mem_fts MATCH :match
+        WHERE ${table} MATCH :match
         ORDER BY rank, v.vid LIMIT :pool`)
-        .all({ ...base(purpose), ...cte.params, match, pool: limit * 2 });
+        .all({ ...base(purpose), ...cte.params, match: terms, pool: limit * 2 });
+      const rows = ranked('mem_fts', match);
+      // Don't match a generated synonym to another generated synonym.
+      const aliasMatch = originalQuery === query ? match : toFtsQuery(originalQuery, { turn });
+      if (indexAliases && aliasMatch && purpose === 'retrieval' && layers.includes('L1')) {
+        // Both indexes pass the very same scope, time and authorization CTE.
+        // Hints may improve rank but never become the returned evidence.
+        const direct = new Map(rows.map(row => [row.vid, row]));
+        for (const row of ranked('mem_alias_fts', aliasMatch)) {
+          const current = direct.get(row.vid);
+          row.rank *= 0.7;
+          if (current) current.rank += row.rank;
+          else rows.push(row);
+        }
+        rows.sort((a, b) => a.rank - b.rank || a.vid - b.vid);
+      }
       const results = rows.map((row) => rowToResult(row, { score: -Number(row.rank), purpose }));
       return preferProjectScope(results).slice(0, limit);
     });

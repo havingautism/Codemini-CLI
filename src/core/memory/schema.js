@@ -3,7 +3,7 @@
 // rebuilt by the worker; reads never trust them without joining back.
 // Scope types agent/team exist in the schema but are disabled (see writer.js).
 
-export const MEMORY_SCHEMA_VERSION = 3;
+export const MEMORY_SCHEMA_VERSION = 4;
 
 export const MEMORY_DDL = `
   -- Transaction time: one row per write transaction (monotonic).
@@ -170,6 +170,11 @@ export const MEMORY_DDL = `
     content = 'mem_versions',
     content_rowid = 'vid',
     tokenize = 'unicode61 remove_diacritics 2'
+  );
+
+  -- Derived search hints only. rowid is a version, never a mutable fact id.
+  CREATE VIRTUAL TABLE IF NOT EXISTS mem_alias_fts USING fts5(
+    terms, tokenize = 'unicode61 remove_diacritics 2'
   );
 
   -- Which versions have FTS rows (so index jobs are idempotent).

@@ -260,7 +260,7 @@ function FileToolHeaderMeta({ fileMeta, toolLabel }) {
           <span className="truncate">{name || "file"}</span>
         </span>
         {dir ? (
-          <span className="min-w-0 truncate text-(--text-process-detail)">
+          <span className="process-file-directory min-w-0 truncate text-(--text-process-detail)">
             ({dir})
           </span>
         ) : null}
@@ -541,6 +541,7 @@ export function ToolCard({
             aria-hidden="true"
             className={cn(
               "h-1.5 w-1.5 shrink-0 rounded-full",
+              card.status === "done" && "process-success",
               STATUS_STYLES[card.status] || "bg-[var(--muted)]",
             )}
           />

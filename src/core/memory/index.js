@@ -43,7 +43,7 @@ export function bootstrapScope(store, writer, scope, { purposes = PURPOSES } = {
 
 export function createSqliteMemoryEngine({
   config = {}, filePath, store: sharedStore, principal = LOCAL_PRINCIPAL, workspaceRoot, projectAlias,
-  userScope = LOCAL_USER_SCOPE, extractor, reviewer, reconciler, now, bootstrap = true
+  userScope = LOCAL_USER_SCOPE, extractor, reviewer, reconciler, aliasGenerator, now, bootstrap = true
 } = {}) {
   const store = sharedStore || openMemoryDatabase(filePath || defaultMemoryDatabasePath(), { now });
   const project = workspaceRoot ? projectScopeFor(workspaceRoot, projectAlias ?? config?.memory?.project_alias ?? '') : null;
@@ -56,9 +56,10 @@ export function createSqliteMemoryEngine({
     store,
     principal,
     scopes,
-    access: createMemoryAccess(store, { principal, defaultScopes: [project, userScope].filter(Boolean) }),
+    access: createMemoryAccess(store, { principal, defaultScopes: [project, userScope].filter(Boolean),
+      indexAliases: config.memory?.sqlite?.llm_index_aliases !== false && config.memory?.retrieval?.query_expansion !== false }),
     writer,
-    worker: createMemoryWorker(store, { principal, extractor, reviewer, reconciler }),
+    worker: createMemoryWorker(store, { principal, extractor, reviewer, reconciler, aliasGenerator, scopes: Object.values(scopes) }),
     close: () => { if (!sharedStore) store.db.close(); }
   };
 }
