@@ -68,7 +68,7 @@ export function FilePreviewCode({
               {showLineNumbers && (
                 <span
                   className="codemini-file-preview-gutter shrink-0 select-none pr-3 text-right text-(--text-muted) tabular-nums"
-                  style={{ minWidth: `${gutterWidth + 1}ch` }}
+                  style={{ minWidth: `calc(${gutterWidth}ch + var(--gutter-extra, 1ch))` }}
                   aria-hidden="true"
                 >
                   {startLine + index}

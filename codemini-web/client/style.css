@@ -1402,14 +1402,13 @@ body {
   margin-block: 8px;
 }
 
-.process-timeline .codemini-tool-row .codemini-tool-chip {
+.process-timeline .codemini-tool-row .process-tool-argument {
   background: transparent;
   box-shadow: none;
   padding-inline: 0;
 }
 
-.process-timeline .process-file-directory,
-.process-timeline .process-success {
+.process-timeline .process-file-directory {
   display: none;
 }
 
@@ -1542,9 +1541,20 @@ body {
   padding-block: 4px;
 }
 
-.codemini-file-tool-body {
-  margin: 2px 4px 6px 32px;
+.codemini-tool-output-body {
+  margin-top: 4px;
   min-width: 0;
+}
+
+/* Keep the gutter inset independent of the scrollable code. */
+.codemini-tool-output-body .codemini-code-preview .codemini-file-preview-scroll:has(.codemini-file-preview-gutter) {
+  margin-inline-start: 6px;
+}
+
+/* Keep the source column aligned for 1–3 digit line numbers. */
+.codemini-tool-output-body .codemini-file-preview-gutter {
+  --gutter-extra: 0ch;
+  width: 3ch;
 }
 
 .codemini-task-spinner {
