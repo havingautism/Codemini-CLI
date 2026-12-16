@@ -28,7 +28,11 @@ import { buildRenderGroups } from "@/lib/message-render-groups.js";
 import {
   findLatestPinnedProcess,
   isPinnedThinking,
+  isTodoCard,
   layoutAnswerProcessWithPlans,
+  PROCESS_PAGE_SIZE,
+  processPage,
+  processRows,
 } from "@/lib/answer-process.js";
 import {
   shouldShowCrewModeFileChanges,
@@ -266,7 +270,7 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
   const runtimeMode = useRuntimeMode();
   const streaming = Boolean(segment.isStreaming);
   const thinkingPhrases = resolveModeHintPhrases("thinking", runtimeMode);
-  const preview = open || streaming ? "" : segment.text.trimStart().split(/\r?\n/, 1)[0];
+  const preview = open || streaming ? "" : segment.text.trim().replace(/\s+/g, " ");
   useEffect(() => {
     setOpen(pinnedOpen);
   }, [pinnedOpen]);
@@ -282,6 +286,7 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
         <span className={cn(
           streaming && "codemini-shimmer-label",
           preview && "shrink-0",
+          preview && !streaming && "process-thought-label",
         )}>
           {streaming ? (
             <RotatingStatusLabel phrases={thinkingPhrases} active />
@@ -2185,7 +2190,7 @@ function MessageActions({
 function renderGroupItem(group, i, pin = null) {
   if (group.type === "text") {
     return (
-      <div key={`t-${i}-${group.isStreaming ? "s" : "d"}`} className="my-2">
+      <div key={`t-${i}-${group.isStreaming ? "s" : "d"}`} className="message-text-row my-2">
         <StreamdownRenderer
           text={group.text}
           streaming={group.isStreaming}
@@ -2232,6 +2237,61 @@ function renderGroupItem(group, i, pin = null) {
   return null;
 }
 
+function ProcessTimeline({ groups, pin }) {
+  const [pageEnd, setPageEnd] = useState(null);
+  const rows = useMemo(() => processRows(groups), [groups]);
+  const { start, end, older, newer } = processPage(rows.length, pageEnd);
+  return (
+    <div className="codemini-disclosure-tree process-timeline">
+      {rows.slice(start, end).map((group, i) => renderGroupItem(group, start + i, pin))}
+      {rows.length > PROCESS_PAGE_SIZE && (
+        <nav className="process-pages" aria-label={t("processed")}>
+          <button type="button" disabled={!older} onClick={() => setPageEnd(older)}>
+            ‹ {t("processOlder")}
+          </button>
+          <span aria-live="polite">{start + 1}–{end} / {rows.length}</span>
+          <button type="button" disabled={end === rows.length} onClick={() => setPageEnd(newer)}>
+            {t("processNewer")} ›
+          </button>
+          <button type="button" disabled={end === rows.length} onClick={() => setPageEnd(null)}>
+            {t("processLatest")}
+          </button>
+        </nav>
+      )}
+    </div>
+  );
+}
+
+// Keep prose and interactive cards in place while a reply is streaming.
+function renderLiveGroups(groups, pin) {
+  const items = [];
+  let pending = [];
+  let count = 0;
+  function flush(index) {
+    const first = index - pending.length;
+    if (count > PROCESS_PAGE_SIZE) {
+      items.push(<ProcessTimeline key={`live-${first}`} groups={pending} pin={pin} />);
+    } else {
+      pending.forEach((group, i) => items.push(renderGroupItem(group, first + i, pin)));
+    }
+    pending = [];
+    count = 0;
+  }
+  groups.forEach((group, i) => {
+    if (group.type === "thinking" || (group.type === "tools" && group.cards.every(
+      card => !isTodoCard(card) && !isCreatePlanCard(card) && !isRequestUserInputCard(card) && !isHtmlArtifactCard(card),
+    ))) {
+      pending.push(group);
+      count += group.type === "tools" ? group.cards.length : 1;
+    } else {
+      flush(i);
+      items.push(renderGroupItem(group, i, pin));
+    }
+  });
+  flush(groups.length);
+  return items;
+}
+
 function AnswerProcessFold({ groups, durationMs }) {
   const [expanded, setExpanded] = useState(false);
   const duration = formatProcessDuration(durationMs);
@@ -2256,11 +2316,7 @@ function AnswerProcessFold({ groups, durationMs }) {
       >
         <span>{label}</span>
       </DisclosureRowButton>
-      {expanded && (
-        <div className="codemini-disclosure-tree">
-          {groups.map((group, i) => renderGroupItem(group, i))}
-        </div>
-      )}
+      {expanded && <ProcessTimeline groups={groups} />}
     </div>
   );
 }
@@ -2690,7 +2746,7 @@ export const MessageBubble = memo(function MessageBubble({
           <div className="flex flex-col">
             <SkillActivityList badges={skillBadges || []} />
 
-            {answerLayout.hasTodo || hasAnswerFold ? (
+            {hasAnswerFold ? (
               <>
                 {answerLayout.items.map((item, i) => {
                   if (item.type === "fold") {
@@ -2706,8 +2762,9 @@ export const MessageBubble = memo(function MessageBubble({
                 })}
               </>
             ) : (
-              renderGroups.map((group, i) =>
-                renderGroupItem(group, i, pinnedProcess),
+              renderLiveGroups(
+                answerLayout.hasTodo ? answerLayout.items.map(item => item.group) : renderGroups,
+                pinnedProcess,
               )
             )}
 

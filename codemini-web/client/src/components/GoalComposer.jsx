@@ -272,6 +272,12 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children }) 
           </dl>
         </details>
       )}
+      {goalState.progressMarkdown && (
+        <details className="mt-2 text-xs text-(--text-secondary)">
+          <summary className="w-fit cursor-pointer rounded-sm py-1 font-medium hover:text-(--text-primary)">{t("goalProgressDisclosure")}</summary>
+          <p className="mt-1 whitespace-pre-wrap break-words leading-5">{goalState.progressMarkdown}</p>
+        </details>
+      )}
       {reason && status !== "active" && <p className="mt-2 break-words text-xs leading-5 text-(--text-secondary)">{reason}</p>}
       {(iteration > 0 || showControls) && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-default) pt-2">

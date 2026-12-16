@@ -11,6 +11,7 @@ export default function ReadToolPreview({ output, path }) {
       content={preview?.content ?? output}
       startLine={preview?.startLine}
       showLineNumbers={Boolean(preview)}
+      wrap
       footer={preview?.footer}
     />
   );

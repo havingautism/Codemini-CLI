@@ -699,6 +699,11 @@ textarea, input {
   color: var(--accent-green);
 }
 
+[data-task-status="incomplete"] .codemini-task-status {
+  background: var(--accent-orange-bg);
+  color: var(--accent-orange);
+}
+
 [data-task-status="failed"] .codemini-task-status {
   background: var(--accent-red-bg);
   color: var(--accent-red);
@@ -1266,15 +1271,25 @@ textarea, input {
   .codemini-settings .settings-nav-trigger svg { display: none; }
 }
 
+.codemini-settings {
+  --settings-control-height: 36px;
+}
+
 :root[data-theme] .codemini-settings [data-slot="input"],
 :root[data-theme] .codemini-settings [data-slot="textarea"],
 :root[data-theme] .codemini-settings [data-slot="select-trigger"] {
   border: 1px solid var(--border-strong);
-  min-height: 36px;
   background: var(--bg-input);
 }
 
-:root[data-theme] .codemini-settings :is([data-slot="input"], [data-slot="select-trigger"]) {
+:root[data-theme] .codemini-settings [data-slot="textarea"] {
+  min-height: 36px;
+}
+
+:root[data-theme] .codemini-settings :is([data-slot="input"], [data-slot="select-trigger"],
+  .gateway-field-shell, .settings-field-action) {
+  border-radius: var(--radius-control);
+  min-height: var(--settings-control-height);
   height: auto;
 }
 
@@ -1291,6 +1306,10 @@ textarea, input {
 }
 
 @media (pointer: coarse) {
+  .codemini-settings {
+    --settings-control-height: 44px;
+  }
+
   .codemini-sidebar :is(button, a),
   .codemini-input-shell button,
   .codemini-token-activity__filter-trigger,

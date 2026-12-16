@@ -1,9 +1,10 @@
-import { resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js';
+import { normalizeReasoningParameter, resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js';
 
+const LEGACY_CONTEXT = Symbol('legacy context limit');
 const LEGACY = Symbol("legacy model connection");
 const PROTOCOLS = ["openai-compatible", "anthropic"];
 export const MODEL_PROFILE_PURPOSES = ['main', 'subagent', 'background', 'review', 'title', 'compact'];
-const PROFILE_FIELDS = ['id', 'name', 'model', 'reasoning', 'timeout_ms', 'max_retries', 'max_context_tokens', 'max_output_tokens', 'vision', 'connection_id'];
+const PROFILE_FIELDS = ['id', 'name', 'model', 'reasoning', 'reasoning_send_disabled', 'reasoning_parameter', 'timeout_ms', 'max_retries', 'max_context_tokens', 'max_output_tokens', 'vision', 'connection_id'];
 const REASONING = new Set(['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max']);
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -33,6 +34,12 @@ function normalizeProfile(input) {
     reasoning: input.reasoning ?? 'auto',
   };
   if (input.connection_id != null) profile.connection_id = label(input.connection_id, 'connection id', 64);
+  if (input.reasoning_send_disabled !== undefined) {
+    if (typeof input.reasoning_send_disabled !== 'boolean') throw new Error('Invalid profile reasoning_send_disabled');
+    profile.reasoning_send_disabled = input.reasoning_send_disabled;
+  }
+  const parameter = normalizeReasoningParameter(input.reasoning_parameter);
+  if (parameter) profile.reasoning_parameter = parameter;
   if (!REASONING.has(profile.reasoning)) throw new Error('Invalid profile reasoning');
   if (input.max_retries != null && input.max_retries !== '') {
     if (!Number.isSafeInteger(input.max_retries) || input.max_retries < 0 || input.max_retries > 10) {
@@ -57,7 +64,7 @@ function normalizeProfile(input) {
 }
 
 /** Validate the list and all references as a unit, including when disabling it. */
-export function validateModelProfileSettings(input) {
+export function validateModelProfileSettings(input, legacyProtocol = 'openai-compatible') {
   checkFields(input, ['enabled', 'profiles', 'assignments', 'connections'], 'model_profiles');
   if (typeof input.enabled !== 'boolean' || !Array.isArray(input.profiles) || input.profiles.length > 100) {
     throw new Error('Invalid model_profiles: expected enabled and up to 100 profiles');
@@ -92,6 +99,10 @@ export function validateModelProfileSettings(input) {
   });
   const profiles = input.profiles.map(normalizeProfile);
   if (profiles.some(profile => !connectionIds.has(profile.connection_id || 'legacy'))) throw new Error('Unknown profile connection');
+  for (const profile of profiles) {
+    const protocol = connections.find(item => item.id === profile.connection_id)?.protocol ?? legacyProtocol;
+    normalizeReasoningParameter(profile.reasoning_parameter, protocol);
+  }
   const ids = new Set(profiles.map(profile => profile.id));
   if (ids.size !== profiles.length) throw new Error('Duplicate profile id');
   const supplied = input.assignments ?? {};
@@ -110,7 +121,7 @@ export function validateModelProfileSettings(input) {
 // legacy Lite routing, especially for users who switch between CLI and Web.
 export function getModelProfileSettings(config = {}) {
   if (config.model_profiles != null) {
-    const normalized = validateModelProfileSettings(config.model_profiles);
+    const normalized = validateModelProfileSettings(config.model_profiles, config[LEGACY]?.sdkProvider ?? config.sdk?.provider);
     if (normalized.connections) normalized.connections = normalized.connections.map(({ api_key, ...connection }) => ({
       ...connection, hasApiKey: Boolean(api_key),
     }));
@@ -129,8 +140,9 @@ export function getModelProfileSettings(config = {}) {
       id: fast ? 'lite' : 'main', name: fast ? 'Lite' : 'Main', model,
       reasoning: resolveConfiguredReasoningEffort({
         enabled: value('reasoning_enabled'), auto: value('reasoning_auto') ?? fast,
-        effort: value('reasoning_effort'), sendDisabled: value('reasoning_send_disabled') ?? !fast,
+        effort: value('reasoning_effort'),
       }),
+      ...([false, 'false'].includes(value('reasoning_send_disabled') ?? !fast) ? { reasoning_send_disabled: false } : {}),
       vision: vision !== false && vision !== 'false',
       timeout_ms: Number.isFinite(timeout) && timeout > 0
         ? Math.min(1800000, Math.max(1000, Math.floor(timeout))) : fast ? 60000 : 1800000,
@@ -165,10 +177,16 @@ export function getAssignedModelProfile(config, purpose = 'main') {
   return profile;
 }
 
+export function profileRequestEffort(profile) {
+  // Keep Off visible in settings, but use the provider's omission path on the wire.
+  return profile.reasoning === 'off' && profile.reasoning_send_disabled === false ? 'auto' : profile.reasoning ?? 'auto';
+}
+
 export function modelProfileRequestOptions(profile) {
   return {
     model: profile.model,
-    reasoningEffort: profile.reasoning ?? 'auto',
+    reasoningEffort: profileRequestEffort(profile),
+    ...(profile.reasoning_parameter ? { reasoningParameter: profile.reasoning_parameter } : {}),
     ...(profile.timeout_ms ? { timeoutMs: profile.timeout_ms } : {}),
     ...(profile.max_output_tokens ? { maxTokens: profile.max_output_tokens } : {}),
   };
@@ -189,11 +207,11 @@ export function resolveModelProfileRequest(config, profile, purpose) {
   return { ...resolveConnection(config, profile), ...modelProfileRequestOptions(override ? { ...profile, reasoning: override } : profile) };
 }
 
-export function profileReasoningFields(reasoning) {
+export function profileReasoningFields(reasoning, sendDisabled = true) {
   return {
     reasoning_enabled: reasoning !== 'off',
     reasoning_auto: reasoning === 'auto',
-    reasoning_send_disabled: reasoning === 'off',
+    reasoning_send_disabled: reasoning === 'off' && sendDisabled,
     reasoning_effort: reasoning === 'auto' || reasoning === 'off' ? 'high' : reasoning,
   };
 }
@@ -212,19 +230,21 @@ export function resolveProfileConfig(config, purpose = 'main') {
         || getAssignedModelProfile(config, 'main')
       : null;
     const reasoning = override ?? parentProfile?.reasoning;
-    return reasoning ? { ...config, model: { ...config.model, ...profileReasoningFields(reasoning) } } : config;
+    return reasoning ? { ...config, model: { ...config.model, ...profileReasoningFields(reasoning, parentProfile?.reasoning_send_disabled) } } : config;
   }
   const connection = resolveConnection(config, profile);
+  const legacyContext = Object.hasOwn(config, LEGACY_CONTEXT) ? config[LEGACY_CONTEXT] : config.model?.max_context_tokens;
   return {
     ...config,
+    [LEGACY_CONTEXT]: legacyContext,
     [LEGACY]: config[LEGACY] ?? resolveConnection(config, {}),
     sdk: { ...config.sdk, provider: connection.sdkProvider },
     model: {
       ...config.model,
       name: profile.model,
-      ...profileReasoningFields(override ?? profile.reasoning ?? 'auto'),
+      ...profileReasoningFields(override ?? profile.reasoning ?? 'auto', profile.reasoning_send_disabled),
       vision: profile.vision ?? config.model?.vision ?? true,
-      max_context_tokens: profile.max_context_tokens ?? config.model?.max_context_tokens,
+      max_context_tokens: profile.max_context_tokens ?? legacyContext,
       max_output_tokens: profile.max_output_tokens ?? null,
     },
     gateway: {

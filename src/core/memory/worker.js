@@ -12,6 +12,7 @@ import { AUTHORIZED_FACT_SQL, createMemoryAccess } from './access.js';
 import { admitCandidates, normalizeUserScopeContent } from './admission.js';
 import { freshRead, sql, writeTx } from './db.js';
 import { contentHash } from './text.js';
+import { indexMemoryAliases } from './index-aliases.js';
 import { appendEvent, insertFact, insertVersion, isTombstonedAnywhere, recordConfirmations, scopeHasPurpose } from './writer.js';
 
 const DREAM_KINDS = new Set(['consolidate', 'promote_demote', 'reflect', 'reconcile']);
@@ -61,6 +62,7 @@ function isLive(row) {
 }
 
 function deindexVid(store, vid) {
+  sql(store, 'DELETE FROM mem_alias_fts WHERE rowid = :vid').run({ vid });
   const state = sql(store, 'SELECT fts FROM mem_index_state WHERE vid = :vid').get({ vid });
   if (!state) return false;
   if (state.fts) {
@@ -217,6 +219,8 @@ export function createMemoryWorker(store, {
   extractor = null,
   reviewer = null,
   reconciler = null,
+  aliasGenerator = null,
+  scopes = [],
   backoffMs = (attempt) => Math.min(60_000, 500 * 2 ** attempt),
   leaseMs = 60_000,
   coreLimit = 12,
@@ -710,6 +714,14 @@ export function createMemoryWorker(store, {
         ran += 1;
       }
       if (pumped.events === 0 && ran === 0) break;
+    }
+    // Lexical indexing always finishes before any optional remote work.
+    if (aliasGenerator && results.length < maxJobs) {
+      for (const scope of scopes) {
+        if (results.length >= maxJobs) break;
+        const result = await indexMemoryAliases(store, { principal, scope, aliasGenerator });
+        if (result) results.push(result);
+      }
     }
     return results;
   }

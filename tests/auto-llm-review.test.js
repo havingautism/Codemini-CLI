@@ -159,17 +159,78 @@ test('Auto Review distinguishes built-in write from an identically named shell c
     workspaceRoot: workspace, evaluate: evaluateCommandWithLLM,
     userRequest: 'Review lines.mjs without modifying it.',
   };
-  await reviewAskWithLlm({ ...options, toolName: 'write', action: 'edit', args: { file_path: 'lines.mjs' } });
+  await reviewAskWithLlm({ ...options, toolName: 'write', action: 'edit', args: { file_path: 'lines.mjs', content: 'hello' } });
   await reviewAskWithLlm({ ...options, toolName: 'Bash', action: 'shell', args: { command: 'write lines.mjs' } });
   const [file, shell] = payloads;
   assert.equal(file.command, shell.command);
-  assert.deepEqual(file.structuredTool, { name: 'write', action: 'edit' });
+  assert.deepEqual(file.structuredTool, { name: 'write', action: 'edit',
+    change: { type: 'create_or_replace_file', path: 'lines.mjs', after: 'hello' } });
   assert.equal(file.userRequest, options.userRequest);
   assert.equal(file.shell, undefined);
   assert.equal(file.powerShellVersion, undefined);
   assert.equal(file.sandbox.enabled, false);
   assert.equal(shell.structuredTool, undefined);
   assert.ok(shell.shell);
+});
+
+test('write reviews compare the observed version and never forward unchanged lines', async () => {
+  const bundle = getBuiltinTools({ workspaceRoot: workspace, config: baseConfig });
+  const file_path = 'review-write.js';
+  const target = path.join(workspace, file_path);
+  const before = 'internalHeader();\nconst label = "Save";\nretry(3);\n';
+  await fs.writeFile(target, before);
+  const payloads = [];
+  const review = content => reviewAskWithLlm({
+    toolName: 'write', action: 'edit', args: { file_path, content }, config: baseConfig,
+    prepareFileReview: () => bundle.handlers.write.prepareApproval({ file_path }),
+    evaluate: async input => { payloads.push(input.structuredTool.change); return verdict('medium')(); },
+  });
+  const updated = before.replace('Save', '保存');
+  assert.equal((await review(updated)).autoApproved, false, 'not observed');
+  await bundle.handlers.read({ file_path });
+  assert.equal((await review(updated)).autoApproved, true);
+  await review(updated.replace('retry(3)', 'retry(30)'));
+  assert.equal(payloads[0].type, 'replace_file');
+  assert.equal(payloads[0].before, 'const label = "Save";');
+  assert.equal(payloads[0].after, 'const label = "保存";');
+  assert.match(payloads[1].after, /retry\(30\)/);
+  assert.doesNotMatch(JSON.stringify(payloads), /internalHeader/);
+  await fs.writeFile(target, 'independent edit');
+  assert.equal((await review(updated)).autoApproved, false);
+  assert.equal(payloads.length, 2);
+  assert.equal(await fs.readFile(target, 'utf8'), 'independent edit');
+});
+
+test('edit and multi-file patch reviews show actual changes and replacement scope', async () => {
+  const payloads = [];
+  const evaluate = async input => { payloads.push(input.structuredTool.change); return verdict('medium')(); };
+  await reviewAskWithLlm({ toolName: 'edit', action: 'edit', evaluate, config: baseConfig,
+    args: { file_path: 'a.js', old_string: 'legacy', new_string: '', replace_all: true } });
+  await reviewAskWithLlm({ toolName: 'apply_patch', action: 'edit', evaluate, config: baseConfig,
+    args: { patch_text: ['*** Begin Patch', '*** Add File: one.txt', '+created', '*** Delete File: two.txt',
+      '*** Update File: a.js', '*** Move to: b.js', '@@', '-old', '+new', '@@', '-three', '+four', '*** End Patch'].join('\n') } });
+  assert.deepEqual(payloads[0], { type: 'replace_text', path: 'a.js', all: true, before: 'legacy', after: '' });
+  assert.equal(payloads[1][0].after, 'created');
+  assert.equal(payloads[1][1].type, 'delete');
+  assert.equal(payloads[1][2].moveTo, 'b.js');
+  assert.deepEqual(payloads[1][2].hunks.map(h => h.after), ['new', 'four']);
+});
+
+test('incomplete or sensitive writes never reach a reviewer and require human approval', async () => {
+  for (const content of ['token=example-value', 'x'.repeat(6500), 'bin\0ary', undefined]) {
+    const result = await reviewAskWithLlm({ toolName: 'write', action: 'edit', config: baseConfig,
+      args: { file_path: 'a.js', content }, evaluate: () => assert.fail('unexpected review') });
+    assert.equal(result.autoApproved, false);
+    assert.equal(result.evaluation.failureReason, 'unverifiable_operation');
+  }
+  for (const approver of [undefined, async () => ({ approved: false })]) {
+    let ran = false;
+    const state = await drive({ calls: [{ name: 'write', args: { file_path: 'example.js', content: 'x'.repeat(6400) } }],
+      approver, handlers: { write: async () => { ran = true; } } });
+    assert.equal(state.evaluations.length, 0);
+    assert.equal(state.approvals.length, approver ? 1 : 0);
+    assert.equal(ran, false);
+  }
 });
 
 test('1) hard denies never reach the LLM or a person', async () => {

@@ -107,6 +107,9 @@ function shellRules(patterns, effect) {
   return patterns.map((resource) => ({ action: 'shell', resource, effect }));
 }
 
+// Keep the built-in fallback distinct from an explicit user rule with the same fields.
+export const DEFAULT_EXTERNAL_ASK = Object.freeze({ action: 'external_directory', resource: '*', effect: 'ask' });
+
 function envReadRules() {
   return [
     { action: 'read', resource: '*.env', effect: 'ask' },
@@ -134,7 +137,7 @@ export function defaultRules({ planReadOnly = false, allowAllCommands = false } 
     { action: 'webfetch', resource: '*', effect: 'ask' },
     { action: 'websearch', resource: '*', effect: 'allow' },
     { action: 'doom_loop', resource: '*', effect: 'ask' },
-    { action: 'external_directory', resource: '*', effect: 'ask' },
+    DEFAULT_EXTERNAL_ASK,
   ];
 
   if (planReadOnly) {

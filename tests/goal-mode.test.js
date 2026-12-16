@@ -156,7 +156,10 @@ test('unattended goals persist permission blockers and can finish through allowe
         const prompt = body.messages[0].content;
         if (prompt.startsWith('Independently assess')) {
           judgePayload = JSON.parse(body.messages.at(-1).content);
-          return response(JSON.stringify({ verdict: auto ? 'done' : 'continue', reason: 'Fixture verdict.' }));
+          return response(JSON.stringify({ verdict: auto ? 'done' : 'continue', reason: 'Fixture verdict.',
+            checks: [{ criterionId: judgePayload.criteria[0].id,
+              evidenceIds: judgePayload.machineEvidence.filter(item => item.status === 'done' && item.tool === 'read').map(item => item.evidenceId) }],
+          }));
         }
         if (prompt.startsWith('You evaluate tool operations')) {
           reviewCount++;
@@ -238,14 +241,17 @@ test('a goal card uses the main model for work, Lite for evidence checks, and su
         if (checks === 2) assert.ok(bridge.handleGoalControl('pause', readGoalState(session.id).id).ok);
         return response(JSON.stringify(checks === 1
           ? { verdict: 'continue', reason: 'Confirm the file again.' }
-          : { verdict: 'done', reason: 'File evidence matches.' }));
+          : { verdict: 'done', reason: 'File evidence matches.', checks: [{
+              criterionId: 'c1',
+              evidenceIds: JSON.parse(body.messages.at(-1).content).machineEvidence.filter(item => item.tool === 'read' && item.status === 'done').map(item => item.evidenceId),
+            }] }));
       }
       calls.push(body);
       const useTool = ++workCalls % 2 === 1;
       const delta = useTool
         ? { tool_calls: [{ index: 0, id: `goal-read-${workCalls}`, type: 'function',
           function: { name: 'read', arguments: JSON.stringify({ path: 'result.txt' }) } }] }
-        : { content: 'Read the file.' };
+        : { content: 'Read the file.\n<goal-handoff>\n## Milestone\nRead the fixture.\n## Verification\nExpected value present.\n## Next\nConfirm the fixture again.\n</goal-handoff>' };
       return new Response(
         sse({ choices: [{ index: 0, delta, finish_reason: null }] })
           + sse({ choices: [{ index: 0, delta: {}, finish_reason: useTool ? 'tool_calls' : 'stop' }] })
@@ -263,13 +269,21 @@ test('a goal card uses the main model for work, Lite for evidence checks, and su
     assert.equal(result.goalState.iterationLimit, 20);
     assert.equal(readGoalState(session.id).status, 'paused');
     assert.deepEqual(events.filter((event) => event.type === 'goal:card' && event.goalState.status === 'active')
-      .map((event) => event.goalState.iteration), [1, 2]);
+      .map((event) => event.goalState.iteration), [1, 1, 2, 2]);
+    assert.match(result.goalState.progressMarkdown, /Confirm the fixture again/);
+    assert.match(calls.filter((call) => call.stream)[2].messages.at(-1).content, /Previous round's handoff/);
+    const firstMarkdown = await fs.readFile(path.join(dir, 'goal-progress', result.goalState.id, 'round-1.md'), 'utf8');
+    assert.match(firstMarkdown, /Confirm the fixture again/);
+    assert.match(firstMarkdown, /r1-e1/);
     const uiState = events.reduce(reduceSessionEvent, { sessionMessagesById: {}, sessionRuntimeById: {} });
     assert.ok(uiState.sessionMessagesById[session.id].some((message) => message.goalState?.status === 'paused'));
 
     reopened = await createChatRuntime({ ...options, session: await loadSession(session.id) });
     const resumed = await reopened.submitMessage({ resumeGoalId: result.goalState.id });
     assert.equal(resumed.goalState.status, 'completed');
+    assert.equal(resumed.goalState.iteration, 2);
+    assert.equal(resumed.goalState.progressMarkdown, result.goalState.progressMarkdown);
+    assert.equal(workCalls, 4, 'resume only retries the pending acceptance');
     assert.equal(resumed.goalState.iterationLimit, 20);
     assert.equal(checks, 3);
     assert.ok(calls.filter((call) => call.stream).every((call) => call.model === 'main-model'));
@@ -347,4 +361,240 @@ test('goal round budgets respect custom limits and allow explicitly unlimited ru
     else process.env.CODEMINI_GLOBAL_DIR = previousDir;
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
   }
+});
+
+test('Goal validates successful citations for every criterion and retries only pending acceptance', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-citations-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, {recursive: true, force: true, maxRetries: 8});
+  });
+  const config = {gateway: {base_url: 'http://127.0.0.1:9/v1'}, model: {name: 'fixture'}};
+  const reply = content => Response.json({choices: [{message: {content}}]});
+  const run = (session, goalState, execute) => runGoalState({session, goalState, config, execute, signal: new AbortController().signal});
+  const emit = (session, name, status, id, content, executed = true) => session.messages.push(
+    {role: 'assistant', tool_calls: [{id, function: {name, arguments: '{}'}}]},
+    {role: 'tool', tool_call_id: id, tool_status: status, content, tool_permission: {executed}},
+  );
+  const session = await createSession(dir);
+  const request = normalizeGoalRequest({objective: 'Check two fixtures', criteria: 'Verify A\nVerify B', roundLimit: null});
+  const {goalState} = beginGoalState(session.id, request);
+  globalThis.fetch = async (_url, init) => {
+    const {criteria, machineEvidence} = JSON.parse(JSON.parse(init.body).messages.at(-1).content);
+    assert.deepEqual(criteria.map(x => x.id), ['c1', 'c2']);
+    assert.ok(!machineEvidence.some(x => ['tasks', 'run_subagent'].includes(x.tool) || x.output === 'not executed'));
+    const refA = machineEvidence.find(x => x.output === 'A verified').evidenceId;
+    const partial = machineEvidence.find(x => x.tool === 'apply_patch');
+    if (partial) assert.equal(partial.status, 'error');
+    const refB = machineEvidence.find(x => x.output === 'B verified')?.evidenceId
+      || partial?.evidenceId || machineEvidence.find(x => x.output === 'B failed').evidenceId;
+    return reply(JSON.stringify({verdict: 'done', reason: 'Fixture verdict', checks: [
+      {criterionId: 'c1', evidenceIds: [refA]}, {criterionId: 'c2', evidenceIds: [refB]},
+    ]}));
+  };
+  const result = await run(session, goalState, async ({iteration}, feedback) => {
+    if (iteration === 1) {
+      emit(session, 'tasks', 'done', 'progress', 'All done');
+      emit(session, 'run_subagent', 'done', 'child', 'Worker claims all done');
+      emit(session, 'read', 'done', 'a', 'A verified');
+      for (let i = 0; i < 24; i++) emit(session, 'read', 'done', 'part-' + i, 'x'.repeat(1000));
+      emit(session, 'read', 'error', 'b-failed', 'B failed');
+      emit(session, 'apply_patch', 'done', 'partial', 'Patch stopped at b.txt');
+      session.messages.at(-1).tool_result_meta = { ok: false };
+      emit(session, 'read', 'done', 'not-executed', 'not executed', false);
+    } else {
+      assert.match(feedback, /Verify B/);
+      const saved = readGoalState(session.id);
+      assert.deepEqual(saved.citedEvidenceIds, ['r1-e1']);
+      assert.equal(saved.progress.successfulReceipts.includes('r1-e27'), false);
+      for (let i = 0; i < 80; i++) emit(session, 'read', 'done', 'later-' + i, 'y'.repeat(1000));
+      emit(session, 'read', 'done', 'b', 'B verified');
+    }
+    return {type: 'assistant', text: 'Done'};
+  });
+  assert.equal(result.goalState.status, 'completed', result.goalState.reason);
+  assert.equal(result.goalState.iteration, 2);
+  assert.equal(result.goalState.iterationLimit, null);
+
+  const retained = readGoalState(session.id).evidence;
+  assert.equal(retained.length, 64);
+  assert.equal(retained[0].evidenceId, 'r1-e1');
+  assert.match(retained[1].output, /\[truncated\]/);
+  assert.equal(retained.at(-2).output.length, 1000);
+  const replacement = beginGoalState(session.id, normalizeGoalRequest({objective: 'Start a different goal'})).goalState;
+  assert.deepEqual(replacement.citedEvidenceIds, []);
+  assert.equal(replacement.progress, null);
+
+  const first = await createSession(dir);
+  const started = beginGoalState(first.id, normalizeGoalRequest({objective: 'Read A', roundLimit: 1})).goalState;
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (++calls === 1) return reply('invalid verdict');
+    const {machineEvidence} = JSON.parse(JSON.parse(init.body).messages.at(-1).content);
+    return reply(JSON.stringify({verdict: 'done', reason: 'A verified', checks: [{
+      criterionId: 'c1', evidenceIds: [machineEvidence[0].evidenceId],
+    }]}));
+  };
+  const paused = await run(first, started, async () => {
+    emit(first, 'read', 'done', 'first-read', 'A verified');
+    return {type: 'assistant', text: 'Done'};
+  });
+  assert.equal(paused.goalState.status, 'paused');
+  const resumed = beginGoalState(first.id, {action: 'resume', id: started.id}).goalState;
+  const completed = await run(first, resumed, async () => assert.fail('Acceptance retry must not redo execution'));
+  assert.equal(completed.goalState.status, 'completed');
+  assert.equal(completed.goalState.iteration, 1);
+  assert.equal(completed.goalState.iterationLimit, 1);
+});
+
+test('Goal hands off at its per-round budget while a verifiable small Goal can finish in one round', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-handoff-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  const runtimes = [];
+  t.after(async () => {
+    for (const runtime of runtimes) await runtime.dispose();
+    globalThis.fetch = originalFetch;
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+
+  const config = {
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', max_retries: 0 },
+    sdk: { provider: 'openai-compatible' }, model: { name: 'fixture', reasoning_enabled: false },
+    execution: { mode: 'normal', approval_mode: 'auto', max_steps: 1 },
+    sandbox: { enabled: false }, memory: { enabled: false },
+  };
+  await saveConfig(config);
+  await fs.writeFile(path.join(dir, 'a.txt'), 'fixture-A');
+  await fs.writeFile(path.join(dir, 'b.txt'), 'fixture-B');
+  for (const files of [['a.txt', 'b.txt'], ['a.txt']]) {
+    const session = await createSession(dir);
+    const runtime = await createChatRuntime({ session, config, workspaceRoot: dir, systemPrompt: 'Fixture.' });
+    runtimes.push(runtime);
+    const calls = [];
+    const touched = [];
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const response = (content) => Response.json({ choices: [{ message: { content } }] });
+      if (!body.stream) {
+        if (!body.messages[0].content.startsWith('Independently assess')) return response('Goal');
+        const { machineEvidence, criteria } = JSON.parse(body.messages.at(-1).content);
+        calls.push('check');
+        return response(JSON.stringify(machineEvidence.length < files.length
+          ? { verdict: 'continue', reason: 'Read b.txt next.' }
+          : { verdict: 'done', reason: 'Verified', checks: criteria.map((criterion, i) => ({
+              criterionId: criterion.id, evidenceIds: [machineEvidence[i].evidenceId],
+            })) }));
+      }
+      calls.push('work');
+      const name = files[touched.length];
+      assert.ok(name, 'a round cannot start another model step after its tool budget is used');
+      if (touched.length) assert.match(body.messages.at(-1).content, /Read b.txt next/);
+      touched.push(name);
+      const tool_calls = [{ index: 0, id: 'tool-' + name, type: 'function',
+        function: { name: 'read', arguments: JSON.stringify({ path: name }) } }];
+      return new Response(sse({ choices: [{ index: 0, delta: { tool_calls }, finish_reason: 'tool_calls' }] })
+        + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    };
+    const result = await runtime.submitMessage({
+      goalState: { objective: 'Read the requested fixtures', criteria: files.join('\n'), roundLimit: null },
+    });
+    assert.equal(result.goalState.status, 'completed', result.goalState.reason);
+    assert.equal(result.goalState.iteration, files.length);
+    assert.deepEqual(calls, files.flatMap(() => ['work', 'check']));
+    assert.match(result.goalState.progressMarkdown, /step limit|步数上限/i);
+    assert.equal(readGoalState(session.id).progress.submitted, false);
+    assert.deepEqual((await fs.readdir(path.join(dir, 'goal-progress', result.goalState.id))).sort(),
+      files.map((_, index) => `round-${index + 1}.md`));
+  }
+});
+
+test('a Goal can finish a milestone past 24 work steps before handing off to the next round', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-milestone-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  let runtime;
+  t.after(async () => {
+    await runtime?.dispose();
+    globalThis.fetch = originalFetch;
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const config = {
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', max_retries: 0 },
+    sdk: { provider: 'openai-compatible' }, model: { name: 'fixture', reasoning_enabled: false },
+    execution: { mode: 'normal', approval_mode: 'auto', max_steps: 40 },
+    sandbox: { enabled: false }, memory: { enabled: false },
+  };
+  await saveConfig(config);
+  for (let i = 1; i <= 26; i++) await fs.writeFile(path.join(dir, 'part-' + i + '.txt'), 'verified-' + i);
+  const session = await createSession(dir);
+  runtime = await createChatRuntime({ session, config, workspaceRoot: dir, systemPrompt: 'Fixture.' });
+  let work = 0;
+  let checks = 0;
+  const handoff = 'Batch verified.\n<goal-handoff>\n## Milestone\nBatch A\n## Verification\nFirst 25 inspected\n## Blockers\nNone\n## Next\nRead the final part.\n## Remaining\nBatch B\n</goal-handoff>';
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const answer = (content) => Response.json({ choices: [{ message: { content } }] });
+    if (!body.stream) {
+      if (!body.messages[0].content.startsWith('Independently assess')) return answer('Milestone');
+      const { machineEvidence } = JSON.parse(body.messages.at(-1).content);
+      checks++;
+      if (checks === 1) {
+        assert.equal(work, 26, 'no acceptance check before the milestone handoff');
+        assert.ok(machineEvidence.some(item => item.output.includes('verified-25')));
+        return answer(JSON.stringify({ verdict: 'continue', reason: 'Verify the remaining part.' }));
+      }
+      const final = machineEvidence.find(item => item.output.includes('verified-26'));
+      assert.ok(final);
+      return answer(JSON.stringify({ verdict: 'done', reason: 'Final part verified', checks: [
+        { criterionId: 'c1', evidenceIds: [final.evidenceId] },
+      ] }));
+    }
+
+    work++;
+    let delta;
+    if (work <= 25 || work === 27) {
+      if (work === 27) {
+        const prompt = body.messages.at(-1).content;
+        assert.match(prompt, /Previous round's handoff/);
+        assert.match(prompt, /Read the final part/);
+        assert.match(prompt, /Verify the remaining part/);
+      }
+      const part = work === 27 ? 26 : work;
+      delta = { tool_calls: [{ index: 0, id: 'part-' + part, type: 'function',
+        function: { name: 'read', arguments: JSON.stringify({ path: 'part-' + part + '.txt' }) } }] };
+    } else {
+      assert.ok(work <= 28);
+      delta = { content: work === 26 ? handoff : 'Completed without a handoff.' };
+    }
+    return new Response(sse({ choices: [{ index: 0, delta, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }] })
+      + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  const result = await runtime.submitMessage({
+    goalState: { objective: 'Read all fixture parts', criteria: 'Verify the final part', roundLimit: 4 },
+  });
+  assert.equal(result.goalState.status, 'completed', result.goalState.reason);
+  assert.equal(result.goalState.iteration, 2);
+  assert.equal(checks, 2);
+  const { progress } = readGoalState(session.id);
+  assert.equal(progress.submitted, false);
+  assert.equal(progress.checkpoint.round, 1);
+  assert.equal(progress.checkpoint.milestone, 'Batch A');
+  assert.equal(progress.checkpoint.next, 'Read the final part.');
+  assert.deepEqual(progress.successfulReceipts, ['r2-e1']);
+  assert.match(result.goalState.progressMarkdown, /Last submitted handoff|上一份交接/);
 });

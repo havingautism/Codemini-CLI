@@ -309,6 +309,8 @@ export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = tru
         moveAssistantToEnd();
       }
       if (event.toolCalls?.length || event.assistantMessage?.tool_calls?.length) moveAssistantIntoProcess();
+    } else if (type === 'tasks:reconciled') {
+      if (!event.parentToolCallId) updateTodo({ arguments: { tasks: event.todos } });
     } else if (type === 'tool:start' || type === 'system_tool:start' || type === 'skill:start') {
       const id = toolEventKey(event, type);
       if (type === 'tool:start' && ['tasks', 'update_todos'].includes(String(event.name || '').toLowerCase())) {
@@ -379,6 +381,7 @@ export async function runOpenCodeTui({ runtime, sessionId, model, safeMode = tru
             title: event.title || event.role || '',
             role: event.role || '',
             status: event.status || 'running',
+            stopReason: event.stopReason || '',
             crewKind: event.crewKind || '',
           }],
         });

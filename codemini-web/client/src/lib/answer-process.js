@@ -30,7 +30,7 @@ function isCreatePlanCard(card) {
   );
 }
 
-function isTodoCard(card) {
+export function isTodoCard(card) {
   return ["tasks", "update_todos"].includes(
     String(card?.name || "").toLowerCase().replace(/\(.*$/, ""),
   );
@@ -178,6 +178,27 @@ function isUserInputGroup(group) {
     return extractUserInputFromGroup(group).userInputCards.length > 0;
   }
   return false;
+}
+
+export const PROCESS_PAGE_SIZE = 20;
+
+export function processRows(groups) {
+  return groups.flatMap(group => {
+    if (group.type === "process") return processRows(group.groups);
+    if (group.type !== "tools") return [group];
+    return group.cards.map(card => ({ type: "tools", cards: [card] }));
+  });
+}
+
+// A null end follows incoming rows. A numeric end keeps history stationary.
+export function processPage(total, pageEnd = null) {
+  const end = Math.min(pageEnd ?? total, total);
+  const start = Math.max(0, end - PROCESS_PAGE_SIZE);
+  return {
+    start, end,
+    older: start || null,
+    newer: end + PROCESS_PAGE_SIZE < total ? end + PROCESS_PAGE_SIZE : null,
+  };
 }
 
 /**

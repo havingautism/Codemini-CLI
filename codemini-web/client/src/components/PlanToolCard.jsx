@@ -10,12 +10,14 @@ import {
   DisclosureRowButton,
 } from "@/components/DisclosureLeading.jsx";
 import { ToolCard } from "@/components/ToolCard.jsx";
+import { TodoCard } from "@/components/TodoList.jsx";
 import { UsageBadge } from "@/components/UsageBadge.jsx";
 import { ModelIdentityBadge } from "@/components/ModelIdentityBadge.jsx";
 import { extractLatestTodoFromPlanSteps } from "@/lib/answer-process.js";
-import { getTodoToolItems } from "@/lib/tool-card-display.js";
+import { getTodoToolItems, parseMaybeJson } from "@/lib/tool-card-display.js";
 import { cn } from "@/lib/utils";
 import {
+  planCardPresentation,
   planPhaseTitle,
   shouldExpandPlanStep,
   stripDelegationTaskPrefix,
@@ -29,6 +31,7 @@ const SUBAGENT_AVATAR_STYLE = new Style(bottts);
 
 const STATUS_DOT = {
   completed: "bg-[var(--accent-green)]",
+  incomplete: "bg-amber-500",
   failed: "bg-[var(--accent-red)]",
   aborted: "bg-[var(--accent-orange)]",
   cancelled: "bg-[var(--accent-orange)]",
@@ -58,7 +61,17 @@ const FORK_STATUS_LABEL_KEY = {
   cancelled: "forkStatusCancelled",
 };
 
-function statusLabel(phase, kind = "subagent") {
+const INCOMPLETE_LABEL_KEY = {
+  timeout: "delegationTimedOut",
+  max_steps: "delegationStepLimit",
+  doom_loop: "delegationRepeatedCall",
+  incomplete_retries: "delegationRetryLimit",
+  checkpoint: "delegationPaused",
+};
+
+function statusLabel(phase, kind = "subagent", stopReason = "") {
+  if (phase === "incomplete") return t(INCOMPLETE_LABEL_KEY[stopReason] || "delegationIncomplete");
+  if (phase === "returned") return t("delegationReturned");
   const keys = kind === "fork" ? FORK_STATUS_LABEL_KEY : STATUS_LABEL_KEY;
   return t(keys[phase] || (kind === "fork" ? "forkStatusReady" : "subagentStatusReady"));
 }
@@ -369,7 +382,9 @@ function SubagentStepRow({ step, index }) {
                 "h-1.5 w-1.5 shrink-0 rounded-full",
                 status === "done"
                   ? STATUS_DOT.completed
-                  : status === "failed"
+                  : status === "incomplete"
+                    ? STATUS_DOT.incomplete
+                    : status === "failed"
                     ? STATUS_DOT.failed
                     : status === "cancelled" || status === "canceled" || status === "aborted"
                       ? STATUS_DOT.cancelled
@@ -392,6 +407,11 @@ function SubagentStepRow({ step, index }) {
             {title}
           </span>
         </span>
+        {status === "incomplete" ? (
+          <span className="codemini-task-status">
+            {statusLabel(status, "subagent", step?.stopReason)}
+          </span>
+        ) : null}
       </DisclosureRowButton>
       {open ? (
         <div className="codemini-disclosure-tree">
@@ -411,21 +431,12 @@ export function PlanToolCard({ card }) {
     crewActive: Boolean(state.runtimeState?.crewActive),
   });
   const planRun = card?.planRun || null;
-  const status = String(card?.status || "").toLowerCase();
-  const rawPhase = String(planRun?.phase || "").toLowerCase();
-  const phase =
-    rawPhase === "canceled"
-      ? "cancelled"
-      : rawPhase || (status === "done" ? "completed" : status === "running" ? "executing" : "planning");
-  const live = phase === "planning" || phase === "executing";
-  const running = live && phase !== "waiting";
+  const args = parseMaybeJson(card?.arguments) || {};
   const isSubagent = isRunSubagentCard(card);
   const isFork = isForkCard(card);
   const isDelegationCard = isSubagent || isFork;
   const rawSteps = Array.isArray(planRun?.steps) ? planRun.steps : [];
-  const assignedTasks = Array.isArray(card?.arguments?.tasks)
-    ? card.arguments.tasks
-    : [];
+  const assignedTasks = Array.isArray(args.tasks) ? args.tasks : [];
   const assignedTasksCard = assignedTasks.length
     ? {
         id: `${card?.id || "subagent"}-assigned-tasks`,
@@ -443,39 +454,42 @@ export function PlanToolCard({ card }) {
   const todoCompleted = todoItems.filter(
     (item) => item.status === "completed",
   ).length;
+  const { phase, stopReason } = planCardPresentation(card, {
+    todoTotal: todoItems.length,
+    todoCompleted,
+  });
+  const running = phase === "planning" || phase === "executing";
   const primary = steps[0] || null;
   const persona = String(
-    primary?.role || card?.arguments?.name || card?.arguments?.role || "",
+    primary?.role || args.name || args.role || "",
   ).trim();
   const goal = stripDelegationTaskPrefix(
     isDelegationCard
-      ? card?.arguments?.prompt ||
+      ? args.prompt ||
           planRun?.goal ||
-          card?.arguments?.goal ||
+          args.goal ||
           card?.summary ||
           ""
       : planRun?.goal ||
-          card?.arguments?.goal ||
-          card?.arguments?.prompt ||
+          args.goal ||
+          args.prompt ||
           card?.summary ||
           "",
   );
   const taskSummary = stripDelegationTaskPrefix(
     isDelegationCard
-      ? card?.arguments?.summary || card?.arguments?.goal || goal
+      ? args.summary || args.goal || goal
       : goal,
   );
   const title = isSubagent
-    ? describeCrewRunSubagent(card?.arguments, { workers: crewWorkers })?.label
+    ? describeCrewRunSubagent(args, { workers: crewWorkers })?.label
       || persona
       || t("subagentWorker")
     : isFork
       ? t("forkBranch")
       : card?.displayName || planPhaseTitle(phase);
   const singleTask = steps.length <= 1;
-  const [open, setOpen] = useState(
-    !isDelegationCard && (running || phase === "executing"),
-  );
+  const [open, setOpen] = useState(!isDelegationCard && running);
   const expanded = open;
 
   return (
@@ -523,13 +537,11 @@ export function PlanToolCard({ card }) {
         )}
         <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-(--text-secondary)">
           <span className="codemini-task-status">
-            {isSubagent
-              ? statusLabel(phase, "subagent")
-              : isFork
-                ? statusLabel(phase, "fork")
-                : planPhaseTitle(phase)}
+            {isDelegationCard || phase === "incomplete"
+              ? statusLabel(phase, isFork ? "fork" : "subagent", stopReason)
+              : planPhaseTitle(phase)}
           </span>
-          {isDelegationCard && todoItems.length && !suppressCrewTodos ? (
+          {isDelegationCard && todoItems.length > 0 && !suppressCrewTodos ? (
             <span className="tabular-nums text-(--text-muted)">
               {todoCompleted}/{todoItems.length}
             </span>
@@ -541,16 +553,16 @@ export function PlanToolCard({ card }) {
         <div className="codemini-disclosure-tree">
           {isDelegationCard ? <SubagentTaskDetails task={goal} /> : null}
           {isSubagent ? (
-            <CrewWorkerMeta args={card?.arguments} workers={crewWorkers} />
+            <CrewWorkerMeta args={args} workers={crewWorkers} />
           ) : null}
           {todoCard && !suppressCrewTodos ? (
-            <ToolCard card={todoCard} embedded />
+            <TodoCard todos={todoItems} persistKey={todoCard.id || ""} active={running} />
           ) : null}
           {isSubagent ? (
             <SubagentDependencyDetails
               step={primary}
               dependsOn={
-                card?.arguments?.depends_on || card?.arguments?.dependsOn || []
+                args.depends_on || args.dependsOn || []
               }
             />
           ) : null}

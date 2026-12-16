@@ -164,12 +164,27 @@ function UserInputToolCard({ card }) {
   return <UserInputCard request={requestFromToolCard(card)} result={result} />;
 }
 
-const STATUS_STYLES = {
-  running: "bg-[var(--accent-orange)]",
-  done: "bg-[var(--accent-green)]",
-  error: "bg-[var(--accent-red)]",
-  blocked: "bg-[var(--accent-orange)]",
+const TOOL_STATUS = {
+  done: ["bg-[var(--accent-green)]", "toolDone"],
+  error: ["bg-[var(--accent-red)]", "toolError"],
+  blocked: ["bg-[var(--accent-orange)]", "toolBlocked"],
 };
+
+function ToolStatus({ card }) {
+  const status = card.status === "failed" ? "error" : card.status;
+  const [color, label] = TOOL_STATUS[status] || ["bg-[var(--muted)]"];
+  return card.status === "running" ? (
+    <Spinner className="loading-dots--tool" aria-label={t("toolRunning")} />
+  ) : (
+    <span
+      className={cn("h-1.5 w-1.5 shrink-0 rounded-full", color)}
+      title={label && t(label)}
+    >
+      {label && <span className="sr-only">{t(label)}</span>}
+    </span>
+  );
+}
+
 const TOOL_ROW_CLASS =
   "codemini-tool-row codemini-disclosure-row msg-process-row gap-1";
 const TOOL_ICON_CLASS =
@@ -220,7 +235,7 @@ function ToolCardHeaderMeta({
               wrapped={wrapArg || Boolean(fileMeta?.path)}
             />
           ) : wrapArg ? (
-            <span className="codemini-tool-chip msg-process-meta__detail ml-2 block min-w-0 truncate font-mono text-xs font-normal">
+            <span className="codemini-tool-chip process-tool-argument msg-process-meta__detail ml-2 block min-w-0 truncate font-mono text-xs font-normal">
               ({toolArg})
             </span>
           ) : null
@@ -260,7 +275,7 @@ function FileToolHeaderMeta({ fileMeta, toolLabel }) {
           <span className="truncate">{name || "file"}</span>
         </span>
         {dir ? (
-          <span className="min-w-0 truncate text-(--text-process-detail)">
+          <span className="process-file-directory min-w-0 truncate text-(--text-process-detail)">
             ({dir})
           </span>
         ) : null}
@@ -376,17 +391,7 @@ export function ToolCard({
               fileMeta={fileDisplayMeta}
               toolLabel={toolLabel}
             />
-            {card.status === "running" ? (
-              <Spinner className="loading-dots--tool" aria-label={t("toolRunning")} />
-            ) : card.status === "error" || card.status === "blocked" ? (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  STATUS_STYLES[card.status],
-                )}
-              />
-            ) : null}
+            <ToolStatus card={card} />
           </button>
           {canOpenFile ? (
             <div
@@ -436,7 +441,7 @@ export function ToolCard({
         ) : null}
 
         {showBody ? (
-          <div className="codemini-file-tool-body">
+          <div className="codemini-tool-output-body">
             {hasFilePreview ? (
               <>
                 <BackupNotice meta={fileMeta} />
@@ -531,20 +536,7 @@ export function ToolCard({
             </button>
           </div>
         )}
-        {card.status === "running" ? (
-          <Spinner
-            className="loading-dots--tool"
-            aria-label={t("toolRunning")}
-          />
-        ) : (
-          <span
-            aria-hidden="true"
-            className={cn(
-              "h-1.5 w-1.5 shrink-0 rounded-full",
-              STATUS_STYLES[card.status] || "bg-[var(--muted)]",
-            )}
-          />
-        )}
+        <ToolStatus card={card} />
       </div>
 
       {fileActionError && (
@@ -557,13 +549,7 @@ export function ToolCard({
       )}
 
       {showBody && (
-        <div
-          className={cn(
-            hasFilePreview || toolName === "read"
-              ? "codemini-fold-body px-1 pb-1"
-              : "mt-1",
-          )}
-        >
+        <div className="codemini-tool-output-body">
           {fileMeta ? (
             <>
               <BackupNotice meta={fileMeta} />

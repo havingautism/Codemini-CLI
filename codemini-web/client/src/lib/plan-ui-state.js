@@ -4,10 +4,8 @@ import {
   normalizeUsage,
 } from "../../../shared/transcript-segments.js";
 import { stripPlanProgressText } from "../../../shared/plan-progress-text.js";
-import {
-  settleTodoCardsInSegments,
-  settleTodosCompleted,
-} from "../../../../src/core/todo-state.js";
+import { describeCrewRunSubagent } from "../../../../src/core/tool-display.js";
+import { isTodoToolName } from "../../../../src/core/todo-state.js";
 
 const PLAN_NESTED_STREAM_EVENTS = new Set([
   "assistant:delta",
@@ -30,6 +28,7 @@ export function isCompletedStatus(status) {
     "error",
     "blocked",
     "completed",
+    "incomplete",
     "cancelled",
     "canceled",
     "aborted",
@@ -71,22 +70,57 @@ function isDelegationCard(card) {
   return name === "fork_task" || name === "run_subagent";
 }
 
-function settleDelegationChecklists(card, { stepIndex = null } = {}) {
-  if (!isDelegationCard(card)) return card;
-  const assigned = Array.isArray(card.arguments?.tasks)
-    ? settleTodosCompleted(card.arguments.tasks)
-    : null;
-  const steps = Array.isArray(card.planRun?.steps)
-    ? card.planRun.steps.map((step, index) => (
-      stepIndex != null && index !== stepIndex
-        ? step
-        : { ...step, segments: settleTodoCardsInSegments(step.segments) }
-    ))
-    : card.planRun?.steps;
+const STOP_REASONS = new Set(["timeout", "max_steps", "incomplete_retries", "checkpoint", "doom_loop"]);
+const TERMINAL_PHASES = new Set([
+  "completed", "incomplete", "failed", "blocked", "aborted", "cancelled", "canceled",
+]);
+
+function readStopReason(value) {
+  const reason = String(value || "").trim().toLowerCase();
+  return STOP_REASONS.has(reason) ? reason : "";
+}
+
+function parseObject(value) {
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return {}; }
+  }
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function cardStatusForPhase(phase) {
+  if (phase === "failed") return "error";
+  if (phase === "incomplete" || phase === "blocked") return phase;
+  return TERMINAL_PHASES.has(phase) ? "done" : "running";
+}
+
+function planPhaseFromSteps(steps) {
+  const statuses = steps.map((step) => String(step.status || "").toLowerCase());
+  // A runtime checkpoint stops the pipeline; pending steps have not run.
+  if (statuses.includes("incomplete")) return "incomplete";
+  if (statuses.length && statuses.every(isCompletedStatus)) {
+    if (statuses.some((status) => status === "failed" || status === "error")) return "failed";
+    if (statuses.some(isCancelledStatus)) return "cancelled";
+    if (statuses.includes("blocked")) return "blocked";
+    return "completed";
+  }
+  return statuses.includes("waiting") ? "waiting" : "executing";
+}
+
+export function planCardPresentation(card, { todoTotal = 0, todoCompleted = 0 } = {}) {
+  const run = card?.planRun;
+  const status = String(card?.status || "").toLowerCase();
+  const rawPhase = String(run?.phase || "").toLowerCase();
+  const steps = Array.isArray(run?.steps) ? run.steps : [];
+  const stopReason = readStopReason(run?.stopReason || card?.stopReason || card?.resultMeta?.stopReason)
+    || steps.map((step) => readStopReason(step?.stopReason)).find(Boolean) || "";
+  const phase = stopReason || status === "incomplete" ? "incomplete"
+    : rawPhase === "canceled" ? "cancelled"
+    : rawPhase || ({ done: "completed", running: "executing", error: "failed", blocked: "blocked" }[status] || "planning");
   return {
-    ...card,
-    ...(assigned ? { arguments: { ...card.arguments, tasks: assigned } } : {}),
-    planRun: card.planRun ? { ...card.planRun, steps } : card.planRun,
+    phase: phase === "completed" && isDelegationCard(card) && todoCompleted < todoTotal
+      ? "returned"
+      : phase,
+    stopReason,
   };
 }
 
@@ -103,6 +137,8 @@ export function planPhaseTitle(phase, { toolName = "" } = {}) {
       return `${kind} · 等待依赖`;
     case "completed":
       return `${kind} · 完成`;
+    case "incomplete":
+      return `${kind} · 未完成`;
     case "blocked":
       return `${kind} · 依赖阻塞`;
     case "failed":
@@ -136,6 +172,7 @@ export function createEmptyPlanRun({ goal = "", steps = [] } = {}) {
       role: step.role || "general",
       title: step.title || "",
       status: step.status || "pending",
+      ...(readStopReason(step.stopReason) ? { stopReason: readStopReason(step.stopReason) } : {}),
       summary: step.summary || "",
       segments: Array.isArray(step.segments) ? step.segments : [],
       model: step.model || "",
@@ -150,17 +187,19 @@ export function createEmptyPlanRun({ goal = "", steps = [] } = {}) {
 
 export function planRunFromTranscript(goal, transcript = []) {
   const blocks = Array.isArray(transcript) ? transcript : [];
-  return createEmptyPlanRun({
+  const run = createEmptyPlanRun({
     goal,
     steps: blocks.map((block, index) => ({
       index: block.step || index + 1,
       role: block.role || "general",
       title: block.title || "",
       status: block.status || "done",
+      stopReason: block.stopReason,
       summary: block.summary || "",
       segments: Array.isArray(block.segments) ? block.segments : [],
     })),
   });
+  return { ...run, phase: planPhaseFromSteps(run.steps) };
 }
 
 export function isPlanRunComplete(planRun) {
@@ -254,18 +293,11 @@ export function listCreatePlanCards(message) {
   return cards;
 }
 
-function isDelegationToolCard(card) {
-  const name = String(card?.name || "")
-    .toLowerCase()
-    .replace(/\(.*$/, "");
-  return name === "run_subagent" || name === "fork_task";
-}
-
 export function messageHasActivePlanRun(message) {
   return listCreatePlanCards(message).some((card) => {
     // Background crew/delegation cards stay "running" after the parent turn
     // ends. They must not swallow later user or wake turns.
-    if (isDelegationToolCard(card)) return false;
+    if (isDelegationCard(card)) return false;
     if (String(card.status || "").toLowerCase() === "running") return true;
     const phase = String(card?.planRun?.phase || "").toLowerCase();
     return phase === "planning" || phase === "executing";
@@ -291,7 +323,7 @@ function messageHasForegroundLiveWork(message) {
     if (segment?.type !== "tools" || !Array.isArray(segment.cards)) return false;
     return segment.cards.some((card) => {
       if (String(card?.status || "").toLowerCase() !== "running") return false;
-      return !isDelegationToolCard(card);
+      return !isDelegationCard(card);
     });
   });
 }
@@ -301,7 +333,7 @@ function messageHasRunningDelegationCard(message) {
     (segment) => segment?.type === "tools"
       && (segment.cards || []).some(
         (card) => String(card?.status || "").toLowerCase() === "running"
-          && isDelegationToolCard(card),
+          && isDelegationCard(card),
       ),
   );
 }
@@ -379,11 +411,15 @@ function mergePlanSteps(primary, extra) {
   const primarySegments = Array.isArray(primary.segments) ? primary.segments : [];
   const extraDone = isCompletedStatus(extra.status);
   const primaryDone = isCompletedStatus(primary.status);
+  const stopReason = readStopReason(primary.stopReason || extra.stopReason);
   return {
     ...primary,
     role: primary.role && primary.role !== "general" ? primary.role : extra.role || primary.role,
     title: primary.title || extra.title,
-    status: extraDone && !primaryDone ? extra.status : primary.status,
+    status: stopReason || extra.status === "incomplete" || primary.status === "incomplete"
+      ? "incomplete"
+      : extraDone && !primaryDone ? extra.status : primary.status,
+    ...(stopReason ? { stopReason } : {}),
     summary: primary.summary || extra.summary,
     segments: extraSegments.length > primarySegments.length ? extraSegments : primarySegments,
     toolCallId: primary.toolCallId || extra.toolCallId,
@@ -396,38 +432,30 @@ function mergePlanSteps(primary, extra) {
 function mergePlanCards(owner, leak) {
   if (!owner) return leak;
   if (!leak?.planRun) return owner;
-  if (!owner.planRun?.steps?.length) {
-    return {
-      ...owner,
-      status: leak.status || owner.status,
-      displayName: owner.displayName || leak.displayName,
-      planRun: leak.planRun,
-    };
-  }
-  const ownerSteps = Array.isArray(owner.planRun.steps) ? owner.planRun.steps : [];
+  const ownerSteps = Array.isArray(owner.planRun?.steps) ? owner.planRun.steps : [];
   const leakSteps = Array.isArray(leak.planRun.steps) ? leak.planRun.steps : [];
   const length = Math.max(ownerSteps.length, leakSteps.length);
   const steps = Array.from({ length }, (_, index) => mergePlanSteps(ownerSteps[index], leakSteps[index]));
-  const leakPhase = String(leak.planRun.phase || "").toLowerCase();
-  const ownerPhase = String(owner.planRun.phase || "").toLowerCase();
-  const terminal = new Set(["cancelled", "canceled", "aborted", "failed", "completed", "blocked"]);
-  let phase = terminal.has(leakPhase) && !terminal.has(ownerPhase)
-    ? leak.planRun.phase
-    : owner.planRun.phase;
-  const allDone = steps.length > 0 && steps.every((step) => isCompletedStatus(step.status));
-  const anyCancelled = steps.some((step) => isCancelledStatus(step.status));
-  const anyFailed = steps.some((step) => String(step.status || "").toLowerCase() === "failed");
-  if (allDone && !terminal.has(String(phase || "").toLowerCase())) {
-    phase = anyFailed ? "failed" : anyCancelled ? "cancelled" : "completed";
-  }
+  const ownerPhase = planCardPresentation(owner);
+  const leakPhase = planCardPresentation(leak);
+  const stopReason = ownerPhase.stopReason || leakPhase.stopReason;
+  const stepPhase = planPhaseFromSteps(steps);
+  const phase = stopReason || stepPhase === "incomplete" ||
+      ownerPhase.phase === "incomplete" || leakPhase.phase === "incomplete"
+    ? "incomplete"
+    : TERMINAL_PHASES.has(ownerPhase.phase) ? ownerPhase.phase
+      : TERMINAL_PHASES.has(leakPhase.phase) ? leakPhase.phase
+        : stepPhase;
   return {
     ...owner,
-    status: allDone ? (String(phase).toLowerCase() === "failed" ? "error" : "done") : owner.status,
+    status: cardStatusForPhase(phase),
     displayName: planPhaseTitle(phase, { toolName: owner.name }),
     planRun: {
+      ...leak.planRun,
       ...owner.planRun,
       phase,
-      goal: owner.planRun.goal || leak.planRun.goal,
+      ...(stopReason ? { stopReason } : {}),
+      goal: owner.planRun?.goal || leak.planRun.goal,
       steps,
     },
   };
@@ -597,71 +625,43 @@ export function applyStreamEventToPlanRun(message, event, options = {}) {
             planRun: card.planRun || createEmptyPlanRun(),
           };
         }
-        if (type === "tool:result") {
+        if (type === "tool:result" || type === "tool:end" || type === "tool:error" || type === "tool:blocked") {
+          const result = event.content || card.result || "";
+          const resultPayload = type === "tool:result" ? parseObject(result) : {};
+          const current = card.planRun || createEmptyPlanRun();
+          const existing = planCardPresentation(card);
+          const stopReason = readStopReason(event.stopReason || event.resultMeta?.stopReason)
+            || existing.stopReason;
+          const incomplete = stopReason || event.resultMeta?.status === "incomplete" || existing.phase === "incomplete";
+          const asyncDispatch = isDelegationCard(card) && card.name === "run_subagent"
+            && Boolean(describeCrewRunSubagent(parseObject(card.arguments)));
+          let phase = existing.phase;
+          if (incomplete) phase = "incomplete";
+          else if (type === "tool:error" || resultPayload.ok === false) phase = "failed";
+          else if (type === "tool:blocked") phase = "blocked";
+          else if (type === "tool:end" && !TERMINAL_PHASES.has(phase) && isDelegationCard(card) && !asyncDispatch) {
+            phase = "incomplete";
+          }
           return {
             ...card,
-            result: event.content || card.result || "",
-            planRun: card.planRun,
-          };
-        }
-        if (type === "tool:blocked") {
-          return {
-            ...card,
-            status: "blocked",
-            summary: event.summary || card.summary || "Tool blocked",
-            planRun: card.planRun
-              ? { ...card.planRun, phase: "aborted" }
-              : card.planRun,
-            displayName: planPhaseTitle("aborted", { toolName: card.name }),
-          };
-        }
-        if (type === "tool:error") {
-          return {
-            ...card,
-            status: "error",
-            durationMs: event.durationMs,
-            summary: event.summary || card.summary,
-            planRun: card.planRun
-              ? { ...card.planRun, phase: "failed" }
-              : card.planRun,
-            displayName: planPhaseTitle("failed", { toolName: card.name }),
-          };
-        }
-        if (type === "tool:end") {
-          const complete = isPlanRunComplete(card.planRun);
-          const preservedPhase = String(card.planRun?.phase || "").toLowerCase();
-          const planRun = card.planRun
-            ? {
-                ...card.planRun,
-                phase:
-                  preservedPhase === "failed" ||
-                  preservedPhase === "aborted" ||
-                  preservedPhase === "blocked" ||
-                  preservedPhase === "cancelled" ||
-                  preservedPhase === "canceled"
-                    ? card.planRun.phase
-                    : complete
-                      ? "completed"
-                      : card.planRun.phase || "completed",
-              }
-            : card.planRun;
-          const anyFailed = (planRun?.steps || []).some(
-            (step) => String(step.status || "").toLowerCase() === "failed",
-          );
-          return {
-            ...card,
-            status:
-              planRun?.phase === "failed" || anyFailed
-                ? "error"
-                : planRun?.phase === "blocked"
-                  ? "blocked"
-                : planRun?.phase === "aborted"
-                  ? "done"
-                  : "done",
-            durationMs: event.durationMs,
+            status: cardStatusForPhase(phase),
+            ...(event.durationMs != null ? { durationMs: event.durationMs } : {}),
             ...(event.summary ? { summary: event.summary } : {}),
-            planRun,
-            displayName: planPhaseTitle(planRun?.phase || "completed", { toolName: card.name }),
+            ...(type === "tool:result" ? { result } : {}),
+            ...(event.resultMeta ? { resultMeta: { ...card.resultMeta, ...event.resultMeta } } : {}),
+            planRun: {
+              ...current,
+              phase,
+              ...(stopReason ? { stopReason } : {}),
+              ...(phase === "incomplete" && isDelegationCard(card) ? {
+                steps: current.steps.map((step) => isCompletedStatus(step.status) ? step : {
+                  ...step,
+                  status: "incomplete",
+                  ...(stopReason ? { stopReason } : {}),
+                }),
+              } : {}),
+            },
+            displayName: planPhaseTitle(phase, { toolName: card.name }),
           };
         }
         return card;
@@ -777,7 +777,9 @@ export function mergeSubagentStepSegments(streamed = [], authoritative = []) {
   const streamedTools = streamedList.find((segment) => segment?.type === "tools");
   const authTools = authList.find((segment) => segment?.type === "tools");
   const cardsById = new Map();
+  const hasReconciledTasks = authTools?.cards?.some((card) => card?.reconciled);
   for (const card of streamedTools?.cards || []) {
+    if (hasReconciledTasks && isTodoToolName(card?.name)) continue;
     const id = String(card?.id || "").trim();
     if (id) cardsById.set(id, card);
   }
@@ -838,6 +840,7 @@ export function applyPlanEventToMessage(message, event) {
       message,
       (card) => {
         const current = card.planRun || createEmptyPlanRun({ goal: event.goal || "" });
+        const args = parseObject(card.arguments);
         const steps = [...(current.steps || [])];
         let stepIndex = -1;
         if (cardId) {
@@ -877,8 +880,9 @@ export function applyPlanEventToMessage(message, event) {
           summary: "",
           segments: [],
         };
-        const status =
-          event.status ||
+        const stopReason = readStopReason(event.stopReason) || readStopReason(existing.stopReason);
+        const status = stopReason ? "incomplete"
+          : event.status ||
           (type === "plan:step_start"
             ? "running"
             : type === "plan:step_done"
@@ -920,6 +924,7 @@ export function applyPlanEventToMessage(message, event) {
           role: event.role || existing.role,
           title: event.title || existing.title,
           status,
+          ...(stopReason ? { stopReason } : {}),
           summary: event.summary ?? existing.summary,
           model: event.model || existing.model,
           sdkProvider: event.sdkProvider || existing.sdkProvider,
@@ -935,63 +940,21 @@ export function applyPlanEventToMessage(message, event) {
           segments,
         };
 
-        const allDone = steps.length > 0 && steps.every((step) => isCompletedStatus(step.status));
-        const anyFailed = steps.some(
-          (step) => String(step.status || "").toLowerCase() === "failed",
-        );
-        const anyCancelled = steps.some((step) => isCancelledStatus(step.status));
-        const anyBlocked = steps.some(
-          (step) => String(step.status || "").toLowerCase() === "blocked",
-        );
-        const anyWaiting = steps.some(
-          (step) => String(step.status || "").toLowerCase() === "waiting",
-        );
-        const phase = allDone
-          ? anyFailed
-            ? "failed"
-            : anyCancelled
-              ? "cancelled"
-              : anyBlocked
-                ? "blocked"
-                : "completed"
-          : anyWaiting
-            ? "waiting"
-            : "executing";
-        const shouldSettleChecklist =
-          type === "plan:step_done" &&
-          ["done", "completed"].includes(String(status || "").toLowerCase()) &&
-          isDelegationCard(card);
-        const nextCard = shouldSettleChecklist
-          ? settleDelegationChecklists(
-              {
-                ...card,
-                planRun: { ...current, steps },
-              },
-              { stepIndex },
-            )
-          : card;
-
+        const runStopReason = readStopReason(current.stopReason) || stopReason;
+        const phase = runStopReason ? "incomplete" : planPhaseFromSteps(steps);
         return {
           ...card,
-          ...(shouldSettleChecklist
-            ? { arguments: nextCard.arguments, planRun: nextCard.planRun }
-            : {}),
-          status: allDone
-            ? anyFailed
-              ? "error"
-              : anyBlocked
-                ? "blocked"
-                : "done"
-            : "running",
+          status: cardStatusForPhase(phase),
           displayName: planPhaseTitle(phase, { toolName: card.name }),
           planRun: {
-            ...(shouldSettleChecklist ? nextCard.planRun : current),
+            ...current,
             phase,
+            ...(runStopReason ? { stopReason: runStopReason } : {}),
             goal:
               event.goal ||
               current.goal ||
-              String(card.arguments?.goal || card.arguments?.prompt || "").trim(),
-            steps: shouldSettleChecklist ? nextCard.planRun.steps : steps,
+              String(args.goal || args.prompt || "").trim(),
+            steps,
           },
         };
       },
@@ -1002,7 +965,9 @@ export function applyPlanEventToMessage(message, event) {
   return message;
 }
 
-export function settleRunningCreatePlanCards(message, { reason = "aborted", match } = {}) {
+export function settleRunningCreatePlanCards(
+  message, { reason = "aborted", match, confirmCompletion = false } = {},
+) {
   let changed = false;
   const terminalPhase =
     reason === "completed"
@@ -1034,21 +999,27 @@ export function settleRunningCreatePlanCards(message, { reason = "aborted", matc
       const cards = seg.cards.map((card) => {
         if (!isCreatePlanCard(card)) return card;
         if (typeof match === "function" && !match(card)) return card;
-        const currentPhase = String(card?.planRun?.phase || "").toLowerCase();
+        const currentPhase = planCardPresentation(card).phase;
+        if (currentPhase === "incomplete") return card;
         const isActive =
           String(card.status || "").toLowerCase() === "running" ||
           currentPhase === "planning" ||
-          currentPhase === "executing";
+          currentPhase === "executing" ||
+          currentPhase === "waiting";
         const forceCancel = terminalPhase === "cancelled";
         if (!isActive && !forceCancel) return card;
         if (forceCancel && currentPhase === "cancelled") return card;
         cardsChanged = true;
-        const currentRun = card.planRun;
+        const currentRun = card.planRun || createEmptyPlanRun();
+        const completionUnconfirmed = terminalPhase === "completed" &&
+          !confirmCompletion && !isPlanRunComplete(currentRun);
+        const phase = completionUnconfirmed ? "incomplete" : terminalPhase;
         const steps = Array.isArray(currentRun?.steps)
           ? currentRun.steps.map((step) => {
               const status = String(step?.status || "").toLowerCase();
               if (isCompletedStatus(status) && !forceCancel) return step;
               if (forceCancel && isCancelledStatus(status)) return step;
+              if (completionUnconfirmed && status === "pending") return step;
               const stepSegments = (Array.isArray(step.segments) ? step.segments : []).map(
                 (segment) => {
                   if (segment?.type === "thinking" && segment.isStreaming) {
@@ -1063,7 +1034,9 @@ export function settleRunningCreatePlanCards(message, { reason = "aborted", matc
                       toolCard?.status === "running"
                         ? {
                             ...toolCard,
-                            status: nestedToolStatus,
+                            status: completionUnconfirmed || isTodoToolName(toolCard.name)
+                              ? "error"
+                              : nestedToolStatus,
                             summary: toolCard.summary || nestedSummary,
                           }
                         : toolCard,
@@ -1073,31 +1046,23 @@ export function settleRunningCreatePlanCards(message, { reason = "aborted", matc
               );
               return {
                 ...step,
-                status: settleStatus,
+                status: completionUnconfirmed ? "incomplete" : settleStatus,
                 summary: step.summary || nestedSummary,
                 segments: stepSegments,
               };
             })
           : currentRun?.steps;
-        const planRun = currentRun
-          ? {
-              ...currentRun,
-              phase:
-                !forceCancel && (currentRun.phase === "failed" || currentRun.phase === "aborted")
-                  ? currentRun.phase
-                  : terminalPhase,
-              steps,
-            }
-          : currentRun;
-        const nextCard = {
+        const finalPhase = !forceCancel && TERMINAL_PHASES.has(currentPhase)
+          ? currentPhase
+          : phase === "completed" && isPlanRunComplete(currentRun)
+            ? planPhaseFromSteps(currentRun.steps)
+            : phase;
+        return {
           ...card,
-          status: planRun?.phase === "failed" ? "error" : "done",
-          displayName: planPhaseTitle(planRun?.phase || terminalPhase, { toolName: card.name }),
-          planRun,
+          status: cardStatusForPhase(finalPhase),
+          displayName: planPhaseTitle(finalPhase, { toolName: card.name }),
+          planRun: { ...currentRun, phase: finalPhase, steps },
         };
-        return terminalPhase === "completed"
-          ? settleDelegationChecklists(nextCard)
-          : nextCard;
       });
       if (!cardsChanged) return seg;
       changed = true;
@@ -1123,7 +1088,7 @@ function reconcileDuplicatedPlanToolCards(message) {
     return {
       ...segment,
       cards: segment.cards.map((card) => {
-        if (!isCreatePlanCard(card) || !card?.planRun?.steps) return card;
+        if (!isCreatePlanCard(card) || !isPlanRunComplete(card.planRun)) return card;
         const steps = card.planRun.steps.map((step) => ({
           ...step,
           segments: (step.segments || []).flatMap((stepSegment) => {
@@ -1131,6 +1096,7 @@ function reconcileDuplicatedPlanToolCards(message) {
               return [stepSegment];
             }
             const cards = stepSegment.cards.filter((nestedCard) => {
+              if (isTodoToolName(nestedCard?.name)) return true;
               const id = String(nestedCard?.id || "");
               if (!id || !topLevelIds.has(id)) return true;
               nestedCardsById.set(id, nestedCard);
@@ -1163,43 +1129,37 @@ function reconcileDuplicatedPlanToolCards(message) {
 
 export function settleCompletedPlanToolCards(messages) {
   const list = reconcileLeakedPlanDispatchCards(Array.isArray(messages) ? messages : []);
-  if (!list.length) return list;
-
+  let pendingLegacy = null;
+  const completedLegacyByMessage = new Map();
+  for (const message of list) {
+    if (message.role === "plan-overview") {
+      if (pendingLegacy && isPlanOverviewComplete(message)) {
+        completedLegacyByMessage.set(pendingLegacy.messageId, pendingLegacy.card);
+      }
+      pendingLegacy = null;
+      continue;
+    }
+    for (const card of listCreatePlanCards(message)) {
+      if (String(card.name || "").toLowerCase() === "create_plan") {
+        pendingLegacy = { messageId: message.id, card };
+      }
+    }
+  }
   return list.map((message) => {
-    const card = findCreatePlanCard(message);
-    if (card?.planRun && isPlanRunComplete(card.planRun)) {
-      return reconcileDuplicatedPlanToolCards(
-        settleRunningCreatePlanCards(message, { reason: "completed" }),
-      );
-    }
-    if (isPlanOverviewComplete(message)) {
-      // Legacy overview path kept for old transcripts.
-      return message;
-    }
-    // Legacy: settle parent cards preceding a completed overview message.
-    return message;
-  }).map((message, index, nextList) => {
-    // Preserve previous overview-based settle for legacy sessions.
-    const completedOverviewIndexes = nextList
-      .map((candidate, candidateIndex) =>
-        isPlanOverviewComplete(candidate) ? candidateIndex : -1,
-      )
-      .filter((candidateIndex) => candidateIndex >= 0);
-    if (!completedOverviewIndexes.length) return message;
-    const ownedByCompletedOverview = completedOverviewIndexes.some(
-      (overviewIndex) => {
-        if (index >= overviewIndex) return false;
-        const laterOverview = nextList.findIndex(
-          (candidate, candidateIndex) =>
-            candidateIndex > index &&
-            candidateIndex < overviewIndex &&
-            candidate?.role === "plan-overview",
-        );
-        return laterOverview === -1;
-      },
-    );
-    if (!ownedByCompletedOverview) return message;
-    return settleRunningCreatePlanCards(message, { reason: "completed" });
+    const terminalCards = listCreatePlanCards(message).filter((card) => isPlanRunComplete(card.planRun));
+    const legacy = completedLegacyByMessage.get(message.id);
+    if (!terminalCards.length && !legacy) return message;
+    const completed = settleRunningCreatePlanCards(message, {
+      reason: "completed",
+      match: (card) => terminalCards.includes(card),
+    });
+    return reconcileDuplicatedPlanToolCards(legacy
+      ? settleRunningCreatePlanCards(completed, {
+        reason: "completed",
+        confirmCompletion: true,
+        match: (card) => card === legacy || Boolean(legacy.id && card.id === legacy.id),
+      })
+      : completed);
   });
 }
 

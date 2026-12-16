@@ -106,7 +106,7 @@ function buildApprovalBlockedResult(toolName, args = {}, approvalReason = '', au
       ...(feedback ? { [automaticReview ? 'review_feedback' : 'user_feedback']: feedback } : {}),
       guidance: feedback
         ? 'Follow the feedback. Choose an operation with less privilege or narrower side effects. Do not rephrase or retry the same restricted operation.'
-        : 'Do not retry this command or similar test/build/dev-server verification commands unless the user explicitly asks. If code edits are already complete, treat the implementation task as done: summarize the changes, set Verified to none or deferred, and hand off verification to the user or a later tester step instead of looping on run.'
+        : 'Do not retry this command or similar test/build/dev-server verification commands unless the user explicitly asks. If code edits are already complete, treat the implementation task as done: summarize the changes, set Verified to none or deferred, and hand off verification to the user or a later tester step instead of looping on the same shell command.'
     };
   }
   return {
@@ -334,6 +334,13 @@ function normalizeFileChanges(changes) {
 export function extractToolResultMeta(toolName, result) {
   if (!result || typeof result !== 'object') return null;
   const name = String(toolName || '');
+
+  if (['run_subagent', 'fork_task'].includes(name) && result.status === 'incomplete' && result.stopReason) {
+    return { status: 'incomplete', stopReason: String(result.stopReason) };
+  }
+
+  // A formatter may discard the structured failure flag, e.g. after a partial patch.
+  if (result.ok === false) return { ok: false };
 
   if (name === 'web_search' && Array.isArray(result.results) && result.results.length) {
     const results = Array.isArray(result.results) ? result.results : [];
@@ -1033,6 +1040,17 @@ export async function runAgentLoop({
       calls: callsWithMeta,
       visibleNames: visibleToolNames,
     } = toolRuntime.beginModelResponse(toolCalls, { completionTruncated });
+    // Aliased/case-corrected names: record the registered name in history so the
+    // model sees the canonical tool name on later turns instead of repeating it.
+    for (const { call, toolName, requestedName } of callsWithMeta) {
+      if (!requestedName || requestedName === toolName) continue;
+      call.name = toolName;
+      for (const tc of Array.isArray(assistantMessage.tool_calls) ? assistantMessage.tool_calls : []) {
+        if (String(tc?.id || '') !== String(call.id || '')) continue;
+        if (tc.function && typeof tc.function === 'object') tc.function.name = toolName;
+        else if ('name' in tc) tc.name = toolName;
+      }
+    }
 
     // Approval checks first — must be done synchronously before any execution
     const approvalResults = new Map();
@@ -1326,6 +1344,7 @@ export async function runAgentLoop({
             ? evaluateCommand
             : (await import('./command-evaluator.js')).evaluateCommandWithLLM,
           toolName, args: approvalArgs, action: permissionDecision.action,
+          prepareFileReview: () => toolRuntime.prepareApproval(toolName, approvalArgs),
           config: reviewConfig, workspaceRoot, capability, userRequest: reviewRequest, deleteTarget, signal,
         });
         evaluation = review.evaluation;
@@ -1673,7 +1692,7 @@ export async function runAgentLoop({
         content: formatted,
         durationMs,
         summary,
-        status: 'done',
+        status: resultMeta?.status === 'incomplete' ? 'incomplete' : 'done',
         fileChange,
         fileChanges,
         resultMeta,
@@ -1766,7 +1785,7 @@ export async function runAgentLoop({
         ...(entry.modelImages ? { model_images: entry.modelImages } : {})
       });
       if (onEvent) {
-        onEvent({ type: 'tool:result', name: toolName, displayName, id: call.id, arguments: args, content: entry.content, ...(entry.modelImages ? { modelImages: entry.modelImages } : {}) });
+        onEvent({ type: 'tool:result', name: toolName, displayName, id: call.id, arguments: args, content: entry.content, ...(entry.resultMeta?.status === 'incomplete' ? { resultMeta: entry.resultMeta } : {}), ...(entry.modelImages ? { modelImages: entry.modelImages } : {}) });
       }
     }
 

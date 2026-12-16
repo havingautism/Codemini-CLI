@@ -933,7 +933,7 @@ test('reduceSessionTranscriptEvent reuses matching plan step messageId', () => {
   assert.equal(messages[0].isComplete, false);
 });
 
-test('successful settle completes leftover tasks without rewriting other tools', () => {
+test('successful turn settle preserves explicit progress without rewriting other tools', () => {
   const settled = settleIncompleteTranscriptMessage(
     {
       id: 'msg-complete',
@@ -964,7 +964,7 @@ test('successful settle completes leftover tasks without rewriting other tools',
 
   assert.deepEqual(
     settled.segments[0].cards[0].arguments.tasks.map((task) => task.status),
-    ['completed', 'completed'],
+    ['completed', 'in_progress'],
   );
   assert.equal(settled.segments[0].cards[1].status, 'done');
 });

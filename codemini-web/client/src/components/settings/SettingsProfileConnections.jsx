@@ -6,31 +6,44 @@ import { SettingsField } from "@/components/settings/SettingsField.jsx";
 import { SettingsSection } from "@/components/settings/SettingsSection.jsx";
 import { SettingsSecretField } from "@/components/settings/SettingsSecretField.jsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { findGatewayPreset, GatewayPresetField, ProviderLogo } from "@/components/settings/GatewayPresetField.jsx";
+import { findGatewayPreset, GatewayPresetField, GatewayProviderPicker, ProviderLogo } from "@/components/settings/GatewayPresetField.jsx";
 import { t } from "../../../i18n/index.js";
 
 export function SettingsProfileConnections({ value, onChange, disabled }) {
   const [editing, setEditing] = useState("");
   const [custom, setCustom] = useState(false);
+  const [protocolConflict, setProtocolConflict] = useState("");
   const connections = value?.connections || [];
   const target = connections.find((c) => c.id === editing);
   const affected = (id) => (value?.profiles || []).filter((p) => p.connection_id === id);
   const replace = (connections) => onChange({ ...value, connections });
   const edit = (patch) => {
+    if (patch.protocol && patch.protocol !== target.protocol) {
+      const conflicts = affected(target.id).filter((p) => p.reasoning_parameter?.trim());
+      if (patch.protocol === "anthropic" && conflicts.length) {
+        setProtocolConflict(conflicts.map((p) => p.name).join(" · "));
+        return;
+      }
+    }
+    setProtocolConflict("");
     const changedDestination = (patch.base_url !== undefined && patch.base_url !== target.base_url)
       || (patch.protocol !== undefined && patch.protocol !== target.protocol);
+    if (patch.base_url !== undefined && patch.protocol !== undefined) setCustom(false);
     replace(connections.map((item) => item.id === editing
       ? { ...item, ...patch, ...(changedDestination ? { api_key: undefined } : {}) }
       : item));
   };
   const preset = target && !custom && findGatewayPreset("", target.protocol, target.base_url);
 
-  function add() {
+  function add(provider) {
     let suffix = 1;
     while (connections.some((c) => c.id === `provider-${suffix}`)) suffix += 1;
     const id = `provider-${suffix}`;
-    replace([...connections, { id, name: "", protocol: "openai-compatible", base_url: "" }]);
-    setCustom(true);
+    replace([...connections, {
+      id, name: provider?.name || "", protocol: provider?.protocol || "openai-compatible", base_url: provider?.baseUrl || "",
+    }]);
+    setProtocolConflict("");
+    setCustom(!provider);
     setEditing(id);
   }
 
@@ -47,8 +60,9 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
       <SettingsField id="profile-provider-preset" label={t("gatewayPreset")}>
         <GatewayPresetField id="profile-provider-preset" value={preset} disabled={disabled}
           onSelect={(next) => {
-            setCustom(!next);
-            if (next) edit({
+            setProtocolConflict("");
+            if (!next) { setCustom(true); return; }
+            edit({
               base_url: next.baseUrl,
               protocol: next.protocol,
               name: !target.name || target.name === preset?.name ? next.name : target.name,
@@ -71,6 +85,9 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
           </SelectContent>
         </Select>
       </SettingsField>}
+      {protocolConflict && <p role="alert" className="text-xs text-(--accent-red)">
+        {t("providerReasoningConflict").replace("{names}", protocolConflict)}
+      </p>}
       <SettingsField id="profile-provider-key" label={t("profileProviderKey")}>
         <SettingsSecretField id="profile-provider-key" configured={target.hasApiKey === true}
           draft={target.api_key} disabled={disabled} onChange={(api_key) => edit({ api_key })} />
@@ -82,9 +99,11 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
   }
 
   return <SettingsSection title={t("profileProviderAddTitle")} description={t("profileProviderAddHelp")}>
-    <div><Button type="button" variant="outline" size="sm" disabled={disabled || !value} onClick={add}>
-      {t("profileProviderAdd")}
-    </Button></div>
+    <div>
+      <GatewayProviderPicker title={t("profileProviderAdd")} disabled={disabled || !value} onSelect={add}>
+        <Button type="button" variant="outline" size="sm" disabled={disabled || !value}>{t("profileProviderAdd")}</Button>
+      </GatewayProviderPicker>
+    </div>
     {connections.length > 0 && <div className="divide-y divide-(--border-default) rounded-lg border border-(--border-default)">
       {connections.map((connection) => (
         <div key={connection.id} className="flex items-start justify-between gap-3 p-3">
@@ -97,7 +116,7 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
             </div>
           </div>
           <Button type="button" variant="outline" size="sm" disabled={disabled}
-            onClick={() => { setCustom(false); setEditing(connection.id); }}>{t("profileProviderEdit")}</Button>
+            onClick={() => { setProtocolConflict(""); setCustom(false); setEditing(connection.id); }}>{t("profileProviderEdit")}</Button>
         </div>
       ))}
     </div>}

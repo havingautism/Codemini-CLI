@@ -8,6 +8,8 @@ Check **Enable Goal / 启用 Goal** to use the prompt as the objective. You can 
 
 The editor sends `goalOptions` with `criteria`, `constraints` and `roundLimit` (a positive integer or `null` for unlimited). The objective allows 4000 characters and each optional text field allows 2000. Setting `goalOptions` to `null` disables Goal. Omitting it on an update preserves the saved choice. Existing tasks run as ordinary prompts.
 
+One round is an execution pass (which may make many tool calls) followed by an acceptance review. Enter one acceptance criterion per line. The review needs a reference to successful tool evidence for each line; updating a checklist or returning a subagent summary alone does not verify a goal. If the review is interrupted after evidence was saved, resuming retries the review before running any more work.
+
 Only a verified goal counts as completed. Paused and exhausted goals appear under **Needs attention / 待处理**. Open the run's chat to inspect the goal card and resume manually. The next scheduled trigger always starts fresh. Failed goals appear as failed runs.
 
 ## Scheduling and background lifecycle

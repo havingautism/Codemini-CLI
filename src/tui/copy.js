@@ -136,6 +136,7 @@ const EN = {
   crewPhaseMerging: 'merging',
   crewPhaseFailed: 'failed',
   crewPhaseCancelled: 'cancelled',
+  planIncompleteReasons: { timeout: 'Timed out', max_steps: 'Step limit reached', incomplete_retries: 'Retry limit reached', checkpoint: 'Incomplete', doom_loop: 'Stopped after repeated tool calls' },
   crewPhaseSurveyDone: 'survey done',
   crewPhaseIdle: 'idle'
 };
@@ -279,6 +280,7 @@ const ZH = {
   crewPhaseMerging: '合并中',
   crewPhaseFailed: '失败',
   crewPhaseCancelled: '已取消',
+  planIncompleteReasons: { timeout: '超时', max_steps: '达到步数上限', incomplete_retries: '达到重试上限', checkpoint: '未完成', doom_loop: '因重复调用工具而停止' },
   crewPhaseSurveyDone: '调研完成',
   crewPhaseIdle: '空闲'
 };

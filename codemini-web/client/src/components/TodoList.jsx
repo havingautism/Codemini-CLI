@@ -97,13 +97,17 @@ export const TodoCard = memo(function TodoCard({
   todos = [],
   persistKey = "",
   variant = "inline",
+  active = true,
 }) {
+  // A parked checklist preserves its recorded items, but no longer animates a running step.
+  const displayTodos = active ? todos : todos.map((todo) =>
+    todo.status === "in_progress" ? { ...todo, status: "pending" } : todo);
   const isDock = variant === "dock";
   const [open, setOpen] = useState(() =>
     persistKey ? todoOpenByKey.get(persistKey) === true : false,
   );
   const scrollEdges = useVerticalScrollEdges(open && todos.length > 0);
-  const summary = formatTodoStatusSummary(todos);
+  const summary = formatTodoStatusSummary(displayTodos);
   const toggleOpen = () => {
     setOpen((value) => {
       const next = !value;
@@ -145,7 +149,7 @@ export const TodoCard = memo(function TodoCard({
         {open ? (
           todos.length > 0 ? (
             <div {...scrollEdges} className="codemini-fold-body codemini-tasks-list max-h-[min(14rem,35dvh)] overflow-y-auto px-3 py-2">
-              <TodoList todos={todos} />
+              <TodoList todos={displayTodos} />
             </div>
           ) : (
             <div className="px-3 pt-2 pb-3 text-[13px] text-(--text-muted)">
@@ -182,7 +186,7 @@ export const TodoCard = memo(function TodoCard({
         todos.length > 0 ? (
           <div className="codemini-disclosure-tree">
             <div {...scrollEdges} className="codemini-tasks-list max-h-[min(20rem,55dvh)] overflow-y-auto">
-              <TodoList todos={todos} />
+              <TodoList todos={displayTodos} />
             </div>
           </div>
         ) : (
@@ -196,5 +200,6 @@ export const TodoCard = memo(function TodoCard({
 }, (prev, next) =>
   prev.persistKey === next.persistKey &&
   prev.variant === next.variant &&
+  prev.active === next.active &&
   todoItemsEqual(prev.todos, next.todos),
 );

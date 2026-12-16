@@ -10,6 +10,7 @@ import {
   findActivePlanParentMessage,
   findRestorableActiveMessageId,
   isLegacyFinalPlanStep,
+  planCardPresentation,
   planPhaseTitle,
   planRunFromTranscript,
   reconcileLeakedPlanDispatchCards,
@@ -579,7 +580,7 @@ test('fork_task uses the Parallel task product label', () => {
   assert.equal(planPhaseTitle('completed', { toolName: 'fork_task' }), 'Parallel task · 完成');
 });
 
-test('completed fork branches settle their assigned checklist', () => {
+test('normal fork return with unfinished assigned tasks stays neutral and preserves their status', () => {
   let message = { id: 'parent', role: 'general', segments: [] };
   const tasks = [
     { content: 'List files', status: 'in_progress' },
@@ -611,11 +612,15 @@ test('completed fork branches settle their assigned checklist', () => {
   assert.equal(card.status, 'done');
   assert.deepEqual(
     card.arguments.tasks.map((task) => task.status),
-    ['completed', 'completed'],
+    ['in_progress', 'pending'],
   );
+  assert.deepEqual(planCardPresentation(card, { todoTotal: 2, todoCompleted: 0 }), {
+    phase: 'returned', stopReason: '',
+  });
+  assert.equal(planCardPresentation(card, { todoTotal: 2, todoCompleted: 2 }).phase, 'completed');
 });
 
-test('completed fork branches settle nested leftover tasks', () => {
+test('normal fork return does not complete the nested checklist', () => {
   let message = { id: 'parent', role: 'general', segments: [] };
   message = applyStreamEventToPlanRun(message, {
     type: 'tool:start',
@@ -661,7 +666,7 @@ test('completed fork branches settle nested leftover tasks', () => {
   assert.equal(card.status, 'done');
   assert.deepEqual(
     nested.arguments.tasks.map((task) => task.status),
-    ['completed', 'completed', 'completed'],
+    ['completed', 'completed', 'in_progress'],
   );
 });
 
@@ -705,7 +710,7 @@ test('failed fork branches leave nested leftover tasks incomplete', () => {
   assert.equal(nested.arguments.tasks[0].status, 'in_progress');
 });
 
-test('successful parent completion settles leftover tasks on still-running forks', () => {
+test('successful parent completion does not claim success for a fork with no outcome', () => {
   let message = { id: 'parent', role: 'general', segments: [] };
   message = applyStreamEventToPlanRun(message, {
     type: 'tool:start',
@@ -740,8 +745,10 @@ test('successful parent completion settles leftover tasks on still-running forks
     .filter((segment) => segment.type === 'tools')
     .flatMap((segment) => segment.cards)
     .find((item) => item.name === 'tasks');
-  assert.equal(card.arguments.tasks[0].status, 'completed');
-  assert.equal(nested.arguments.tasks[0].status, 'completed');
+  assert.equal(card.arguments.tasks[0].status, 'in_progress');
+  assert.equal(nested.arguments.tasks[0].status, 'in_progress');
+  assert.equal(card.planRun.phase, 'incomplete');
+  assert.equal(nested.status, 'error');
 });
 
 test('fork cards render a Parallel task identity while subagent cards stay Subagent', () => {
@@ -1156,4 +1163,63 @@ test('plan:step_done applies stepSegments so worker card includes crew_complete'
   const stepTools = card.planRun.steps[0].segments.find((segment) => segment.type === 'tools');
   assert.equal(stepTools.cards.length, 2);
   assert.equal(stepTools.cards[1].name, 'crew_complete');
+});
+
+
+test('reconnect never completes a running sibling based on another card', () => {
+  const branch = {
+    id: 'b',
+    name: 'fork_task',
+    status: 'running',
+    arguments: { tasks: Array.from({ length: 5 }, (_, index) => ({ content: `Task ${index + 1}`, status: 'pending' })) },
+    planRun: { phase: 'executing', steps: [{ status: 'running' }] },
+  };
+  const done = { id: 'a', name: 'run_subagent', status: 'running', planRun: { phase: 'executing', steps: [{ status: 'done' }] } };
+  for (const cards of [[done, branch], [branch, done]]) {
+    const before = [{ id: 'm', isComplete: true, segments: [{ type: 'tools', cards }] }];
+    const [restored] = settleCompletedPlanToolCards(JSON.parse(JSON.stringify(before)));
+    assert.equal(restored.segments[0].cards.find((card) => card.id === 'a').planRun.phase, 'completed');
+    assert.deepEqual(restored.segments[0].cards.find((card) => card.id === 'b'), branch);
+  }
+});
+
+for (const stopReason of ['timeout', 'max_steps', 'incomplete_retries', 'checkpoint', 'doom_loop']) {
+  test(`delegation keeps ${stopReason} through generic tool end, error, and snapshot repair`, () => {
+    const started = applyStreamEventToPlanRun({ id: 'm', segments: [] }, {
+      type: 'tool:start', id: 'branch', name: 'fork_task',
+      arguments: JSON.stringify({ tasks: [{ content: 'Build', status: 'completed' }, { content: 'Test', status: 'in_progress' }] }),
+    });
+    const stopped = applyPlanEventToMessage(started, {
+      type: 'plan:step_done', toolCallId: 'branch', step: 1, total: 1,
+      status: 'incomplete', stopReason,
+    });
+    let settled = stopped;
+    for (const type of ['tool:end', 'tool:error', 'tool:result']) {
+      settled = applyStreamEventToPlanRun(settled, { type, id: 'branch', name: 'fork_task', content: 'partial handoff' });
+      const card = settled.segments[0].cards[0];
+      assert.equal(card.status, 'incomplete');
+      assert.deepEqual(planCardPresentation(card, { todoTotal: 2, todoCompleted: 1 }), { phase: 'incomplete', stopReason });
+      assert.equal(JSON.parse(card.arguments).tasks[1].status, 'in_progress');
+    }
+    const reopened = settleCompletedPlanToolCards([JSON.parse(JSON.stringify(settled))]);
+    assert.equal(reopened[0].segments[0].cards[0].planRun.stopReason, stopReason);
+  });
+}
+
+test('legacy pipeline checkpoint does not complete steps that never started', () => {
+  let message = applyStreamEventToPlanRun({ id: 'legacy', segments: [] }, {
+    type: 'tool:start', id: 'legacy-call', name: 'create_plan',
+  });
+  message = applyPlanEventToMessage(message, {
+    type: 'plan:steps', toolCallId: 'legacy-call',
+    steps: [{ role: 'runner' }, { role: 'summarizer' }],
+  });
+  message = applyPlanEventToMessage(message, {
+    type: 'plan:step_done', step: 1, status: 'incomplete', stopReason: 'max_steps',
+  });
+  message = settleRunningCreatePlanCards(message, { reason: 'completed' });
+  const card = message.segments[0].cards[0];
+  assert.equal(card.status, 'incomplete');
+  assert.equal(card.planRun.stopReason, 'max_steps');
+  assert.deepEqual(card.planRun.steps.map((step) => step.status), ['incomplete', 'pending']);
 });

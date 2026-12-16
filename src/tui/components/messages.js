@@ -340,6 +340,7 @@ export class PlanProgress {
       title: String(step.title || step.role || `Step ${index + 1}`),
       role: String(step.role || ''),
       status: String(step.status || 'pending'),
+      stopReason: String(step.stopReason || ''),
       crewKind: String(step.crewKind || '')
     }));
   }
@@ -351,6 +352,7 @@ export class PlanProgress {
     const step = this.steps.find((item) => item.index === index);
     if (!step) return;
     step.status = event.type === 'plan:step_done' ? String(event.status || 'done') : String(event.status || 'running');
+    if (event.stopReason) step.stopReason = String(event.stopReason);
     if (event.title) step.title = String(event.title);
     if (event.role) step.role = String(event.role);
     if (event.crewKind) step.crewKind = String(event.crewKind);
@@ -371,7 +373,7 @@ export class PlanProgress {
   render(width) {
     const done = this.steps.filter((step) => {
       const status = String(step.status || '').toLowerCase();
-      return status === 'done' || status === 'completed' || status === 'cancelled' || status === 'canceled' || status === 'aborted';
+      return status === 'done' || status === 'completed';
     }).length;
     const headerLabel = this.steps.some((step) => /^(?:Crew|Crew) /i.test(String(step.title || '')) || step.crewKind)
       ? 'Crew'
@@ -386,16 +388,20 @@ export class PlanProgress {
           ? color.success('✓')
           : status === 'failed' || status === 'error'
             ? color.error('✗')
-            : cancelled
-              ? color.warning('○')
-              : color.dim('○');
+            : status === 'incomplete'
+              ? color.warning('●')
+              : cancelled
+                ? color.warning('○')
+                : color.dim('○');
       const kind = String(step.crewKind || '').trim();
       const kindTag = kind === 'review' ? 'review' : kind === 'survey' ? 'survey' : kind === 'worker' ? 'worker' : '';
       const roleBit = kindTag || step.role;
-      const cancelledBit = cancelled
-        ? color.warning(`  ${this.copy.crewPhaseCancelled || 'cancelled'}`)
-        : '';
-      return ` ${icon} ${color.text(oneLine(step.title, Math.max(20, width - 28)))}${roleBit ? color.dim(`  ${roleBit}`) : ''}${cancelledBit}`;
+      const note = cancelled
+        ? this.copy.crewPhaseCancelled || 'cancelled'
+        : status === 'incomplete'
+          ? this.copy.planIncompleteReasons?.[step.stopReason] || this.copy.planIncompleteReasons?.checkpoint || 'Incomplete'
+          : '';
+      return ` ${icon} ${color.text(oneLine(step.title, Math.max(20, width - 28)))}${roleBit ? color.dim(`  ${roleBit}`) : ''}${note ? color.warning(`  ${note}`) : ''}`;
     });
     return [...header, ...lines.map((line) => paintBackground(line, width))];
   }
@@ -490,6 +496,9 @@ export function appendHistory(transcript, history, copy, { bodyOnly = true, expa
         continue;
       }
       if (message?.role !== 'assistant') continue;
+      if (message.task_reconciliation?.todos) {
+        latestTodo = { arguments: { tasks: message.task_reconciliation.todos } };
+      }
       if (message.reasoning_content) {
         const reasoning = new ReasoningBlock(copy, String(message.reasoning_content), {
           complete: true,

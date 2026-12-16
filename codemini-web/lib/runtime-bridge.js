@@ -178,6 +178,7 @@ export function serializeSessionMessages(messages) {
         sdkProvider: typeof message.sdk_provider === 'string' ? message.sdk_provider : '',
         model: typeof message.model === 'string' ? message.model : '',
         toolCalls: message.tool_calls || [],
+        ...(message.task_reconciliation ? { taskReconciliation: message.task_reconciliation } : {}),
         fileChanges: Array.isArray(message.file_changes) ? message.file_changes : [],
         toolCallId: message.tool_call_id || null,
         toolSummary: message.role === 'tool' ? summarizeHistoricalToolMessage(message) : null,
@@ -791,8 +792,12 @@ export class RuntimeBridge {
 
   #settleCreatePlanToolCard(
     messageId = this.#uiPlanParentMsgId,
-    reason = 'aborted'
+    reason = 'aborted',
+    { cardId, legacyOnly = false } = {},
   ) {
+    const matches = (card) => !isCrewDispatchCard(card)
+      && (!cardId || card.id === cardId)
+      && (!legacyOnly || String(card?.name || '').toLowerCase() === 'create_plan');
     const targetId =
       messageId ||
       [...this.#uiMessages]
@@ -804,7 +809,7 @@ export class RuntimeBridge {
               (Array.isArray(segment.cards) ? segment.cards : []).some(
                 (card) =>
                   isPlanCardToolName(card?.name) &&
-                  card.status === 'running',
+                  card.status === 'running' && matches(card),
               ),
           ),
         )?.id;
@@ -812,7 +817,7 @@ export class RuntimeBridge {
     this.#updateUiMessage(targetId, (message) =>
       settleRunningCreatePlanCards(message, {
         reason,
-        match: (card) => !isCrewDispatchCard(card),
+        match: matches,
       })
     );
     this.#uiPlanParentMsgId = null;
@@ -1020,6 +1025,7 @@ export class RuntimeBridge {
       case 'tool:start':
       case 'tool:end':
       case 'tool:result':
+      case 'tasks:reconciled':
       case 'tool:error':
       case 'tool:blocked':
       case 'step:start':
@@ -1146,7 +1152,10 @@ export class RuntimeBridge {
           // run_subagent is one-step (total=1); settling here would abort sibling parallel cards.
           // Those cards are completed by their own tool:end instead.
           if (isLegacyFinalPlanStep(event)) {
-            this.#settleCreatePlanToolCard(undefined, 'completed');
+            this.#settleCreatePlanToolCard(parentId, 'completed', {
+              cardId: event.toolCallId,
+              legacyOnly: true,
+            });
           }
         }
         break;

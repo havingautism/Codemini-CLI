@@ -227,6 +227,32 @@ export function sessionAppRoots(policy = {}) {
   };
 }
 
+// Only individual files in the runtime's own output and upload directories
+// qualify. A link must not turn another directory into session data.
+export function isSessionReadFile(config, target) {
+  const sessionId = config?.[SANDBOX_SESSION];
+  if (!sessionId) return false;
+  const { artifacts, uploads } = sessionAppRoots({ sessionId });
+  const parent = path.dirname(target);
+  const name = path.basename(target);
+  let expected;
+  if (artifacts && name.endsWith('.txt') && (
+    !path.relative(path.join(artifacts, 'tool-results'), parent)
+    || !path.relative(path.join(getSessionsDir(), sessionId, 'tool-results'), parent)
+  )) {
+    expected = path.join(artifacts, 'tool-results', name);
+  } else if (uploads && (!path.relative(uploads, parent) || !path.relative(path.join(getUploadsDir(), sessionId), parent))) {
+    expected = path.join(uploads, name);
+  } else {
+    return false;
+  }
+  try {
+    return !path.relative(expected, fs.realpathSync(target)) && fs.lstatSync(target).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Additional read roots on backends that require an explicit read allowlist. */
 export function readonlySandboxRoots(policy = {}) {
   const workspace = path.resolve(policy.workspaceRoot || process.cwd());

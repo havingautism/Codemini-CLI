@@ -111,8 +111,15 @@ test('scheduled and manual runs start independent goals, record cards and requir
     if (!body.stream) {
       let content = 'Fixture';
       if (body.messages[0].content.startsWith('Independently assess')) {
-        checks.push({ model: body.model, ...JSON.parse(body.messages[1].content) });
-        content = JSON.stringify({ verdict: verdicts.shift(), reason: 'Fixture check' });
+        const payload = JSON.parse(body.messages[1].content);
+        checks.push({ model: body.model, ...payload });
+        content = JSON.stringify({
+          verdict: verdicts.shift(), reason: 'Fixture check',
+          checks: [{
+            criterionId: payload.criteria[0].id,
+            evidenceIds: payload.machineEvidence.filter(item => item.status === 'done' && item.tool === 'read').map(item => item.evidenceId),
+          }],
+        });
       }
       return Response.json({ choices: [{ message: { content } }] });
     }
@@ -153,7 +160,7 @@ test('scheduled and manual runs start independent goals, record cards and requir
   assert.equal(sessions.size, 4);
   assert.equal(goals.size, 4);
   assert.equal(checks.length, 6);
-  assert.ok(checks.every(check => check.model === 'lite' && check.criteria === goalOptions.criteria &&
+  assert.ok(checks.every(check => check.model === 'lite' && check.criteria.length === 1 && check.criteria[0].text === goalOptions.criteria &&
     check.constraints === goalOptions.constraints && check.machineEvidence.length > 0));
 
   // A second scheduled occurrence must not resume any of the paused sessions.

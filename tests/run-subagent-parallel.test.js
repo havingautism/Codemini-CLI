@@ -458,7 +458,7 @@ test('finishing one subagent card leaves sibling card running', () => {
   assert.equal(cards[1].planRun.phase, 'executing');
 });
 
-test('successful parent completion never marks a parallel subagent aborted', () => {
+test('successful parent completion cannot claim success for parallel subagents without outcomes', () => {
   let message = { id: 'parent', role: 'general', segments: [] };
   for (const [id, name] of [
     ['call-a', 'Alice'],
@@ -487,15 +487,15 @@ test('successful parent completion never marks a parallel subagent aborted', () 
   assert.equal(cards.length, 3);
   assert.deepEqual(
     cards.map((card) => card.planRun.phase),
-    ['completed', 'completed', 'completed'],
+    ['incomplete', 'incomplete', 'incomplete'],
   );
   assert.deepEqual(
     cards.map((card) => card.planRun.steps[0].status),
-    ['done', 'done', 'done'],
+    ['incomplete', 'incomplete', 'incomplete'],
   );
 });
 
-test('successful completion reconciles a done card whose plan phase is still executing', () => {
+test('generic tool end without a subagent outcome is incomplete, not successful', () => {
   let message = { id: 'parent', role: 'general', segments: [] };
   message = applyStreamEventToPlanRun(message, {
     type: 'tool:start',
@@ -517,14 +517,14 @@ test('successful completion reconciles a done card whose plan phase is still exe
     name: 'run_subagent',
   });
 
-  assert.equal(listCreatePlanCards(message)[0].status, 'done');
-  assert.equal(listCreatePlanCards(message)[0].planRun.phase, 'executing');
+  assert.equal(listCreatePlanCards(message)[0].status, 'incomplete');
+  assert.equal(listCreatePlanCards(message)[0].planRun.phase, 'incomplete');
 
   message = settleRunningCreatePlanCards(message, { reason: 'completed' });
   const card = listCreatePlanCards(message)[0];
-  assert.equal(card.status, 'done');
-  assert.equal(card.planRun.phase, 'completed');
-  assert.equal(card.planRun.steps[0].status, 'done');
+  assert.equal(card.status, 'incomplete');
+  assert.equal(card.planRun.phase, 'incomplete');
+  assert.equal(card.planRun.steps[0].status, 'incomplete');
 });
 
 test('subagent system shell rules stay isomorphic across roles and allow-lists', async () => {

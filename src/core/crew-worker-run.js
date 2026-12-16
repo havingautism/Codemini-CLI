@@ -1,4 +1,6 @@
+import { buildReconciledTodoCard, isTodoToolName } from './todo-state.js';
 import { trimInline } from './string-utils.js';
+import { delegationStopFields } from './delegation-outcome.js';
 import {
   appendCrewEvent,
   applyCrewReviewOutcome,
@@ -93,6 +95,18 @@ export function buildSubagentToolSegmentsFromMessages(messages = []) {
   const toolCards = [];
   const source = Array.isArray(messages) ? messages : [];
   for (const msg of source) {
+    if (msg?.role === 'assistant' && msg.task_reconciliation) {
+      const snapshot = buildReconciledTodoCard(msg.task_reconciliation);
+      if (snapshot) {
+        for (let i = toolCards.length - 1; i >= 0; i -= 1) {
+          if (isTodoToolName(toolCards[i].name)) {
+            toolCardsById.delete(toolCards[i].id);
+            toolCards.splice(i, 1);
+          }
+        }
+        toolCards.push(snapshot);
+      }
+    }
     if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls)) {
       for (const tc of msg.tool_calls) {
         const id = String(tc?.id || `tool-${toolCards.length + 1}`);
@@ -225,9 +239,10 @@ export async function runCrewWorkerJob({
       workspaceRoot: workerWorkspaceRoot,
     });
     const cancelled = isCrewCancelSignal(signal) || Boolean(output?.aborted && isCrewCancelSignal(signal));
-    const failed = reviewingWorkerId
-      ? Boolean(output?.hasErrorLine || cancelled)
-      : subAgentRunFailed(output, cancelled ? signal : null);
+    const stopFields = delegationStopFields(output);
+    const failed = Boolean(stopFields.stopReason) || (reviewingWorkerId
+      ? Boolean(output?.hasErrorLine || output?.aborted || cancelled)
+      : subAgentRunFailed(output, cancelled ? signal : null));
     if (!cancelled && !reviewingWorkerId && workerWorkspaceRoot !== workspaceRoot) {
       crewDirty = await isCrewWorktreeDirty(workerWorkspaceRoot).catch(() => true);
     }
@@ -332,7 +347,8 @@ export async function runCrewWorkerJob({
       total: 1,
       role: persona,
       title,
-      status: cancelled ? 'cancelled' : failed ? 'failed' : 'done',
+      status: cancelled ? 'cancelled' : stopFields.stopReason ? 'incomplete' : failed ? 'failed' : 'done',
+      ...stopFields,
       taskId: dependencyTaskId,
       dependsOn: dependencyDependencies,
       summary: trimInline(output.text || '', 160),
@@ -438,6 +454,7 @@ export async function runCrewWorkerJob({
       });
     return {
       ok: !failed && !cancelled && reviewIncomplete !== true,
+      ...(stopFields.stopReason ? { status: cancelled ? 'cancelled' : 'incomplete', ...stopFields } : {}),
       cancelled,
       workflowComplete: false,
       name: persona,

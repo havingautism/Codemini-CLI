@@ -237,6 +237,10 @@ function sanitizeMessage(msg) {
     content: role === 'user' ? stripStoredMemoryBlocks(content) : content
   };
 
+  if (role === 'assistant' && typeof msg.task_reconciliation?.id === 'string') {
+    const todos = normalizeTodos(msg.task_reconciliation.todos);
+    if (todos.length) out.task_reconciliation = { id: msg.task_reconciliation.id, todos };
+  }
   if (typeof msg?.model_content === 'string' && msg.model_content) {
     out.model_content = role === 'user' ? stripStoredMemoryBlocks(msg.model_content) : msg.model_content;
   }

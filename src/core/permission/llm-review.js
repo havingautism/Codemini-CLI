@@ -9,6 +9,7 @@ import { isSandboxCommandApproval } from '../command-risk.js';
 import { resolveAuxiliaryModel } from '../model-settings.js';
 import { parsePatchText } from '../patch-parser.js';
 import { redactReviewText } from './privacy.js';
+import { checkedFileChange } from './change-review.js';
 
 const LLM_REVIEW_ACTIONS = new Set(['shell', 'edit', 'delete', 'webfetch']);
 const MAX_REVIEW_REQUEST_CHARS = 12000;
@@ -67,6 +68,7 @@ export async function reviewAskWithLlm({
   workspaceRoot,
   capability,
   userRequest,
+  prepareFileReview,
   deleteTarget,
   signal,
 } = {}) {
@@ -79,7 +81,12 @@ export async function reviewAskWithLlm({
     return { evaluation: failed('request_too_large'), autoApproved: false, risk: '', command: '' };
   }
   let operation;
+  let change;
   try {
+    if (action === 'edit') {
+      const observed = toolName === 'write' ? await prepareFileReview?.() : undefined;
+      change = checkedFileChange(toolName, args, observed);
+    }
     operation = describeReviewedOperation(toolName, args, action);
     if (action === 'edit' && (operation.command === toolName || operation.command.length > 12000)) {
       throw new Error('Incomplete or oversized file operation');
@@ -99,10 +106,10 @@ export async function reviewAskWithLlm({
     });
     evaluation = await Promise.race([halted, evaluate({
       command: operation.command,
-      ...(action && action !== 'shell' && { structuredTool: { name: toolName, action } }),
+      ...(action && action !== 'shell' && { structuredTool: { name: toolName, action, ...(change && { change }) } }),
       config,
       workspaceRoot,
-      capability: capability || operation.capability,
+      capability: redactReviewText(capability || operation.capability),
       ...(request && { userRequest: request }),
       ...(action === 'delete' && deleteTarget ? { deleteTarget } : {}),
       signal: reviewSignal,

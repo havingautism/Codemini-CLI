@@ -3,7 +3,7 @@ import { normalizeToolArguments } from './tool-schemas.js';
 import { formatToolDisplayName } from './tool-display.js';
 import { looksLikeTruncatedJson } from './provider/completion-status.js';
 import { createToolRegistry, ToolArgumentsError } from './tool-registry.js';
-import { isShellToolName } from './shell-tool-name.js';
+import { isShellToolName, resolveToolCallName } from './shell-tool-name.js';
 
 const LARGE_PAYLOAD_TOOLS = new Set([
   'create', 'write', 'edit', 'apply_patch', 'run', 'Bash', 'Powershell',
@@ -198,7 +198,8 @@ export class ToolRuntime {
       this._legacyHandlerOnly ? this._registry.availableNames() : this._activeNames,
     );
     const calls = toolCalls.map((call) => {
-      const toolName = normalizeToolName(call?.name);
+      const requestedName = normalizeToolName(call?.name);
+      const toolName = resolveToolCallName(requestedName, this._registry.availableNames());
       let args;
       try {
         if (call?.argumentsComplete === false) {
@@ -233,6 +234,7 @@ export class ToolRuntime {
         call,
         args,
         toolName,
+        ...(toolName !== requestedName ? { requestedName } : {}),
         repeatCount,
         isDoomLoop: repeatCount >= DOOM_LOOP_THRESHOLD,
         displayName: formatToolDisplayName(toolName, args, { displayLabels: this._registry.displayLabels() }),
