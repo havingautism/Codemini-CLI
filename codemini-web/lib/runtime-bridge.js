@@ -387,7 +387,7 @@ export class RuntimeBridge {
     if (['spec:pending_approval', 'reflect:pending_approval'].includes(event?.type)) {
       this.#busy = false;
       this.#broadcastRuntimeState();
-    } else if (event?.type === 'compact:auto' || event?.type === 'assistant:response') {
+    } else if (!event?.parentToolCallId && (event?.type === 'compact:auto' || event?.type === 'assistant:response')) {
       // assistant:response carries the provider usage that drives the CTX meter.
       this.#broadcastRuntimeState();
     }
@@ -960,6 +960,16 @@ export class RuntimeBridge {
       formatToolLabel,
     };
 
+    const parentToolCallId = String(event.parentToolCallId || '').trim();
+    if (parentToolCallId) {
+      const owner = findMessageOwningPlanCard(this.#uiMessages, parentToolCallId);
+      if (!owner || !shouldNestStreamEventInPlan(owner, event)) return null;
+      this.#updateUiMessage(owner.id, (message) =>
+        applyStreamEventToPlanRun(message, event, streamOptions)
+      );
+      return owner.id;
+    }
+
     let publishedMessageId = null;
     switch (event.type) {
       case 'routing:graph': {
@@ -983,9 +993,6 @@ export class RuntimeBridge {
         break;
       }
       case 'assistant:start': {
-        if (String(event.parentToolCallId || '').trim()) {
-          break;
-        }
         this.#removeUiTransientWaiting();
         const pendingSkillBadges = this.#uiPendingSkillBadges;
         const pendingSkillSegments = this.#uiPendingSkillSegments;
@@ -1033,9 +1040,6 @@ export class RuntimeBridge {
         const toolName = String(event.name || event.toolName || '').trim();
         if (event.type === 'tool:start' && isPlanCardToolName(toolName) && this.#uiActiveMsgId) {
           this.#uiPlanParentMsgId = this.#uiActiveMsgId;
-        }
-        if (String(event.parentToolCallId || '').trim()) {
-          break;
         }
         const createPlanTargetId =
           ['tool:end', 'tool:result', 'tool:error', 'tool:blocked'].includes(event.type) &&
@@ -1621,17 +1625,24 @@ export class RuntimeBridge {
     return { ok: true };
   }
 
+  getGoalSubmitRejection(goalState) {
+    if (!goalState) return null;
+    if (!normalizeGoalRequest(goalState)) {
+      return { accepted: false, error: true, code: 'INVALID_GOAL', message: 'Check the goal text and round limit.' };
+    }
+    const current = this.#runtime.getGoalState?.();
+    if (['active', 'paused', 'exhausted'].includes(current?.status)) {
+      return { accepted: false, error: true, code: 'GOAL_ALREADY_SET', message: 'Resume or clear the existing goal before starting another one.' };
+    }
+    return null;
+  }
+
   handleSubmitMessage(message = {}) {
     if (message.retryMessageId) return this.handleRetryMessage(message.retryMessageId);
+    const rejection = this.getGoalSubmitRejection(message.goalState);
+    if (rejection) return rejection;
     const goalRequest = normalizeGoalRequest(message.goalState);
     const text = goalRequest?.objective || String(message.text || '');
-    if (message.goalState) {
-      if (!goalRequest) return { accepted: false, error: true, code: 'INVALID_GOAL', message: 'Check the goal text and round limit.' };
-      const current = this.#runtime.getGoalState?.();
-      if (['active', 'paused', 'exhausted'].includes(current?.status)) {
-        return { accepted: false, error: true, code: 'GOAL_ALREADY_SET', message: 'Resume or clear the existing goal before starting another one.' };
-      }
-    }
     return this.#handleStructuredRun(
       (onAgentEvent) => this.#runtime.submitMessage(message, onAgentEvent),
       {

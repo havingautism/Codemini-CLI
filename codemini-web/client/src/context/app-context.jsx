@@ -85,7 +85,6 @@ import { skillBadgesFromSessionMessage } from "../lib/user-skill-prompt.js";
 import { isSupersededWaitingResponse } from "../lib/chat-empty-state.js";
 import { placeAcceptedUserMessage } from "../lib/user-message-order.js";
 import {
-  isCrewBackgroundWorkerToolEvent,
   shouldShowCrewModeFileChanges,
 } from "../lib/crew-ui-state.js";
 
@@ -2063,6 +2062,9 @@ export function AppProvider({ children }) {
           return;
         }
       }
+      // The shared transcript reducer has already routed delegated events.
+      // Do not apply them to the main composer's activity or active message.
+      if (String(event.parentToolCallId || "").trim()) return;
       const activeId = activeMsgRef.current;
 
       switch (event.type) {
@@ -2108,7 +2110,7 @@ export function AppProvider({ children }) {
         }
 
         case "assistant:start": {
-          if (Number.isFinite(event.resumedContextPct) && !event.parentToolCallId) {
+          if (Number.isFinite(event.resumedContextPct)) {
             upsertRuntimeActivity({
               key: "compact",
               status: "running",
@@ -2249,10 +2251,6 @@ export function AppProvider({ children }) {
         }
 
         case "tool:end": {
-          const crewActive = Boolean(stateRef.current.runtimeState?.crewActive);
-          if (isCrewBackgroundWorkerToolEvent(event, { crewActive })) {
-            break;
-          }
           const eventChanges =
             Array.isArray(event.fileChanges) && event.fileChanges.length
               ? event.fileChanges
@@ -2284,9 +2282,6 @@ export function AppProvider({ children }) {
         }
 
         case "plan:steps": {
-          if (String(event.parentToolCallId || "").trim()) {
-            break;
-          }
           const steps = (event.steps || []).map((s, i) => ({
             index: s.index ?? i,
             title: s.title,
@@ -2313,9 +2308,6 @@ export function AppProvider({ children }) {
         case "plan:progress":
         case "plan:step_start":
         case "plan:step_done": {
-          if (String(event.parentToolCallId || "").trim()) {
-            break;
-          }
           planRunPendingRef.current = true;
           const parentId =
             planParentMsgRef.current ||
@@ -3283,8 +3275,10 @@ export function AppProvider({ children }) {
         if (stateRef.current.currentView !== "chat" && !options.stayInView)
           update({ currentView: "chat" });
         // A new user turn must not stream into the prior plan/subagent card.
-        planParentMsgRef.current = null;
-        planRunPendingRef.current = false;
+        if (!message.goalState) {
+          planParentMsgRef.current = null;
+          planRunPendingRef.current = false;
+        }
         const userMessageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const messageAnchorId = stateRef.current.messages.at(-1)?.id || "";
         const youMessage = {
@@ -3303,7 +3297,10 @@ export function AppProvider({ children }) {
               : [],
           timestamp: new Date().toISOString(),
         };
-        setState((prev) => ({
+        // Goal validation happens before the server accepts a turn.
+        // Leave the current stream/draft alone until the server accepts it.
+        let accepted = false;
+        if (!message.goalState) setState((prev) => ({
           ...prev,
           busy: true,
           live: true,
@@ -3354,11 +3351,15 @@ export function AppProvider({ children }) {
             throw new Error(t("configRequired"));
           }
           if (isSessionTurnBusyResult(result)) {
-            update({ busy: false, live: false, stage: "idle", stageLabel: "" });
+            if (!message.goalState) update({ busy: false, live: false, stage: "idle", stageLabel: "" });
             return { type: "busy", sessionBusy: true };
           }
-          if (result?.error)
-            throw new Error(result.message || "Request failed");
+          if (!res.ok || result?.error || result?.accepted === false) {
+            throw new Error(result.code === "GOAL_ALREADY_SET"
+              ? t("goalAlreadySet")
+              : result.message || t("actionFailed"));
+          }
+          accepted = true;
           if (options.retryMessageId) {
             const removed = new Set(options.retryRemovedIds || []);
             setState((prev) => ({ ...prev, messages: prev.messages.filter((m) => !removed.has(m.id)) }));
@@ -3420,6 +3421,9 @@ export function AppProvider({ children }) {
             throw err;
           }
         } catch (err) {
+          // The Goal dialog shows this error and retains the draft. There
+          // was no user turn, so do not create a retryable transcript entry.
+          if (message.goalState && !accepted) throw err;
           if (
             !isAbortRelatedText(err.message) &&
             err?.name !== "AbortError" &&

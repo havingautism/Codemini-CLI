@@ -9,7 +9,6 @@ import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import {
   DisclosureRowButton,
 } from "@/components/DisclosureLeading.jsx";
-import { ToolCard } from "@/components/ToolCard.jsx";
 import { TodoCard } from "@/components/TodoList.jsx";
 import { UsageBadge } from "@/components/UsageBadge.jsx";
 import { ModelIdentityBadge } from "@/components/ModelIdentityBadge.jsx";
@@ -18,6 +17,7 @@ import { getTodoToolItems, parseMaybeJson } from "@/lib/tool-card-display.js";
 import { cn } from "@/lib/utils";
 import {
   planCardPresentation,
+  isCompletedStatus,
   planPhaseTitle,
   shouldExpandPlanStep,
   stripDelegationTaskPrefix,
@@ -118,76 +118,6 @@ function splitStepSegments(segments = []) {
   return { process, answers };
 }
 
-function StepProcessFold({ segments }) {
-  const [expanded, setExpanded] = useState(false);
-  const thoughtCount = segments.filter(
-    (item) => item.type === "thinking",
-  ).length;
-  const fold = !segments.some(item => item.type === "tools" && item.cards?.length);
-  const label = t("processed");
-  const details = t("processedDetails")
-    .replace("{{thoughts}}", thoughtCount)
-    .replace("{{tools}}", "0");
-
-  if (!segments.length) return null;
-
-  return (
-    <div className="codemini-disclosure my-0.5">
-      {fold && <DisclosureRowButton
-        className="codemini-process-trigger"
-        open={expanded}
-        onClick={() => setExpanded((value) => !value)}
-        icon={<span className="inline-block size-1.5 rounded-full bg-(--accent-green)" />}
-      >
-        <span>{label}</span>
-        {details ? (
-          <>
-            <span className="codemini-disclosure-sep" aria-hidden="true" />
-            <span className="min-w-0 truncate opacity-70">{details}</span>
-          </>
-        ) : null}
-      </DisclosureRowButton>}
-      {!fold || expanded ? (
-        <div className={fold ? "codemini-disclosure-tree" : "flex flex-col gap-1"}>
-          {segments.map((item, index) => {
-            if (item.type === "thinking") {
-              const thought = (
-                <div className="codemini-disclosure-body text-[12px] italic leading-5 text-(--text-secondary)">
-                  <StreamdownRenderer
-                    text={item.text}
-                    streaming={item.isStreaming}
-                    inlineEmbeds={false}
-                  />
-                </div>
-              );
-              return fold ? <div key={`th-${index}`}>{thought}</div> : (
-                <details key={`th-${index}`} className="text-xs text-(--text-muted)">
-                  <summary>{t("thinking")}</summary>
-                  {thought}
-                </details>
-              );
-            }
-            if (item.type === "tools") {
-              return (
-                <div key={`tools-${index}`} className="flex flex-col gap-1">
-                  {(item.cards || []).map((card) => (
-                    <ToolCard
-                      key={card.id || `${card.name}-${index}`}
-                      card={card}
-                      embedded
-                    />
-                  ))}
-                </div>
-              );
-            }
-            return null;
-          })}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 function StepAnswer({ segment }) {
   const isHandoff = segment?.type === "handoff";
   const text = String(segment?.text || "").trim();
@@ -221,7 +151,7 @@ function StepAnswer({ segment }) {
   );
 }
 
-function StepBody({ step }) {
+function StepBody({ step, Process }) {
   const segments = Array.isArray(step?.segments) ? step.segments : [];
   const { process, answers } = splitStepSegments(segments);
   const hasContent =
@@ -263,7 +193,7 @@ function StepBody({ step }) {
 
   return (
     <div className="flex flex-col gap-1.5">
-      {process.length > 0 && <StepProcessFold segments={process} />}
+      {process.length > 0 && Process && <Process segments={process} running={!isCompletedStatus(step?.status)} />}
       {answers.map((segment, index) => (
         <StepAnswer key={`ans-${index}`} segment={segment} />
       ))}
@@ -360,7 +290,7 @@ function SubagentDependencyDetails({ step, dependsOn = [] }) {
   );
 }
 
-function SubagentStepRow({ step, index }) {
+function SubagentStepRow({ step, index, Process }) {
   const status = String(step?.status || "pending").toLowerCase();
   const [expanded, setExpanded] = useState(shouldExpandPlanStep(step));
   const open = status === "running" ? true : expanded;
@@ -415,14 +345,14 @@ function SubagentStepRow({ step, index }) {
       </DisclosureRowButton>
       {open ? (
         <div className="codemini-disclosure-tree">
-          <StepBody step={step} />
+          <StepBody step={step} Process={Process} />
         </div>
       ) : null}
     </div>
   );
 }
 
-export function PlanToolCard({ card }) {
+export function PlanToolCard({ card, Process }) {
   const { state } = useApp();
   const crewWorkers = Array.isArray(state.runtimeState?.crewWorkers)
     ? state.runtimeState.crewWorkers
@@ -568,7 +498,7 @@ export function PlanToolCard({ card }) {
           ) : null}
           {steps.length > 0 ? (
             singleTask ? (
-              <StepBody step={primary} />
+              <StepBody step={primary} Process={Process} />
             ) : (
               <div className="flex flex-col gap-1">
                 {steps.map((step, index) => (
@@ -576,6 +506,7 @@ export function PlanToolCard({ card }) {
                     key={`${step.toolCallId || step.index || index}-${step.role || "step"}`}
                     step={step}
                     index={index}
+                    Process={Process}
                   />
                 ))}
               </div>
@@ -596,13 +527,13 @@ export function PlanToolCard({ card }) {
   );
 }
 
-export function PlanToolCardGroup({ cards = [] }) {
+export function PlanToolCardGroup({ cards = [], Process }) {
   const items = Array.isArray(cards) ? cards.filter(Boolean) : [];
   if (!items.length) return null;
   return (
     <div className="flex flex-col gap-2">
       {items.map((card) => (
-        <PlanToolCard key={card.id || card.name} card={card} />
+        <PlanToolCard key={card.id || card.name} card={card} Process={Process} />
       ))}
     </div>
   );

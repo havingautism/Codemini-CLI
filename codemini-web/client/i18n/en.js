@@ -19,6 +19,7 @@ export const en = {
   goalBack: "Back",
   goalStart: "Start goal",
   goalStartBusy: "Starting goal…",
+  goalAlreadySet: "A goal already exists. Resume or clear it before starting another.",
   goalSessionBusy: "Wait for the current response before starting a goal.",
   goalDetailDisclosure: "Acceptance details",
   goalProgressDisclosure: "Latest round handoff",

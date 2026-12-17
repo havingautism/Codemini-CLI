@@ -10,7 +10,6 @@ import {
   applyPlanEventToMessage,
   applyStreamEventToPlanRun,
   findActivePlanParentMessage,
-  findCreatePlanCard,
   findMessageOwningPlanCard,
   isCreatePlanToolEvent,
   isLegacyFinalPlanStep,
@@ -21,7 +20,6 @@ import {
 } from "./plan-ui-state.js";
 import { sessionRuntimeIsBusy } from "./session-ui-state.js";
 import {
-  isCrewBackgroundWorkerToolEvent,
   sanitizeCrewMessageFileChanges,
   settleLingeringCrewDispatchCards,
   settleCrewReviewDispatchCards,
@@ -421,14 +419,6 @@ export function reduceSessionRuntimeEvent(state, event) {
   };
 }
 
-function findCrewWorkerOwnerMessage(messages, event) {
-  const parentId = String(event?.parentToolCallId || "").trim();
-  if (!parentId) return null;
-  return (Array.isArray(messages) ? messages : []).find((message) =>
-    findCreatePlanCard(message, parentId),
-  );
-}
-
 export function reduceSessionTranscriptEvent(state, event) {
   const sessionId = String(event?.sessionId || "").trim();
   if (!sessionId) return state;
@@ -550,19 +540,30 @@ export function reduceSessionTranscriptEvent(state, event) {
   const planOwner = isPlanTranscriptEvent(event.type)
     ? findMessageOwningPlanCard(messages, event.toolCallId)
     : null;
-  const workerOwner = isCrewBackgroundWorkerToolEvent(event, { crewActive })
-    ? findCrewWorkerOwnerMessage(messages, event)
-    : null;
-  if (
-    isCrewBackgroundWorkerToolEvent(event, { crewActive }) &&
-    !workerOwner
-  ) {
-    return state;
+  // Delegated streams belong to their dispatch card, not the latest reply.
+  // If the card has not arrived (or is no longer visible), never promote a
+  // worker's tool to a top-level row. The final step snapshot backfills tools.
+  const parentToolCallId = String(event.parentToolCallId || "").trim();
+  if (parentToolCallId) {
+    const owner = findMessageOwningPlanCard(messages, parentToolCallId);
+    if (!owner || !shouldNestStreamEventInPlan(owner, event)) return state;
+    const updated = applyStreamEventToPlanRun(owner, event, {
+      stripText: stripPlanProgressText,
+    });
+    if (updated === owner) return state;
+    return {
+      ...state,
+      sessionMessagesById: {
+        ...sessionMessagesById,
+        [sessionId]: messages.map((message) => message === owner
+          ? sanitizeCrewMessageFileChanges(updated, { crewActive })
+          : message),
+      },
+    };
   }
   const activePlanParent = findActivePlanParentMessage(messages);
   const messageId = (() => {
     if (planOwner?.id) return planOwner.id;
-    if (workerOwner?.id) return workerOwner.id;
     if (event.type === "routing:graph" || event.type === "memory:retrieved") {
       const requested = String(event.messageId || "").trim();
       const userMessage = requested
@@ -754,11 +755,7 @@ export function reduceSessionTranscriptEvent(state, event) {
             stripText: stripPlanProgressText,
           });
         }
-        if (
-          crewActive &&
-          (isCrewBackgroundWorkerToolEvent(event, { crewActive }) ||
-            event.type === "tool:end")
-        ) {
+        if (crewActive && event.type === "tool:end") {
           nextMessage = sanitizeCrewMessageFileChanges(nextMessage, {
             crewActive,
           });

@@ -551,7 +551,7 @@ function ToolGroup({ cards }) {
 
   return (
     <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)}>
-      <PlanToolCardGroup cards={planCards} />
+      <PlanToolCardGroup cards={planCards} Process={DelegatedWorkProcess} />
       {userInputCards.length > 0 && (
         <div
           className={cn("flex flex-col gap-2", planCards.length > 0 && "mt-4")}
@@ -836,7 +836,7 @@ function ProcessGroup({ group }) {
 
   return (
     <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)}>
-      <PlanToolCardGroup cards={planCards} />
+      <PlanToolCardGroup cards={planCards} Process={DelegatedWorkProcess} />
       {userInputCards.length > 0 && (
         <div
           className={cn("flex flex-col gap-2", planCards.length > 0 && "mt-4")}
@@ -2319,6 +2319,13 @@ function AnswerProcessFold({ groups, durationMs }) {
       {expanded && <ProcessTimeline groups={groups} />}
     </div>
   );
+}
+
+function DelegatedWorkProcess({ segments, running }) {
+  const groups = useMemo(() => buildRenderGroups(segments), [segments]);
+  if (!groups.length) return null;
+  if (!running) return <AnswerProcessFold groups={groups} />;
+  return renderLiveGroups(groups, findLatestPinnedProcess(groups));
 }
 
 export const MessageBubble = memo(function MessageBubble({

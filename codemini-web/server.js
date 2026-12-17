@@ -1449,6 +1449,12 @@ export function createWebRuntimeApi({
       const bridge = await loadBridge(res, body?.sessionId);
       if (!bridge) return true;
       try {
+        // Reject an existing Goal before the pool can acknowledge it as queued.
+        const goalRejection = bridge.getGoalSubmitRejection?.(body.goalState);
+        if (goalRejection) {
+          jsonResponse(res, goalRejection, goalRejection.code === "GOAL_ALREADY_SET" ? 409 : 400);
+          return true;
+        }
         const attachmentData = await resolveAttachmentSubmission(
           body.sessionId,
           body.text,

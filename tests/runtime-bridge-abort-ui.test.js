@@ -384,3 +384,58 @@ test('live web events and reopened SQLite transcript preserve each delegation ou
     await fs.rm(globalDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
   }
 });
+
+test('Web persists each live delegated tool only inside its owning step', async t => {
+  const sessionId = 'delegation-stream-fixture';
+  const previousDir = process.env.CODEMINI_GLOBAL_DIR;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-delegation-owned-'));
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  const hold = Promise.withResolvers();
+  const ready = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  const runtime = {
+    getCurrentSessionId: () => sessionId,
+    getRuntimeState: () => ({ sessionId }),
+    setRequestToolApproval() {},
+    async submitMessage(_message, send) {
+      send({ type: 'assistant:start' });
+      for (const [id, name] of [['worker', 'run_subagent'], ['branch', 'fork_task']]) {
+        send({ type: 'tool:start', id, name, arguments: { prompt: id } });
+        send({ type: 'plan:step_start', toolCallId: id, step: 1, role: id, status: 'running' });
+      }
+      for (const [id, parentToolCallId] of [['read-child', 'worker'], ['read-fork', 'branch'], ['orphan', 'missing']]) {
+        for (const type of ['tool:start', 'tool:end']) {
+          send({ type, name: 'read', id, parentToolCallId, arguments: { path: id } });
+        }
+      }
+      ready.resolve();
+      await hold.promise;
+      return { type: 'assistant', text: 'fixture' };
+    },
+  };
+  const bridge = new RuntimeBridge(runtime, {
+    onLifecycle(event) { if (event.status === 'completed') done.resolve(); },
+  });
+  t.after(async () => {
+    hold.resolve();
+    await done.promise;
+    await bridge.dispose();
+    closeSqliteDatabasesForTests();
+    if (previousDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousDir;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  assert.equal(bridge.handleSubmitMessage({ text: 'Check files' }).accepted, true);
+  await ready.promise;
+  const getCards = (segments = []) => segments
+    .filter(segment => segment.type === 'tools').flatMap(segment => segment.cards);
+  const check = (messages) => {
+    const cards = messages.flatMap(message => getCards(message.segments));
+    assert.deepEqual(cards.map(card => card.id), ['worker', 'branch']);
+    assert.deepEqual(cards.map(card => getCards(card.planRun.steps[0].segments).map(tool => [tool.id, tool.status])),
+      [[['read-child', 'done']], [['read-fork', 'done']]]);
+  };
+  check(await bridge.getUiMessages());
+  await bridge.flushUiTranscript();
+  check(loadUiTranscriptFromSqlite(sessionId));
+});

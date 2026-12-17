@@ -108,3 +108,27 @@ test('split Goal prose is rendered once live and in the saved transcript, across
   await bridge.flushUiTranscript();
   check(loadUiTranscriptFromSqlite(session.id));
 });
+
+test('a rejected duplicate Goal does not submit, publish a message, or alter the active transcript', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-rejected-'));
+  const originalDir = process.env.CODEMINI_GLOBAL_DIR;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  const events = [];
+  const runtime = {
+    getGoalState: () => ({ id: 'current-goal', status: 'active' }),
+    getCurrentSessionId: () => 'duplicate-goal-fixture',
+    setRequestToolApproval() {},
+    submitMessage() { assert.fail('a rejected Goal must not reach the runtime'); },
+  };
+  const bridge = new RuntimeBridge(runtime, { sessionId: 'duplicate-goal-fixture', onEvent: event => events.push(event) });
+  t.after(async () => {
+    await bridge.dispose();
+    closeSqliteDatabasesForTests();
+    if (originalDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = originalDir;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  assert.equal(bridge.handleSubmitMessage({ messageId: 'rejected', goalState: { objective: 'Do something else' } }).code, 'GOAL_ALREADY_SET');
+  assert.deepEqual(await bridge.getUiMessages(), []);
+  assert.deepEqual(events, []);
+});

@@ -19,6 +19,7 @@ export const zh = {
   goalBack: "返回",
   goalStart: "开始目标",
   goalStartBusy: "正在启动…",
+  goalAlreadySet: "已有目标，请先继续或清除原目标。",
   goalSessionBusy: "请等待当前回复结束后，再启动目标。",
   goalDetailDisclosure: "验收详情",
   goalProgressDisclosure: "最新进度交接",
