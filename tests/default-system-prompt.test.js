@@ -245,3 +245,12 @@ test('subagents receive web guidance without changing their stable prefix by rol
   assert.match(explorer, /tool_search\(\{"query":"web_search"\}\)/);
   assert.match(explorer, /web_fetch:[^\n]*prefer it over curl\b/);
 });
+
+test('main system prompt requires keeping the task checklist current', async () => {
+  for (const platform of ['linux', 'win32']) {
+    const prompt = await buildDefaultSystemPrompt({ sandbox: { enabled: false } }, { workspaceRoot: FAKE_ROOT, platform });
+    assert.match(prompt, /# Task tracking\nFor multi-step work or any task checklist, including after parallel-task or subagent results return/);
+    assert.match(prompt, /mark it completed as soon as it is verified, and sync all statuses before the final reply/);
+    assert.ok(prompt.indexOf('# Task tracking') < prompt.indexOf('# Tool discipline'), 'stable prefix placement');
+  }
+});
