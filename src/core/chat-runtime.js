@@ -170,7 +170,7 @@ import {
 } from './memory-session-review.js';
 import { normalizePlanState } from './plan-state.js';
 import { normalizeSpecState } from './spec-state.js';
-import { normalizeTodos } from './todo-state.js';
+import { describeAssignedTodos, normalizeTodos } from './todo-state.js';
 import { applyTaskReconciliation, buildTaskReconciliation } from './task-reconciliation.js';
 import {
   attachTimingToUsage,
@@ -739,11 +739,20 @@ export function getSubAgentPersonaPrompt(name = 'Alex') {
   ].join('\n');
 }
 
+function formatDelegatedChecklistSummary(todos) {
+  const items = normalizeTodos(todos);
+  if (!items.length) return '';
+  const done = items.filter((item) => item.status === 'completed').length;
+  return `Branch checklist: ${done}/${items.length} marked complete.`
+    + (done < items.length ? ' Remaining items are still open; a branch return does not complete them.' : '');
+}
+
 export function compactSubAgentResultForParent({
   text = '',
   summary = '',
   handoffPath = '',
   artifactPaths = [],
+  checklist = [],
   dirty,
   workerId = '',
   reviewOf = '',
@@ -790,6 +799,7 @@ export function compactSubAgentResultForParent({
   return [
     'Subagent finished. Use this conclusion; read the handoff file only if you need details.',
     String(summary || '').trim() ? `Summary: ${String(summary).trim()}` : '',
+    formatDelegatedChecklistSummary(checklist),
     clipped || '(empty)',
     id ? `Worker id: ${id}. Call back with resume: "${id}". Do not use a call id or handoff folder. Omit paths to keep the stored scope, or pass new disjoint paths.` : '',
     reviewLine,
@@ -807,6 +817,7 @@ export function compactForkResultForParent({
   summary = '',
   status = 'done',
   fileChanges = [],
+  checklist = [],
   maxChars = FORK_RESULT_MAX_CHARS,
 } = {}) {
   const body = String(text || '').trim();
@@ -821,6 +832,7 @@ export function compactForkResultForParent({
   return [
     `Fork branch "${name}" finished with status ${status}. Use this conclusion; branch tool details stay in the branch.`,
     String(summary || '').trim() ? `Summary: ${String(summary).trim()}` : '',
+    formatDelegatedChecklistSummary(checklist),
     clipped || '(empty)',
     changedPaths.length
       ? `Changed files:\n${changedPaths.map((path) => `- ${path}`).join('\n')}`
@@ -4644,6 +4656,7 @@ async function askModelInSession({
   skipExecutionModeInsert = false,
   skipSystemPromptInsert = false,
   toolDefinitionsOverride = null,
+  assignedChecklist = false,
   forbiddenTools = [],
   crewState = null,
   crewWorkersInFlight = null,
@@ -4995,6 +5008,7 @@ async function askModelInSession({
       ? onCancelWorker
       : undefined,
     ...(notifyCrewWorkerWake ? { onCrewWorkerWake: notifyCrewWorkerWake } : {}),
+    assignedChecklist,
     getTodos: () => normalizeTodos(session.todos),
     onTodosUpdate: (todos) => {
       todosTouched = true;
@@ -5755,6 +5769,7 @@ async function askModelInSession({
                 : compactSubAgentResultForParent({
                 text: output.text,
                 summary,
+                checklist: output.checklist,
                 handoffPath: savedHandoff?.path,
                 artifactPaths: output.artifactPaths,
                 ...(crewDirty === undefined ? {} : { dirty: crewDirty }),
@@ -5912,6 +5927,7 @@ async function askModelInSession({
                 text: output.text,
                 summary,
                 status: stopFields.stopReason ? `${terminalStatus} (${stopFields.stopReason})` : terminalStatus,
+                checklist: output.checklist,
                 fileChanges,
               }),
             };
@@ -6776,12 +6792,7 @@ export async function runSubAgentTask({
     planFileSection,
     verificationPacket,
     focusedTaskNote,
-    assignedTasks.length
-      ? [
-          'Assigned tasks (use the tasks tool to keep this checklist current):',
-          ...assignedTasks.map((item) => `- [${item.status}] ${item.content}`),
-        ].join('\n')
-      : '',
+    describeAssignedTodos(assignedTasks, roleAllowedTools.includes('tasks')),
     'Task:',
     task
   ]
@@ -6871,6 +6882,7 @@ export async function runSubAgentTask({
     onAgentEvent: wrappedOnAgentEvent,
     requestToolApproval,
     persistSession: false,
+    assignedChecklist: assignedTasks.length > 0,
     executionMode: 'normal',
     // The daily-mode block ("answer without changing state") contradicts a
     // worker's role; the subagent prompt already states its contract.
@@ -6895,6 +6907,7 @@ export async function runSubAgentTask({
     ...(subResult.aborted ? { aborted: true } : {}),
     blockedCount,
     toolErrorCount,
+    ...(assignedTasks.length ? { checklist: subSession.todos } : {}),
     hasErrorLine,
     artifactPaths: artifactPaths.slice(0, SUB_AGENT_HANDOFF_MAX_ITEMS),
     messages: Array.isArray(subSession.messages) ? structuredClone(subSession.messages) : []
@@ -6913,15 +6926,7 @@ function buildForkTaskInstruction(task, parentNote = '', tasks = [], canUpdateTa
     String(task || '').trim()
       ? `Branch task:\n${String(task).trim()}`
       : '',
-    Array.isArray(tasks) && tasks.length > 0
-      ? [
-          'Assigned checklist:',
-          ...tasks.map((item) => `- [${item.status}] ${item.content}`),
-          canUpdateTasks
-            ? 'Use the tasks tool to sync this branch checklist, not the parent’s. Send the full list with the same item titles. Mark an item in_progress when starting it, and completed only after verifying its result. Before returning, sync any changed statuses; leave unfinished or unverified items open. A summary alone does not update the checklist.'
-            : '',
-        ].filter(Boolean).join('\n')
-      : '',
+    describeAssignedTodos(tasks, canUpdateTasks),
   ].filter(Boolean).join('\n\n');
 }
 
@@ -7034,6 +7039,7 @@ export async function runForkTask({
     skipExecutionModeInsert: true,
     skipSystemPromptInsert: true,
     toolDefinitionsOverride: toolDefinitions,
+    assignedChecklist: branchSession.todos.length > 0,
     forbiddenTools: FORK_FORBIDDEN_TOOLS,
   }).catch((error) => settleDelegationTimeout(error, signal));
   const text = result.text || '';
@@ -7042,6 +7048,7 @@ export async function runForkTask({
     text,
     ...delegationStopFields(result),
     ...(result.aborted ? { aborted: true } : {}),
+    ...(branchSession.todos.length ? { checklist: branchSession.todos } : {}),
     hasErrorLine,
     memoryCandidates,
     messages: Array.isArray(branchSession.messages)

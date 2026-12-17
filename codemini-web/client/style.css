@@ -1372,6 +1372,12 @@ body {
   border-left: 1px solid var(--border-default);
 }
 
+.codemini-delegation-panel {
+  margin-inline-start: clamp(10px, 2vw, 20px);
+  margin-inline-end: 8px;
+  padding-inline-start: clamp(8px, 1.5vw, 14px);
+}
+
 .codemini-disclosure-tree .codemini-disclosure,
 .codemini-disclosure-tree .msg-process-meta {
   margin-top: 0;

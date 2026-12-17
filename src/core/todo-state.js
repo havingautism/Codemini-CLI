@@ -98,6 +98,37 @@ export function canonicalizeTodos(value) {
   return { todos };
 }
 
+// IDs are one-based and local to this assigned checklist. Titles and order
+// cannot change, so parallel updates to different IDs do not overwrite one another.
+export function updateAssignedTodos(todos, updates) {
+  if (!Array.isArray(updates) || !updates.length) return { error: 'updates must be a non-empty array' };
+  const next = normalizeTodos(todos);
+  const seen = new Set();
+  for (const { id, status } of updates.map((item) => item || {})) {
+    if (!Number.isInteger(id) || id < 1 || id > next.length || seen.has(id)) {
+      return { error: 'Each update needs a unique ID from the assigned checklist.' };
+    }
+    if (!['pending', 'in_progress', 'completed'].includes(status)) {
+      return { error: 'Set status to pending, in_progress, or completed.' };
+    }
+    seen.add(id);
+    next[id - 1].status = status;
+  }
+  return { todos: next };
+}
+
+export function describeAssignedTodos(todos, canUpdate) {
+  const items = normalizeTodos(todos);
+  if (!items.length) return '';
+  return [
+    'Assigned checklist:',
+    ...items.map((item, i) => `- ${i + 1}. [${item.status}] ${item.content}`),
+    canUpdate
+      ? 'Update only this checklist. Claim a pending item with tasks({"updates":[{"id":1,"status":"in_progress"}]}) (use its actual ID). Mark it completed after verifying its result, as soon as it is done. Before returning, sync any changed statuses and leave unfinished or unverified items open. A summary alone does not update the checklist. Do not change the titles or order.'
+      : '',
+  ].filter(Boolean).join('\n');
+}
+
 // A checklist snapshot from the runtime, not a model-issued tool call.
 export function buildReconciledTodoCard(snapshot) {
   const id = typeof snapshot?.id === 'string' ? snapshot.id : '';

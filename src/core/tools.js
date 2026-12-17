@@ -95,6 +95,7 @@ import { getReplyLanguageName } from "./reply-language.js";
 import { normalizePlanState } from "./plan-state.js";
 import {
   canonicalizeTodos,
+  updateAssignedTodos,
   countTodosByStatus,
   normalizeTodos,
 } from "./todo-state.js";
@@ -3688,6 +3689,7 @@ export function getBuiltinTools({
   onSystemEvent,
   getTodos,
   onTodosUpdate,
+  assignedChecklist = false,
   getPlanState,
   onPlanStateUpdate,
   onCreatePlan,
@@ -4283,7 +4285,7 @@ export function getBuiltinTools({
       function: {
         name: "tasks",
         description:
-          "Replace the whole task list. Use it for multi-step work, keep one item in_progress, and mark items completed as you verify them. Before your final response, update any remaining statuses from the actual results; leave unfinished work open. Skip a single trivial step.",
+          "Track multi-step work. Use tasks for full replacement, or updates to set the status of numbered items in an assigned delegation checklist. Pass exactly one. Mark items in_progress when starting and completed once verified. Leave unfinished work open. Skip a single trivial step.",
         parameters: {
           type: "object",
           properties: {
@@ -4301,10 +4303,21 @@ export function getBuiltinTools({
                 },
                 required: ["content", "status"],
               },
-              description: "Full replacement list.",
+              description: "Full replacement list. For assigned tasks, keep the titles and order unchanged.",
+            },
+            updates: {
+              type: "array",
+              description: "Status changes for a delegated checklist; IDs are one-based and local to the branch.",
+              items: {
+                type: "object",
+                properties: {
+                  id: { type: "integer", minimum: 1 },
+                  status: { type: "string", enum: ["pending", "in_progress", "completed"] },
+                },
+                required: ["id", "status"],
+              },
             },
           },
-          required: ["tasks"],
         },
       },
     },
@@ -6024,11 +6037,21 @@ export function getBuiltinTools({
       const oldTodos = normalizeTodos(
         typeof getTodos === "function" ? getTodos() : [],
       );
-      const parsed = canonicalizeTodos(args?.tasks);
-      if (parsed.error) {
-        return { ok: false, error: parsed.error };
+      const hasUpdates = Object.hasOwn(args ?? {}, "updates");
+      const hasTasks = Object.hasOwn(args ?? {}, "tasks");
+      const error = (message) => ({ ok: false, error: message, ...(assignedChecklist ? { assignedChecklist: true } : {}) });
+      if (hasTasks === hasUpdates || (hasTasks && !Array.isArray(args.tasks))) {
+        return error("Provide exactly one list: tasks or updates.");
       }
+      if (hasUpdates && !assignedChecklist) return error("updates is for a delegated checklist with assigned item IDs.");
+      const parsed = hasUpdates ? updateAssignedTodos(oldTodos, args.updates) : canonicalizeTodos(args.tasks);
+      if (parsed.error) return error(parsed.error);
       const nextTodos = parsed.todos;
+      if (assignedChecklist && !hasUpdates && (
+        nextTodos.length !== oldTodos.length || nextTodos.some((item, index) => item.content !== oldTodos[index].content)
+      )) {
+        return error("Keep the assigned checklist titles and order. Use updates to change individual statuses.");
+      }
       if (typeof onTodosUpdate === "function") {
         onTodosUpdate(nextTodos);
       }
@@ -6037,6 +6060,7 @@ export function getBuiltinTools({
         oldTodos,
         newTodos: nextTodos,
         counts: countTodosByStatus(nextTodos),
+        ...(assignedChecklist ? { assignedChecklist: true } : {}),
       };
     },
     read_plan: async (args = {}) => {

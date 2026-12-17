@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Avatar, Style } from "@dicebear/core";
 import bottts from "@dicebear/styles/bottts.json" with { type: "json" };
 import {
@@ -9,7 +9,7 @@ import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import {
   DisclosureRowButton,
 } from "@/components/DisclosureLeading.jsx";
-import { TodoCard } from "@/components/TodoList.jsx";
+import { TodoCard, TodoList } from "@/components/TodoList.jsx";
 import { UsageBadge } from "@/components/UsageBadge.jsx";
 import { ModelIdentityBadge } from "@/components/ModelIdentityBadge.jsx";
 import { extractLatestTodoFromPlanSteps } from "@/lib/answer-process.js";
@@ -136,18 +136,10 @@ function StepAnswer({ segment }) {
   }
 
   return (
-    <div className="codemini-disclosure">
-      <div className="px-3 py-1.5 text-[13px] leading-6 text-(--text-process)">
-        {t("subagentHandoff")}
-      </div>
-      <div className="codemini-disclosure-payload codemini-disclosure-scroll mt-1 max-h-64 px-3 py-2 text-[12px] leading-relaxed text-(--text-secondary)">
-        <StreamdownRenderer
-          text={text}
-          streaming={false}
-          inlineEmbeds={false}
-        />
-      </div>
-    </div>
+    <section className="min-w-0 break-words text-[13px] leading-relaxed text-(--text-secondary)" aria-label={t("subagentHandoff")}>
+      <div className="mb-1 text-xs text-(--text-muted)">{t("subagentHandoff")}</div>
+      <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
+    </section>
   );
 }
 
@@ -241,18 +233,14 @@ function SubagentTaskDetails({ task }) {
   if (!text) return null;
 
   return (
-    <div className="codemini-disclosure">
-      <div className="px-3 py-1.5 text-[13px] leading-6 text-(--text-process)">
+    <details className="codemini-delegation-brief min-w-0">
+      <summary className="cursor-pointer rounded-md px-1 py-1 text-xs text-(--text-muted) hover:bg-(--bg-hover)">
         {t("planStepTask")}
+      </summary>
+      <div className="max-h-48 overflow-y-auto break-words px-2 py-1.5 text-[12px] leading-relaxed text-(--text-secondary)">
+        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
       </div>
-      <div className="codemini-disclosure-payload codemini-disclosure-scroll mt-1 max-h-48 px-3 py-2 text-[12px] leading-relaxed text-(--text-secondary)">
-        <StreamdownRenderer
-          text={text}
-          streaming={false}
-          inlineEmbeds={false}
-        />
-      </div>
-    </div>
+    </details>
   );
 }
 
@@ -421,12 +409,14 @@ export function PlanToolCard({ card, Process }) {
   const singleTask = steps.length <= 1;
   const [open, setOpen] = useState(!isDelegationCard && running);
   const expanded = open;
+  const panelId = useId();
 
   return (
     <div className="codemini-task-row codemini-disclosure msg-process-meta relative w-full" data-task-status={phase}>
       <DisclosureRowButton
         className="codemini-task-trigger"
         open={expanded}
+        aria-controls={expanded ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
         icon={
           running && phase !== "waiting" ? (
@@ -452,7 +442,7 @@ export function PlanToolCard({ card, Process }) {
           <UserCircle size={15} aria-hidden="true" className="shrink-0 text-(--text-secondary)" />
         ) : null}
         <span className="shrink-0">{title}</span>
-        {taskSummary && !expanded ? (
+        {taskSummary ? (
           <>
             <span className="codemini-disclosure-sep" aria-hidden="true" />
             <span
@@ -480,13 +470,16 @@ export function PlanToolCard({ card, Process }) {
       </DisclosureRowButton>
 
       {expanded ? (
-        <div className="codemini-disclosure-tree">
-          {isDelegationCard ? <SubagentTaskDetails task={goal} /> : null}
+        <div id={panelId} className={cn("codemini-disclosure-tree min-w-0", isDelegationCard && "codemini-delegation-panel")}>
           {isSubagent ? (
             <CrewWorkerMeta args={args} workers={crewWorkers} />
           ) : null}
-          {todoCard && !suppressCrewTodos ? (
-            <TodoCard todos={todoItems} persistKey={todoCard.id || ""} active={running} />
+          {todoItems.length > 0 && !suppressCrewTodos ? (
+            <section className="min-w-0" aria-label={t("tasksTitle")}>
+              {todoItems.length <= 5
+                ? <TodoList todos={todoItems} active={running} />
+                : <TodoCard todos={todoItems} persistKey={`${card?.id}-delegated-tasks`} active={running} />}
+            </section>
           ) : null}
           {isSubagent ? (
             <SubagentDependencyDetails
@@ -521,6 +514,7 @@ export function PlanToolCard({ card, Process }) {
               {t("subagentNoDetails")}
             </div>
           )}
+          {isDelegationCard ? <SubagentTaskDetails task={goal} /> : null}
         </div>
       ) : null}
     </div>

@@ -49,14 +49,14 @@ function todoItemsEqual(left = [], right = []) {
   return true;
 }
 
-export function TodoList({ todos }) {
+export function TodoList({ todos, active = true }) {
   if (!todos?.length) return null;
 
   return (
     <div className="codemini-task-list flex flex-col" role="list">
       {todos.map((todo, i) => {
         const completed = todo.status === "completed";
-        const inProgress = todo.status === "in_progress";
+        const inProgress = active && todo.status === "in_progress";
         return (
           <div
             key={`${todo.content || todo.activeForm || "todo"}-${i}`}

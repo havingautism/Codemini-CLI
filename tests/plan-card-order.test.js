@@ -396,3 +396,22 @@ test('failed or in-flight delegated task update does not replace the last saved 
   assert.equal(result.todoCard, saved);
   assert.deepEqual(result.steps[0].segments, []);
 });
+
+test('delegated checklist uses the structured update receipt over partial arguments or prose', () => {
+  const snapshot = [{ content: 'Verified in fork', status: 'completed' }];
+  const saved = {
+    id: 'id-update', name: 'tasks', status: 'done',
+    arguments: { updates: [{ id: 1, status: 'completed' }] },
+    result: 'Updated todo list: 1 completed.',
+    resultMeta: { ok: true, newTodos: snapshot },
+  };
+  const failed = { id: 'failed', name: 'tasks', status: 'done', resultMeta: { ok: false } };
+  const missing = {
+    id: 'missing', name: 'tasks', status: 'done', arguments: '{"updates":[{"id":99,"status":"completed"}]}',
+  };
+  const { todoCard, steps } = extractLatestTodoFromPlanSteps([
+    { segments: [{ type: 'tools', cards: [saved, failed, missing] }] },
+  ]);
+  assert.deepEqual(todoCard.result.newTodos, snapshot);
+  assert.deepEqual(steps[0].segments, []);
+});

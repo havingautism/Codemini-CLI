@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { applyTaskReconciliation, buildTaskReconciliation } from '../src/core/task-reconciliation.js';
+import { updateAssignedTodos } from '../src/core/todo-state.js';
+import { buildSubagentToolSegmentsFromMessages } from '../src/core/crew-worker-run.js';
 import { extractToolResultMeta } from '../src/core/agent-loop.js';
 import { createChatRuntime, runSubAgentTask } from '../src/core/chat-runtime.js';
 import { createSession, loadSession } from '../src/core/session-store.js';
@@ -192,10 +194,10 @@ test('parallel fork reconciliation is attached to its own Web card, not the pare
     if (++turn === 1) return tool('fork_task', { prompt: 'Inspect fixture.', tasks }, 'fork-fixture');
     if (turn === 2) {
       const prompt = body.messages.filter(m => m.role === 'user').at(-1)?.content;
-      assert.match(prompt, /Use the tasks tool to sync this branch checklist/);
+      assert.match(prompt, /Update only this checklist/);
       assert.match(prompt, /\[in_progress\] Read the fixture/);
     }
-    if (turn === 2) return tool('tasks', { tasks }, 'fork-todos');
+    if (turn === 2) return tool('tasks', { updates: [{ id: 1, status: 'in_progress' }] }, 'fork-todos');
     if (turn === 3) return tool('read', { path: 'sample.txt' }, 'fork-read');
     if (turn === 4) return reply([{ content: 'Inspected the fixture.' }], 'stop');
     return reply([{ content: 'Received branch results.' }], 'stop');
@@ -227,4 +229,48 @@ test('parallel fork reconciliation is attached to its own Web card, not the pare
   check(ui.sessionMessagesById[session.id] || []);
   await bridge.flushUiTranscript();
   check(loadUiTranscriptFromSqlite(session.id));
+});
+
+test('assigned updates are atomic and preserve neighboring tasks even with duplicated titles', () => {
+  const original = [tasks[0], tasks[0], tasks[1]];
+  const first = updateAssignedTodos(original, [{ id: 2, status: 'completed' }]).todos;
+  const next = updateAssignedTodos(first, [{ id: 3, status: 'in_progress' }]).todos;
+  assert.deepEqual(next.map(item => item.status), ['in_progress', 'completed', 'in_progress']);
+  for (const invalid of [
+    [{ id: 1, status: 'completed' }, { id: 9, status: 'in_progress' }],
+    [{ id: 1, status: 'completed' }, { id: 1, status: 'pending' }],
+    [{ id: 1, status: 'success' }],
+    [],
+  ]) assert.ok(updateAssignedTodos(original, invalid).error);
+  assert.deepEqual(original.map(item => item.status), ['in_progress', 'in_progress', 'pending']);
+});
+
+test('subagent claims and completes assigned items using scoped updates, without replacing the list', async t => {
+  const { dir, config, session } = await fixture(t);
+  session.todos = [{ content: 'Parent only', status: 'pending' }];
+  let turn = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    assert.ok(body.stream, 'no reconciliation call without receipts');
+    assert.match(body.messages.find(item => item.role === 'user').content, /2\. \[pending\] Pass regression tests/);
+    assert.ok(body.tools.find(item => item.function?.name === 'tasks')?.function.parameters.properties.updates);
+    switch (++turn) {
+      case 1: return tool('tasks', { updates: [{ id: 2, status: 'in_progress' }] }, 'claim');
+      case 2: return tool('tasks', { tasks: [{ content: 'Parent only', status: 'completed' }] }, 'replacement');
+      case 3: return tool('tasks', { updates: [{ id: 1, status: 'completed' }] }, 'finish-one');
+      default: return reply([{ content: 'First item completed, regression still open.' }], 'stop');
+    }
+  };
+  const output = await runSubAgentTask({
+    role: 'explorer', task: 'Inspect fixtures.', initialTasks: tasks, parentSession: session,
+    config, model: 'fixture', systemPrompt: 'Fixture.', tools: ['tasks'], workspaceRoot: dir,
+  });
+  const cards = buildSubagentToolSegmentsFromMessages(output.messages)[0].cards;
+  assert.deepEqual(cards.find(card => card.id === 'claim').resultMeta.newTodos.map(item => item.status),
+    ['in_progress', 'in_progress']);
+  assert.equal(cards.find(card => card.id === 'replacement').resultMeta.ok, false);
+  assert.deepEqual(cards.find(card => card.id === 'finish-one').resultMeta.newTodos.map(item => item.status),
+    ['completed', 'in_progress']);
+  assert.deepEqual(session.todos, [{ content: 'Parent only', status: 'pending' }]);
+  assert.equal(turn, 4);
 });

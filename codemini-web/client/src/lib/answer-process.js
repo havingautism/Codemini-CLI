@@ -61,7 +61,18 @@ export function extractLatestTodoFromPlanSteps(steps = [], fallbackCard = null) 
           if (typeof result === "string") {
             try { result = JSON.parse(result); } catch {}
           }
-          if (result?.ok !== false) todoCard = card;
+          if (result?.ok !== false && card.resultMeta?.ok !== false) {
+            // Use the structured receipt; the model-facing string may be
+            // shortened, and an item update has no full list in its args.
+            if (Array.isArray(card.resultMeta?.newTodos)) todoCard = { ...card, result: card.resultMeta };
+            else {
+              let args = card.arguments;
+              if (typeof args === "string") {
+                try { args = JSON.parse(args); } catch {}
+              }
+              if (!Array.isArray(args?.updates)) todoCard = card;
+            }
+          }
         }
         changed = true;
         return false;
