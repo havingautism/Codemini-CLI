@@ -1378,6 +1378,17 @@ body {
   padding-inline-start: clamp(8px, 1.5vw, 14px);
 }
 
+.codemini-delegation-panel:has(> .codemini-delegation-brief:last-child) {
+  margin-block-end: 2px;
+}
+
+/* A compact task brief, not a second full-size chat message. */
+.codemini-chat-session .codemini-delegation-brief-content .msg-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .codemini-disclosure-tree .codemini-disclosure,
 .codemini-disclosure-tree .msg-process-meta {
   margin-top: 0;

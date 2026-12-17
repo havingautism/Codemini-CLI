@@ -234,10 +234,10 @@ function SubagentTaskDetails({ task }) {
 
   return (
     <details className="codemini-delegation-brief min-w-0">
-      <summary className="cursor-pointer rounded-md px-1 py-1 text-xs text-(--text-muted) hover:bg-(--bg-hover)">
+      <summary className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs leading-5 text-(--text-muted) hover:bg-(--bg-hover) focus-visible:outline-2 focus-visible:outline-(--accent-blue)">
         {t("planStepTask")}
       </summary>
-      <div className="max-h-48 overflow-y-auto break-words px-2 py-1.5 text-[12px] leading-relaxed text-(--text-secondary)">
+      <div className="codemini-delegation-brief-content mt-0.5 max-h-48 overflow-y-auto break-words rounded-md bg-(--bg-subtle) px-2 py-1 text-(--text-secondary)">
         <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
       </div>
     </details>
