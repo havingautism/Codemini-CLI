@@ -1373,6 +1373,8 @@ body {
 }
 
 .codemini-delegation-panel {
+  --delegation-panel-gap: 8px;
+  gap: var(--delegation-panel-gap);
   border-left: 0;
   margin-inline-start: clamp(10px, 2vw, 20px);
   margin-inline-end: 8px;
@@ -1380,7 +1382,35 @@ body {
 }
 
 .codemini-delegation-panel:has(> .codemini-delegation-brief:last-child) {
-  margin-block-end: 2px;
+  margin-block-end: var(--delegation-panel-gap);
+}
+
+.codemini-chat-session .msg-body.codemini-goal-md {
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.codemini-goal-md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.75em 0 0.3em;
+  font-size: 1em;
+  line-height: 1.4;
+}
+
+.codemini-goal-md :is(h1, h2) {
+  font-size: 1.1em;
+}
+
+.codemini-goal-md :is(p, ul, ol) {
+  margin-block: 0.3em;
+}
+
+.codemini-goal-md p {
+  white-space: pre-line;
+}
+
+.codemini-goal-md li {
+  margin-block: 0.15em;
 }
 
 /* A compact task brief, not a second full-size chat message. */

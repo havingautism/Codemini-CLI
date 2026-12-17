@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CircleNotch, Target } from "@/lib/icons";
+import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -240,6 +241,31 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
   );
 }
 
+function GoalDisclosure({ label, children }) {
+  return (
+    <details className="mt-1 min-w-0 text-xs text-(--text-secondary)">
+      <summary className="w-fit cursor-pointer rounded-sm px-1 py-1 font-medium hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent-blue)">
+        {label}
+      </summary>
+      <div className="codemini-goal-detail mt-1 min-w-0 rounded-lg border border-(--border-default) bg-(--bg-subtle) px-3 py-2.5">
+        {children}
+      </div>
+    </details>
+  );
+}
+
+function GoalMarkdown({ children }) {
+  return (
+    <StreamdownRenderer
+      text={children}
+      streaming={false}
+      inlineEmbeds={false}
+      showImages={false}
+      className="codemini-goal-md"
+    />
+  );
+}
+
 export function GoalMessageCard({ goalState, turnActive, onControl, children }) {
   const [pendingAction, setPendingAction] = useState("");
   const [error, setError] = useState("");
@@ -283,20 +309,28 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children }) 
       </div>
       <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">{goalState.objective}</p>
       {children && <div className="mt-2 flex flex-col gap-2">{children}</div>}
-      {(goalState.criteria || goalState.constraints) && (
-        <details className="mt-2 text-xs text-(--text-secondary)">
-          <summary className="w-fit cursor-pointer rounded-sm py-1 font-medium hover:text-(--text-primary)">{t("goalDetailDisclosure")}</summary>
-          <dl className="mt-1 flex flex-col gap-2 leading-5">
-            {goalState.criteria && <div><dt className="font-semibold">{t("goalCriteria")}</dt><dd className="whitespace-pre-wrap break-words">{goalState.criteria}</dd></div>}
-            {goalState.constraints && <div><dt className="font-semibold">{t("goalConstraints")}</dt><dd className="whitespace-pre-wrap break-words">{goalState.constraints}</dd></div>}
-          </dl>
-        </details>
-      )}
-      {goalState.progressMarkdown && (
-        <details className="mt-2 text-xs text-(--text-secondary)">
-          <summary className="w-fit cursor-pointer rounded-sm py-1 font-medium hover:text-(--text-primary)">{t("goalProgressDisclosure")}</summary>
-          <p className="mt-1 whitespace-pre-wrap break-words leading-5">{goalState.progressMarkdown}</p>
-        </details>
+      {(goalState.criteria || goalState.constraints || goalState.progressMarkdown) && (
+        <div className="mt-2 min-w-0">
+          {(goalState.criteria || goalState.constraints) && (
+            <GoalDisclosure label={t("goalDetailDisclosure")}>
+              <dl className="flex min-w-0 flex-col gap-2.5">
+                {[[goalState.criteria, "goalCriteria"], [goalState.constraints, "goalConstraints"]].map(([value, label]) =>
+                  value ? (
+                    <div key={label} className="min-w-0">
+                      <dt className="mb-1 font-semibold text-(--text-primary)">{t(label)}</dt>
+                      <dd className="min-w-0"><GoalMarkdown>{value}</GoalMarkdown></dd>
+                    </div>
+                  ) : null
+                )}
+              </dl>
+            </GoalDisclosure>
+          )}
+          {goalState.progressMarkdown && (
+            <GoalDisclosure label={t("goalProgressDisclosure")}>
+              <GoalMarkdown>{goalState.progressMarkdown}</GoalMarkdown>
+            </GoalDisclosure>
+          )}
+        </div>
       )}
       {reason && status !== "active" && <p className="mt-2 break-words text-xs leading-5 text-(--text-secondary)">{reason}</p>}
       {(iteration > 0 || showControls) && (
