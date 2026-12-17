@@ -10,7 +10,7 @@ import {
   DisclosureRowButton,
 } from "./DisclosureLeading.jsx";
 import { UsageBadge } from "./UsageBadge.jsx";
-import { isCreatePlanCard } from "@/lib/plan-ui-state.js";
+import { isCreatePlanCard, isDelegationCard } from "@/lib/plan-ui-state.js";
 import {
   isHtmlArtifactCard,
   isRequestUserInputCard,
@@ -549,8 +549,10 @@ function ToolGroup({ cards }) {
       !isHtmlArtifactCard(card),
   );
 
+  const delegationOnly = cards.length > 0 && cards.every(isDelegationCard);
+
   return (
-    <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)}>
+    <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)} data-delegation-group={delegationOnly ? "" : undefined}>
       <PlanToolCardGroup cards={planCards} Process={DelegatedWorkProcess} />
       {userInputCards.length > 0 && (
         <div

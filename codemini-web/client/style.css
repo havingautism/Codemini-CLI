@@ -1378,6 +1378,12 @@ body {
   margin-bottom: 0;
 }
 
+/* Match the internal gap of a task group when consecutive dispatches
+   occupy different wrappers. A disclosure tree already has an 8px gap. */
+[data-delegation-group] + [data-delegation-group] {
+  margin-top: 0;
+}
+
 .codemini-disclosure-tree .codemini-disclosure-tree {
   margin-left: 20px;
 }

@@ -382,3 +382,17 @@ test('plans and todos below a thought do not collapse it', () => {
   ]);
   assert.equal(isPinnedThinking(thinking, withTodo), true);
 });
+
+test('failed or in-flight delegated task update does not replace the last saved checklist', () => {
+  const saved = {
+    id: 'saved', name: 'tasks', status: 'done',
+    result: { ok: true, newTodos: [{ content: 'Verified', status: 'completed' }] },
+  };
+  const rejected = { id: 'rejected', name: 'tasks', status: 'done', result: '{"ok":false,"error":"invalid todo"}' };
+  const running = { id: 'running', name: 'tasks', status: 'running' };
+  const result = extractLatestTodoFromPlanSteps([
+    { segments: [{ type: 'tools', cards: [saved, rejected, running] }] },
+  ]);
+  assert.equal(result.todoCard, saved);
+  assert.deepEqual(result.steps[0].segments, []);
+});

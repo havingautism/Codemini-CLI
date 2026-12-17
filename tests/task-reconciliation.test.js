@@ -190,6 +190,11 @@ test('parallel fork reconciliation is attached to its own Web card, not the pare
     }
     if (!body.stream) return Response.json({ choices: [{ message: { content: 'Fixture' } }] });
     if (++turn === 1) return tool('fork_task', { prompt: 'Inspect fixture.', tasks }, 'fork-fixture');
+    if (turn === 2) {
+      const prompt = body.messages.filter(m => m.role === 'user').at(-1)?.content;
+      assert.match(prompt, /Use the tasks tool to sync this branch checklist/);
+      assert.match(prompt, /\[in_progress\] Read the fixture/);
+    }
     if (turn === 2) return tool('tasks', { tasks }, 'fork-todos');
     if (turn === 3) return tool('read', { path: 'sample.txt' }, 'fork-read');
     if (turn === 4) return reply([{ content: 'Inspected the fixture.' }], 'stop');

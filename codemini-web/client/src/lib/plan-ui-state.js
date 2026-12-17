@@ -66,7 +66,7 @@ export function isCreatePlanCard(card) {
   );
 }
 
-function isDelegationCard(card) {
+export function isDelegationCard(card) {
   const name = String(card?.name || "")
     .toLowerCase()
     .replace(/\(.*$/, "");

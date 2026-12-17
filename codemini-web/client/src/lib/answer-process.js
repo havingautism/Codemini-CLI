@@ -54,7 +54,15 @@ export function extractLatestTodoFromPlanSteps(steps = [], fallbackCard = null) 
       }
       const cards = segment.cards.filter((card) => {
         if (!isTodoCard(card)) return true;
-        todoCard = card;
+        // A failed or in-flight full-list replacement is not a checklist
+        // update. Keep the last successful list (or the assigned tasks).
+        if (!card.status || card.status === "done" || card.reconciled) {
+          let result = card.result;
+          if (typeof result === "string") {
+            try { result = JSON.parse(result); } catch {}
+          }
+          if (result?.ok !== false) todoCard = card;
+        }
         changed = true;
         return false;
       });

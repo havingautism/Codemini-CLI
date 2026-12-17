@@ -6901,7 +6901,7 @@ export async function runSubAgentTask({
   };
 }
 
-function buildForkTaskInstruction(task, parentNote = '', tasks = []) {
+function buildForkTaskInstruction(task, parentNote = '', tasks = [], canUpdateTasks = false) {
   const framing = [
     'You are a parallel branch of the main agent. You inherit its full conversation, identity, system prompt, and tools, and you work independently on the task below.',
     'Investigate with the same discipline as the main agent, then stop and return a structured result: findings with file/line evidence, any changes you made, and open questions.',
@@ -6914,9 +6914,13 @@ function buildForkTaskInstruction(task, parentNote = '', tasks = []) {
       ? `Branch task:\n${String(task).trim()}`
       : '',
     Array.isArray(tasks) && tasks.length > 0
-      ? `Assigned checklist:\n${tasks
-          .map((item, index) => `${index + 1}. ${String(item?.content || '').trim()}`)
-          .join('\n')}`
+      ? [
+          'Assigned checklist:',
+          ...tasks.map((item) => `- [${item.status}] ${item.content}`),
+          canUpdateTasks
+            ? 'Use the tasks tool to sync this branch checklist, not the parent’s. Send the full list with the same item titles. Mark an item in_progress when starting it, and completed only after verifying its result. Before returning, sync any changed statuses; leave unfinished or unverified items open. A summary alone does not update the checklist.'
+            : '',
+        ].filter(Boolean).join('\n')
       : '',
   ].filter(Boolean).join('\n\n');
 }
@@ -6985,7 +6989,7 @@ export async function runForkTask({
     .filter(Boolean);
   const branchAlwaysAllow = (Array.isArray(alwaysAllowTools) ? alwaysAllowTools : [])
     .filter((name) => !FORK_FORBIDDEN_TOOLS.includes(String(name || '').trim()));
-  const taskInstruction = buildForkTaskInstruction(task, parentNote, branchSession.todos);
+  const taskInstruction = buildForkTaskInstruction(task, parentNote, branchSession.todos, branchToolNames.includes('tasks'));
   const wrappedOnAgentEvent = (evt) => {
     if (evt?.type === 'assistant:response' && typeof onUsage === 'function') {
       const usage = normalizeModelUsage(evt.usage || evt.assistantMessage?.usage);
