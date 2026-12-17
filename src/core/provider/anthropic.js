@@ -1,5 +1,5 @@
 import { ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS, normalizeMaxOutputTokens } from './output-limit.js';
-import { fetchWithRetry } from './fetch-with-retry.js';
+import { fetchWithRetry, gatewayHttpError } from './fetch-with-retry.js';
 import { resolveAnthropicReasoning } from './reasoning-effort.js';
 import { isCompletionTruncated } from './completion-status.js';
 import { stringifyGatewayJson } from './json-body.js';
@@ -540,7 +540,7 @@ export async function createChatCompletionStream({
 
     if (!response.ok || !response.body) {
       const text = await response.text().catch(() => '');
-      throw new Error(`Anthropic gateway error ${response.status}: ${text || response.statusText}`);
+      throw gatewayHttpError('Anthropic gateway error', response, text);
     }
 
     let text = '';

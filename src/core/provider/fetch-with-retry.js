@@ -33,6 +33,17 @@ function shouldDeferToEnvProxy() {
   ].some((value) => String(value || '').trim());
 }
 
+export function gatewayHttpError(prefix, response, text) {
+  const retryAfter = response.headers?.get('retry-after');
+  const seconds = retryAfter ? Number(retryAfter) : NaN;
+  const delayMs = Number.isFinite(seconds) ? seconds * 1000
+    : retryAfter ? Date.parse(retryAfter) - Date.now() : NaN;
+  return Object.assign(new Error(`${prefix} ${response.status}: ${text || response.statusText}`), {
+    httpStatus: response.status,
+    ...(Number.isFinite(delayMs) ? { retryAfterMs: Math.max(0, delayMs) } : {}),
+  });
+}
+
 export async function fetchWithRetry(url, init, { maxRetries = 2 } = {}) {
   const retries = Number.isFinite(Number(maxRetries)) ? Math.max(0, Math.min(10, Math.floor(Number(maxRetries)))) : 2;
   const dispatcher = init?.dispatcher || (shouldDeferToEnvProxy() ? null : providerDispatcher);

@@ -1,3 +1,4 @@
+import { setTimeout as waitForRetry } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { getAssignedModelProfile, profileReasoningFields, resolveProfileConfig } from './model-profiles.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -47,7 +48,7 @@ import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
 import { modelSupportsVision, omitModelImages } from './model-vision.js';
 import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningOptions, resolveModelTimeoutMs, resolvePlanningOptions } from './model-settings.js';
-import { beginGoalState, buildGoalRoundGuidance, controlGoalState, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
+import { beginGoalState, buildGoalRoundGuidance, controlGoalState, isTransientGoalModelError, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
 import fs from 'node:fs/promises';
@@ -4629,6 +4630,7 @@ async function askModelInSession({
   requestToolApproval,
   persistSession = true,
   goalIteration = false,
+  goalModelRequest = false,
   unattendedCommandReview = scopedRuntimePermissions.getStore()?.unattended === true,
   executionMode,
   alwaysAllowTools,
@@ -6428,6 +6430,7 @@ async function askModelInSession({
     },
   });
   let loopResult;
+  let remainingGoalModelRetries = 2;
   try {
     loopResult = await runAgentLoop({
       systemPrompt: skipSystemPromptInsert ? '' : effectiveSystemPrompt,
@@ -6509,49 +6512,68 @@ async function askModelInSession({
           return result;
         };
 
+        const request = () => createChatCompletionStream({
+          sdkProvider: config.sdk?.provider,
+          baseUrl: config.gateway.base_url,
+          apiKey: config.gateway.api_key,
+          model: selectedModel,
+          maxTokens: config.model?.max_output_tokens,
+          messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
+          tools,
+          ...resolveModelReasoningOptions(config),
+          timeoutMs: resolveModelTimeoutMs(config),
+          maxRetries: goalModelRequest ? 0 : config.gateway.max_retries ?? 2,
+          restrictStreamOptionsFallback: goalModelRequest,
+          onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
+            const { audit, snapshot } = buildPromptRequestAudit(
+              payload,
+              session.promptRequestSnapshot,
+              { requestPurpose: persistSession ? 'main' : initialMessagesOverride ? 'fork' : 'auxiliary' },
+            );
+            session.promptRequestSnapshot = snapshot;
+            if (persistSession) scheduleSessionSave();
+            wrappedAgentEvent({
+              type: 'prompt:request_audit',
+              summary: `${audit.firstChangedSection}: ${audit.changeReason}`,
+              details: audit,
+            });
+          } : undefined,
+          signal,
+          onTextDelta: (delta) => {
+            tracker.noteTextDelta(delta);
+            startAssistantStream();
+            wrappedAgentEvent({ type: 'assistant:delta', text: delta });
+          },
+          onReasoningDelta: (delta) => {
+            tracker.noteReasoningDelta(delta);
+            startAssistantStream();
+            wrappedAgentEvent({ type: 'assistant:reasoning_delta', text: delta });
+          },
+          onToolCallDelta: (toolCall) => {
+            tracker.noteToolCallDelta();
+            startAssistantStream();
+            wrappedAgentEvent({ type: 'assistant:tool_call_delta', toolCall });
+          }
+        });
+
         try {
-          const result = await createChatCompletionStream({
-            sdkProvider: config.sdk?.provider,
-            baseUrl: config.gateway.base_url,
-            apiKey: config.gateway.api_key,
-            model: selectedModel,
-            maxTokens: config.model?.max_output_tokens,
-            messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
-            tools,
-            ...resolveModelReasoningOptions(config),
-            timeoutMs: resolveModelTimeoutMs(config),
-            maxRetries: config.gateway.max_retries ?? 2,
-            onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
-              const { audit, snapshot } = buildPromptRequestAudit(
-                payload,
-                session.promptRequestSnapshot,
-                { requestPurpose: persistSession ? 'main' : initialMessagesOverride ? 'fork' : 'auxiliary' },
-              );
-              session.promptRequestSnapshot = snapshot;
-              if (persistSession) scheduleSessionSave();
-              wrappedAgentEvent({
-                type: 'prompt:request_audit',
-                summary: `${audit.firstChangedSection}: ${audit.changeReason}`,
-                details: audit,
-              });
-            } : undefined,
-            signal,
-            onTextDelta: (delta) => {
-              tracker.noteTextDelta(delta);
-              startAssistantStream();
-              wrappedAgentEvent({ type: 'assistant:delta', text: delta });
-            },
-            onReasoningDelta: (delta) => {
-              tracker.noteReasoningDelta(delta);
-              startAssistantStream();
-              wrappedAgentEvent({ type: 'assistant:reasoning_delta', text: delta });
-            },
-            onToolCallDelta: (toolCall) => {
-              tracker.noteToolCallDelta();
-              startAssistantStream();
-              wrappedAgentEvent({ type: 'assistant:tool_call_delta', toolCall });
+          let result;
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              result = await request();
+              break;
+            } catch (error) {
+              const retryDelayMs = Math.max(250, error?.retryAfterMs || 0);
+              if (signal?.aborted || !goalModelRequest || started
+                  || attempt >= 1 || remainingGoalModelRetries <= 0
+                  || retryDelayMs > 30_000 || !isTransientGoalModelError(error)) throw error;
+              remainingGoalModelRetries -= 1;
+              // No text, reasoning or tool delta has been emitted from this
+              // request. Reuse exact history (including finished tool receipts)
+              // without replaying the Agent loop or changing permission policy.
+              await waitForRetry(retryDelayMs, undefined, { signal });
             }
-          });
+          }
 
           if (!started && !result?.incomplete && (result?.text || result?.toolCalls?.length)) {
             startAssistantStream();
@@ -6560,6 +6582,13 @@ async function askModelInSession({
           return applyTiming(result);
         } catch (error) {
           applyTiming(null);
+          if (goalModelRequest && !signal?.aborted) {
+            throw Object.assign(new Error(error?.message || 'Model request failed', { cause: error }), {
+              goalModelRequestFailure: true,
+              ...(error?.httpStatus ? { httpStatus: error.httpStatus } : {}),
+              ...(error?.code ? { code: error.code } : {}),
+            });
+          }
           throw error;
         }
       }
@@ -6571,6 +6600,10 @@ async function askModelInSession({
     // Only cancellation of the turn itself can create a continuation session.
     if (signal?.aborted) {
       await handleAbortAftermath();
+    } else if (error?.goalModelRequestFailure) {
+      // Keep completed tool receipts available even if the model never returns
+      // another answer. A paused Goal can inspect them without blind replay.
+      await flushScheduledSave();
     } else if (error?.name === 'AbortError') {
       throw Object.assign(new Error(`Model request interrupted: ${error.message}`, { cause: error }), {
         code: 'MODEL_REQUEST_INTERRUPTED',
@@ -9391,6 +9424,7 @@ export async function createChatRuntime({
       reviewRequest: options.goalReviewRequest ?? inputText,
       modelImages: Array.isArray(options?.modelImages) ? options.modelImages : [],
       goalIteration: options.goalIteration === true,
+      goalModelRequest: options.goalModelRequest === true,
       unattendedCommandReview: permissionBinding.unattended,
       session: currentSession,
       config,
@@ -9619,16 +9653,22 @@ export async function createChatRuntime({
               if (event.type === 'tool:result' && event.permissionReason) permissionReason = event.permissionReason;
               onAgentEvent?.(event);
             };
-            const result = await executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, observe, {
-              ...executionOptions,
-              modelText: prompt,
-              goalReviewRequest,
-              modelImages: first ? executionOptions.modelImages : [],
-              attachmentIds: first ? executionOptions.attachmentIds : [],
-              abortSignal: signal,
-              goalIteration: isGoalFollowUp
-            });
-            return { ...result, permissionReason };
+            try {
+              const result = await executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, observe, {
+                ...executionOptions,
+                modelText: prompt,
+                goalReviewRequest,
+                modelImages: first ? executionOptions.modelImages : [],
+                attachmentIds: first ? executionOptions.attachmentIds : [],
+                abortSignal: signal,
+                goalIteration: isGoalFollowUp,
+                goalModelRequest: true
+              });
+              return { ...result, permissionReason };
+            } catch (error) {
+              if (error?.goalModelRequestFailure) error.goalPermissionReason = permissionReason;
+              throw error;
+            }
           }
         }));
       } finally {

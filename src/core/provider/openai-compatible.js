@@ -1,5 +1,5 @@
 import { normalizeMaxOutputTokens } from './output-limit.js';
-import { fetchWithRetry } from './fetch-with-retry.js';
+import { fetchWithRetry, gatewayHttpError } from './fetch-with-retry.js';
 import {
   modelUsesFixedKimiSampling,
   resolveOpenAICompatibleReasoning
@@ -523,6 +523,7 @@ export async function createChatCompletionStream({
   toolChoice,
   payloadExtras,
   onPayloadPrepared,
+  restrictStreamOptionsFallback = false,
   reasoningEffort,
   reasoningParameter,
   maxTokens,
@@ -558,20 +559,30 @@ export async function createChatCompletionStream({
     body: stringifyGatewayJson(bodyPayload),
     signal: controller.signal
   });
-  let response = await fetchWithRetry(url, buildRequest(payload), { maxRetries });
-  if (!response.ok && payload.stream_options) {
-    const errorText = await response.text().catch(() => '');
-    if (/\b(stream_options|include_usage|unsupported|unknown|unrecognized|forbidden)\b/i.test(errorText)) {
-      const fallbackPayload = { ...payload };
-      delete fallbackPayload.stream_options;
-      response = await fetchWithRetry(url, buildRequest(fallbackPayload), { maxRetries });
-    } else {
-      throw new Error(`Gateway error ${response.status}: ${errorText || response.statusText}`);
+  const cleanup = () => {
+    timeoutSignal.removeEventListener('abort', onTimeoutAbort);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  };
+  let response;
+  try {
+    response = await fetchWithRetry(url, buildRequest(payload), { maxRetries });
+    if (!response.ok && payload.stream_options && (!restrictStreamOptionsFallback || [400, 422].includes(response.status))) {
+      const errorText = await response.text().catch(() => '');
+      if (/\b(stream_options|include_usage|unsupported|unknown|unrecognized|forbidden)\b/i.test(errorText)) {
+        const fallbackPayload = { ...payload };
+        delete fallbackPayload.stream_options;
+        response = await fetchWithRetry(url, buildRequest(fallbackPayload), { maxRetries });
+      } else {
+        throw gatewayHttpError('Gateway error', response, errorText);
+      }
     }
-  }
-  if (!response.ok || !response.body) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`Gateway error ${response.status}: ${text || response.statusText}`);
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => '');
+      throw gatewayHttpError('Gateway error', response, text);
+    }
+  } catch (error) {
+    cleanup();
+    throw error;
   }
   let text = '';
   let reasoningContent = '';
@@ -644,8 +655,7 @@ export async function createChatCompletionStream({
     }
     }
   } finally {
-    timeoutSignal.removeEventListener('abort', onTimeoutAbort);
-    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    cleanup();
   }
 
   const result = buildFinalStreamResult(text, toolCallsByIndex, usage, messages, finishReason, streamDone);
