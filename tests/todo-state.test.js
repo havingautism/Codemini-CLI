@@ -125,3 +125,37 @@ test('tasks whole-list replace returns compact counts and accepts parallel in_pr
     await bundle.dispose?.();
   }
 });
+
+test('assigned checklist accepts a full tasks replacement that keeps titles and order, and still accepts updates', async () => {
+  let stored = [
+    { content: 'Read the fixture', status: 'in_progress' },
+    { content: 'Pass regression tests', status: 'pending' },
+  ];
+  const bundle = getBuiltinTools({
+    workspaceRoot: process.cwd(),
+    config: {},
+    assignedChecklist: true,
+    getTodos: () => stored,
+    onTodosUpdate: (todos) => { stored = todos; },
+  });
+  try {
+    const replaced = await bundle.handlers.tasks({
+      tasks: [
+        { content: 'Read the fixture', status: 'completed' },
+        { content: 'Pass regression tests', status: 'in_progress' },
+      ],
+    });
+    assert.equal(replaced.ok, true);
+    assert.deepEqual(stored.map(item => item.status), ['completed', 'in_progress']);
+
+    const updated = await bundle.handlers.tasks({ updates: [{ id: 2, status: 'completed' }] });
+    assert.equal(updated.ok, true);
+    assert.deepEqual(stored.map(item => item.status), ['completed', 'completed']);
+
+    const renamed = await bundle.handlers.tasks({ tasks: [{ content: 'Something else', status: 'pending' }] });
+    assert.equal(renamed.ok, false);
+    assert.deepEqual(stored.map(item => item.content), ['Read the fixture', 'Pass regression tests']);
+  } finally {
+    await bundle.dispose?.();
+  }
+});

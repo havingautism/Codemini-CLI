@@ -1,6 +1,8 @@
 import {
   applyStreamEventToMessage,
   appendUniqueFileChanges,
+  finishThinkingSegments,
+  finishStreamingTextSegments,
   normalizeUsage,
 } from "../../../shared/transcript-segments.js";
 import { stripPlanProgressText } from "../../../shared/plan-progress-text.js";
@@ -17,6 +19,7 @@ const PLAN_NESTED_STREAM_EVENTS = new Set([
   "tool:result",
   "tool:error",
   "tool:blocked",
+  "tasks:reconciled",
   "step:start",
   "step:end",
 ]);
@@ -63,7 +66,7 @@ export function isCreatePlanCard(card) {
   );
 }
 
-function isDelegationCard(card) {
+export function isDelegationCard(card) {
   const name = String(card?.name || "")
     .toLowerCase()
     .replace(/\(.*$/, "");
@@ -674,6 +677,7 @@ export function applyStreamEventToPlanRun(message, event, options = {}) {
   const hasExplicitPlanParent = Boolean(
     event.parentToolCallId && findCreatePlanCard(message, event.parentToolCallId),
   );
+  if (event.parentToolCallId && !hasExplicitPlanParent) return message;
   if (!messageHasActivePlanRun(message) && !hasExplicitPlanParent) return message;
 
   let nestedFileChanges = [];
@@ -773,27 +777,42 @@ export function mergeSubagentStepSegments(streamed = [], authoritative = []) {
   const authList = Array.isArray(authoritative) ? authoritative : [];
   if (!authList.length) return streamedList;
 
-  const streamedProcess = streamedList.filter((segment) => segment?.type !== "tools");
-  const streamedTools = streamedList.find((segment) => segment?.type === "tools");
-  const authTools = authList.find((segment) => segment?.type === "tools");
-  const cardsById = new Map();
-  const hasReconciledTasks = authTools?.cards?.some((card) => card?.reconciled);
-  for (const card of streamedTools?.cards || []) {
-    if (hasReconciledTasks && isTodoToolName(card?.name)) continue;
-    const id = String(card?.id || "").trim();
-    if (id) cardsById.set(id, card);
+  const authCards = authList.flatMap((segment) =>
+    segment?.type === "tools" ? segment.cards || [] : [],
+  );
+  if (!authCards.length) return streamedList.length ? streamedList : authList;
+  const cardsById = new Map(authCards
+    .filter((card) => card?.id)
+    .map((card) => [String(card.id), card]));
+  const hasReconciledTasks = authCards.some((card) => card?.reconciled);
+  const seen = new Set();
+  const tail = new Map();
+  const merged = streamedList.flatMap((segment) => {
+    if (segment?.type !== "tools") return [segment];
+    const cards = [];
+    for (const card of segment.cards || []) {
+      const id = String(card?.id || "");
+      if ((hasReconciledTasks && isTodoToolName(card?.name)) || seen.has(id)) continue;
+      if (id) seen.add(id);
+      const authoritativeCard = cardsById.get(id);
+      const updated = authoritativeCard ? { ...card, ...authoritativeCard } : card;
+      if (id && CREW_SUBAGENT_TAIL_TOOLS.includes(updated.name)) tail.set(id, updated);
+      else cards.push(updated);
+    }
+    return cards.length ? [{ ...segment, cards }] : [];
+  });
+  const missing = [...cardsById.values()].filter((card) => !seen.has(String(card.id)));
+  const rest = orderSubagentToolCards([...missing, ...tail.values()]);
+  if (rest.length) {
+    const lastTools = merged.findLastIndex((segment) => segment.type === "tools");
+    if (lastTools >= 0) {
+      merged[lastTools] = { ...merged[lastTools], cards: [...merged[lastTools].cards, ...rest] };
+    } else {
+      const finalAnswer = merged.findIndex((segment) => segment.type === "handoff" || segment.type === "text");
+      merged.splice(finalAnswer < 0 ? merged.length : finalAnswer, 0, { type: "tools", cards: rest });
+    }
   }
-  for (const card of authTools?.cards || []) {
-    const id = String(card?.id || "").trim();
-    if (id) cardsById.set(id, card);
-  }
-  const merged = [...streamedProcess];
-  if (cardsById.size > 0) {
-    merged.push({ type: "tools", cards: orderSubagentToolCards([...cardsById.values()]) });
-  } else if (streamedTools) {
-    merged.push(streamedTools);
-  }
-  return merged.length ? merged : streamedList.length ? streamedList : authList;
+  return merged;
 }
 
 export function applyPlanEventToMessage(message, event) {
@@ -917,6 +936,9 @@ export function applyPlanEventToMessage(message, event) {
           event.stepSegments.length
         ) {
           segments = mergeSubagentStepSegments(segments, event.stepSegments);
+        }
+        if (type === "plan:step_done") {
+          segments = finishStreamingTextSegments(finishThinkingSegments(segments));
         }
         steps[stepIndex] = {
           ...existing,

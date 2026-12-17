@@ -1033,6 +1033,19 @@ body {
   background: var(--shell-canvas, #f8f8fa);
 }
 
+/* Scale the document so portaled dialogs and menus stay in the same coordinate space. */
+@supports (zoom: 0.9) {
+  html[data-ui-density="compact"] {
+    --codemini-ui-zoom: 0.9;
+    zoom: var(--codemini-ui-zoom);
+  }
+
+  /* Viewport units are still measured before CSS zoom. Keep the composer at the window edge. */
+  html[data-ui-density="compact"] .codemini-app-shell {
+    height: calc(100dvh / var(--codemini-ui-zoom));
+  }
+}
+
 [data-theme="dark"] .codemini-app-shell {
   background: transparent;
 }
@@ -1372,10 +1385,96 @@ body {
   border-left: 1px solid var(--border-default);
 }
 
+.codemini-delegation-panel {
+  --delegation-panel-gap: 10px;
+  --delegation-frame-pad: 10px;
+  gap: var(--delegation-panel-gap);
+  border-left: 0;
+  margin: 2px 12px 10px;
+  padding: 0;
+}
+
+.codemini-delegation-panel .codemini-answer-fold {
+  margin-block: 0;
+}
+
+.codemini-delegation-panel .codemini-answer-fold > .codemini-process-trigger {
+  padding: 4px 10px 4px var(--delegation-frame-pad);
+}
+
+.codemini-delegation-panel .codemini-answer-fold > .process-timeline {
+  margin: 2px 0 0 calc(var(--delegation-frame-pad) + 7px);
+  padding-left: 14px;
+}
+
+.codemini-delegation-frame {
+  min-width: 0;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  padding: 8px var(--delegation-frame-pad);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+
+.codemini-delegation-panel .codemini-step-usage {
+  justify-content: flex-end;
+  padding-right: var(--delegation-frame-pad);
+}
+
+.codemini-delegation-frame .msg-body > :first-child,
+.codemini-delegation-frame .msg-body > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.codemini-delegation-frame .msg-body > :last-child,
+.codemini-delegation-frame .msg-body > :last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.codemini-chat-session .msg-body.codemini-goal-md {
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.codemini-goal-md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.75em 0 0.3em;
+  font-size: 1em;
+  line-height: 1.4;
+}
+
+.codemini-goal-md :is(h1, h2) {
+  font-size: 1.1em;
+}
+
+.codemini-goal-md :is(p, ul, ol) {
+  margin-block: 0.3em;
+}
+
+.codemini-goal-md p {
+  white-space: pre-line;
+}
+
+.codemini-goal-md li {
+  margin-block: 0.15em;
+}
+
+/* A compact task brief, not a second full-size chat message. */
+.codemini-chat-session .codemini-delegation-brief-content .msg-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .codemini-disclosure-tree .codemini-disclosure,
 .codemini-disclosure-tree .msg-process-meta {
   margin-top: 0;
   margin-bottom: 0;
+}
+
+/* Match the internal gap of a task group when consecutive dispatches
+   occupy different wrappers. A disclosure tree already has an 8px gap. */
+[data-delegation-group] + [data-delegation-group] {
+  margin-top: 0;
 }
 
 .codemini-disclosure-tree .codemini-disclosure-tree {
@@ -1438,11 +1537,29 @@ body {
 }
 
 .process-pages button {
-  padding: 4px 6px;
-  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  min-width: 22px;
+  min-height: 22px;
   border-radius: 5px;
   color: inherit;
+  line-height: 1;
   cursor: pointer;
+}
+
+.process-pages button[aria-current="page"] {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.process-pages-count {
+  margin-left: 4px;
+}
+
+.process-pages-gap {
+  padding: 0 2px;
 }
 
 .process-pages button:disabled {

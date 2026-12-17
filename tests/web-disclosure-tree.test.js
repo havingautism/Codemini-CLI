@@ -75,7 +75,13 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
     'collapsed running tool groups use the same inline dots loader',
   );
   assert.match(bubble, /formatToolGroupSummaryLabel/);
-  assert.match(plan, /const fold = !segments\.some\(item => item\.type === "tools"/);
+  assert.match(plan, /<Process segments=\{process\} running=\{/);
+  assert.match(bubble, /<PlanToolCardGroup cards=\{planCards\} Process=\{DelegatedWorkProcess\}/);
+  assert.match(
+    bubble,
+    /function DelegatedWorkProcess[\s\S]*?if \(!running\) return <AnswerProcessFold[\s\S]*?return renderLiveGroups/,
+    'delegated work shares the main live timeline and settled fold',
+  );
   assert.match(
     bubble,
     /codemini-answer-fold codemini-disclosure my-2"\s*,\s*PROCESS_META_CLASS/,
@@ -117,11 +123,20 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
   );
   assert.match(
     plan,
-    /function SubagentTaskDetails[\s\S]*?planStepTask[\s\S]*?codemini-disclosure-scroll mt-1 max-h-48/,
+    /function SubagentTaskDetails[\s\S]*?codemini-delegation-brief[\s\S]*?planStepTask[\s\S]*?codemini-delegation-brief-content[^"]*max-h-48[^"]*overflow-y-auto/,
+  );
+  assert.doesNotMatch(
+    plan,
+    /function SubagentTaskDetails[\s\S]*?<(?:details|summary)[\s\S]*?function SubagentDependencyDetails/,
+    'task details stay open instead of folding',
   );
   assert.match(
     plan,
-    /function StepAnswer[\s\S]*?subagentHandoff[\s\S]*?codemini-disclosure-payload[\s\S]*?function StepBody/,
+    /isDelegationCard \? <SubagentTaskDetails task=\{goal\} \/> : null\}/,
+  );
+  assert.match(
+    plan,
+    /function StepAnswer[\s\S]*?<section[^>]*aria-label=\{t\("subagentHandoff"\)\}>[\s\S]*?<StreamdownRenderer text=\{text\} streaming=\{false\} inlineEmbeds=\{false\} \/>[\s\S]*?function StepBody/,
     'handoffs should render as a static title and payload like task details',
   );
   assert.doesNotMatch(
@@ -129,7 +144,6 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
     /function StepAnswer[\s\S]*?(?:DisclosureRowButton|setOpen|preview)[\s\S]*?function StepBody/,
     'handoffs should not expose preview text or disclosure state',
   );
-  assert.match(plan, /codemini-disclosure-scroll mt-1 max-h-64/);
   assert.match(en, /forkBranch: "Parallel task"/);
   assert.match(zh, /forkBranch: "并行任务"/);
   assert.match(plan, /: isFork\s*\? t\("forkBranch"\)/);

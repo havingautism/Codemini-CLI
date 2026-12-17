@@ -1223,3 +1223,21 @@ test('legacy pipeline checkpoint does not complete steps that never started', ()
   assert.equal(card.planRun.stopReason, 'max_steps');
   assert.deepEqual(card.planRun.steps.map((step) => step.status), ['incomplete', 'pending']);
 });
+
+test('child final snapshots update all live tool groups without flattening or duplicating them', () => {
+  const streamed = [
+    { type: 'tools', cards: [{ id: 'a', name: 'read', startedAt: 'first' }] },
+    { type: 'thinking', text: 'checking' },
+    { type: 'tools', cards: [{ id: 'b', name: 'read' }] },
+    { type: 'handoff', text: 'done' },
+  ];
+  const snapshot = [{ type: 'tools', cards: [
+    { id: 'a', name: 'read', status: 'done' },
+    { id: 'b', name: 'read', status: 'done' },
+  ] }];
+  const merged = mergeSubagentStepSegments(streamed, snapshot);
+  assert.deepEqual(merged.map(segment => segment.type), ['tools', 'thinking', 'tools', 'handoff']);
+  assert.deepEqual(merged.filter(segment => segment.type === 'tools').flatMap(segment => segment.cards)
+    .map(card => [card.id, card.status]), [['a', 'done'], ['b', 'done']]);
+  assert.equal(merged[0].cards[0].startedAt, 'first');
+});

@@ -733,7 +733,7 @@ textarea, input {
 
 .codemini-disclosure button.codemini-process-trigger:is(:hover, :focus-visible, [aria-expanded="true"]),
 .codemini-disclosure .codemini-tool-row:has(> button[aria-expanded]):is(:hover, :focus-within),
-.codemini-disclosure .codemini-tool-row:has(> button[aria-expanded="true"]) {
+.codemini-disclosure .codemini-tool-row:has(> button[data-dock-tab][aria-expanded="true"]) {
   background: var(--bg-hover);
 }
 
@@ -1364,4 +1364,78 @@ textarea, input {
   .codemini-settings [data-slot="dialog-footer"] > span {
     flex-basis: 100%;
   }
+}
+
+.codemini-action-dock { margin-bottom: 0.5rem; min-width: 0; }
+.codemini-action-dock-tabs {
+  display: grid;
+  grid-template-columns: repeat(var(--visible-actions), minmax(0, 1fr)) 36px;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+}
+.codemini-action-dock-tabs > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding-inline: 4px;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+}
+.codemini-action-dock-tabs > button > svg { flex-shrink: 0; }
+.codemini-action-dock-tabs > button:hover { background: var(--bg-hover); }
+.codemini-action-dock-tabs > button[data-dock-tab][aria-expanded="true"] {
+  background: var(--selected-bg);
+  color: var(--text-primary);
+  border-color: var(--border-default);
+}
+.codemini-action-dock-tabs > .codemini-action-dock-toggle {
+  border-inline-start-color: var(--border-default);
+  color: var(--text-primary);
+}
+.dock-tab-label { font-weight: 600; white-space: nowrap; }
+.dock-tab-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.codemini-action-dock-panel {
+  margin-top: 6px;
+  min-width: 0;
+  max-height: min(21rem, 37dvh);
+  overflow: auto;
+}
+/* When both panels are shown, keep the fixed composer and approval actions in reach. */
+.codemini-composer:has(> .codemini-composer-approval) .codemini-action-dock-panel {
+  max-height: min(14rem, 24dvh);
+}
+@media (max-height: 650px) {
+  .codemini-composer-approval > .codemini-question-card {
+    max-height: min(38dvh, 22rem);
+  }
+}
+.codemini-action-dock-panel[data-dock-panel="tasks"]:not([hidden]) {
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  padding: 0.4rem 0.65rem;
+}
+@media (max-width: 420px) {
+  .codemini-action-dock-tabs > button { gap: 3px; }
+  .codemini-action-dock-tabs > button[data-dock-tab] > svg { display: none; }
 }

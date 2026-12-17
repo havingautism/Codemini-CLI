@@ -54,7 +54,26 @@ export function extractLatestTodoFromPlanSteps(steps = [], fallbackCard = null) 
       }
       const cards = segment.cards.filter((card) => {
         if (!isTodoCard(card)) return true;
-        todoCard = card;
+        // A failed or in-flight full-list replacement is not a checklist
+        // update. Keep the last successful list (or the assigned tasks).
+        if (!card.status || card.status === "done" || card.reconciled) {
+          let result = card.result;
+          if (typeof result === "string") {
+            try { result = JSON.parse(result); } catch {}
+          }
+          if (result?.ok !== false && card.resultMeta?.ok !== false) {
+            // Use the structured receipt; the model-facing string may be
+            // shortened, and an item update has no full list in its args.
+            if (Array.isArray(card.resultMeta?.newTodos)) todoCard = { ...card, result: card.resultMeta };
+            else {
+              let args = card.arguments;
+              if (typeof args === "string") {
+                try { args = JSON.parse(args); } catch {}
+              }
+              if (!Array.isArray(args?.updates)) todoCard = card;
+            }
+          }
+        }
         changed = true;
         return false;
       });
@@ -180,6 +199,26 @@ function isUserInputGroup(group) {
   return false;
 }
 
+// Adjacent tool calls are merged for display. An interactive card can arrive
+// later in that same group; make it a boundary, not a reason to stop paging
+// the ordinary calls before or after it.
+export function splitProcessToolGroups(groups, isInteractive) {
+  return groups.flatMap(group => {
+    if (group.type !== "tools" || group.cards.length === 0) return [group];
+    const parts = [];
+    let interactive;
+    for (const card of group.cards) {
+      const next = Boolean(isInteractive(card));
+      if (!parts.length || next !== interactive) {
+        parts.push({ ...group, cards: [] });
+        interactive = next;
+      }
+      parts.at(-1).cards.push(card);
+    }
+    return parts.length > 1 ? parts : [group];
+  });
+}
+
 export const PROCESS_PAGE_SIZE = 20;
 
 export function processRows(groups) {
@@ -199,6 +238,45 @@ export function processPage(total, pageEnd = null) {
     older: start || null,
     newer: end + PROCESS_PAGE_SIZE < total ? end + PROCESS_PAGE_SIZE : null,
   };
+}
+
+// Pages are aligned to the newest rows, so the last page stays full.
+// The final page uses a null end and keeps following new rows.
+export function processPages(total, pageEnd = null) {
+  const safeTotal = Math.max(0, Number(total) || 0);
+  const pageCount = Math.max(1, Math.ceil(safeTotal / PROCESS_PAGE_SIZE));
+  const firstLength = safeTotal - (pageCount - 1) * PROCESS_PAGE_SIZE;
+  const pages = [];
+  for (let index = 0; index < pageCount; index += 1) {
+    const end = index === pageCount - 1 ? safeTotal : firstLength + index * PROCESS_PAGE_SIZE;
+    pages.push({
+      number: index + 1,
+      start: index === 0 ? 0 : end - PROCESS_PAGE_SIZE,
+      end,
+      pageEnd: index === pageCount - 1 ? null : end,
+    });
+  }
+  const viewed = processPage(safeTotal, pageEnd);
+  let index = pages.findIndex((item) => item.start === viewed.start && item.end === viewed.end);
+  if (index < 0) {
+    index = pages.findIndex((item) => viewed.end > item.start && viewed.end <= item.end);
+  }
+  return { page: index >= 0 ? index + 1 : pageCount, pageCount, pages };
+}
+
+export function visibleProcessPageNumbers(page, pageCount) {
+  if (pageCount <= 7) return Array.from({ length: pageCount }, (_, index) => index + 1);
+  const keep = new Set([1, pageCount]);
+  for (let number = page - 1; number <= page + 1; number += 1) {
+    if (number >= 1 && number <= pageCount) keep.add(number);
+  }
+  const sorted = [...keep].sort((left, right) => left - right);
+  const visible = [];
+  sorted.forEach((number, index) => {
+    if (index > 0 && number - sorted[index - 1] > 1) visible.push(null);
+    visible.push(number);
+  });
+  return visible;
 }
 
 /**

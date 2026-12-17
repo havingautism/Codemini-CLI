@@ -128,6 +128,7 @@ export function buildSubagentToolSegmentsFromMessages(messages = []) {
       const card = toolCardsById.get(id);
       if (!card) continue;
       card.result = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content || '');
+      if (msg.tool_result_meta && isTodoToolName(card.name)) card.resultMeta = msg.tool_result_meta;
       if (typeof msg.tool_summary === 'string' && msg.tool_summary.trim()) card.summary = msg.tool_summary.trim();
       if (Number.isFinite(Number(msg.tool_duration_ms))) card.durationMs = Number(msg.tool_duration_ms);
       if (typeof msg.tool_status === 'string' && msg.tool_status.trim()) card.status = msg.tool_status.trim();

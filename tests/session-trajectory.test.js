@@ -875,3 +875,17 @@ test("row preview stays one line and adds ... when source had more lines", () =>
     "You are Codemini....",
   );
 });
+
+test("invisible whitespace between delegated calls does not split their card group", () => {
+  const cards = ["a", "b", "c"].map(id => ({ id, name: "fork_task" }));
+  const render = buildRenderGroups([
+    { type: "tools", cards: cards.slice(0, 1) },
+    { type: "text", text: "\n " },
+    { type: "tools", cards: cards.slice(1, 2) },
+    { type: "thinking", text: "  " },
+    { type: "tools", cards: cards.slice(2) },
+    { type: "text", text: "A visible update" },
+  ]);
+  assert.deepEqual(render.map(group => group.type), ["tools", "text"]);
+  assert.deepEqual(render[0].cards, cards);
+});

@@ -177,14 +177,17 @@ test('Anthropic stream requires positive message completion before tool dispatch
   t.after(() => { globalThis.fetch = originalFetch; });
   const fixtures = [
     { name: 'complete message', blockStop: true, reason: 'tool_use', messageStop: true, executable: true },
-    { name: 'EOF before message_stop', blockStop: true, reason: 'tool_use' },
+    // Gateways that close after message_delta without message_stop still completed the message.
+    { name: 'EOF before message_stop', blockStop: true, reason: 'tool_use', executable: true },
     { name: 'EOF before both message terminal events', blockStop: true },
+    ...['refusal', 'pause_turn', 'end_turn', 'stop_sequence', 'model_context_window_exceeded', 'unknown']
+      .map((reason) => ({ name: `EOF after ${reason} does not authorize a tool call`, blockStop: true, reason })),
     { name: 'message_stop without stop reason', blockStop: true, messageStop: true },
     { name: 'message_stop with empty stop reason', blockStop: true, reason: '', messageStop: true },
     { name: 'message_stop before tool block closes', reason: 'tool_use', messageStop: true },
     { name: 'max_tokens with complete JSON', blockStop: true, reason: 'max_tokens', messageStop: true },
     { name: 'length with complete JSON', blockStop: true, reason: 'length', messageStop: true },
-    { name: 'gateway DONE without message_stop', blockStop: true, reason: 'tool_use', done: true },
+    { name: 'gateway DONE without message_stop', blockStop: true, reason: 'tool_use', done: true, executable: true },
   ];
   for (const fixture of fixtures) {
     await t.test(fixture.name, async () => {
@@ -361,4 +364,56 @@ test('Claude retries a rejected thinking binding without rewriting conversation 
   assert.equal(requests[0].headers['anthropic-beta'], undefined);
   assert.equal(requests[1].headers['anthropic-beta'], 'thinking-binding-controls-2026-08-01');
   assert.equal(requests[1].body.thinking.block_binding.prefix_mismatch_behavior, 'drop_block');
+});
+
+test('Goal stream accepts tool calls without message_stop only with tool_use and whole JSON', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const cases = [
+    { name: 'tool_use without message_stop', reason: 'tool_use', blockStop: true, json: '{"value":"ok"}', interrupted: false },
+    { name: 'unclosed tool block', reason: 'tool_use', blockStop: false, json: '{"value":"ok"}', interrupted: true },
+    { name: 'incomplete JSON', reason: 'tool_use', blockStop: true, json: '{"value":', interrupted: true },
+    { name: 'EOF without stop_reason', blockStop: true, json: '{"value":"ok"}', interrupted: true },
+    { name: 'EOF with non-tool stop reason', reason: 'pause_turn', blockStop: true, json: '{"value":"ok"}', interrupted: true },
+    { name: 'max_tokens', reason: 'max_tokens', blockStop: true, json: '{"value":"ok"}', messageStop: true, interrupted: true },
+  ];
+  for (const c of cases) {
+    await t.test(c.name, async () => {
+      const events = [
+        { type: 'message_start', message: { usage: { input_tokens: 10 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tool-1', name: 'counter', input: {} } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: c.json } },
+      ];
+      if (c.blockStop) events.push({ type: 'content_block_stop', index: 0 });
+      if (c.reason) events.push({ type: 'message_delta', delta: { stop_reason: c.reason } });
+      if (c.messageStop) events.push({ type: 'message_stop' });
+      const body = events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+      globalThis.fetch = async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+      const call = () => createChatCompletionStream({
+        baseUrl: 'https://example.invalid', apiKey: 'test-key', model: 'test-model',
+        messages: [{ role: 'user', content: 'go' }], detectInterruptedStream: true,
+      });
+      if (c.interrupted) await assert.rejects(call, (e) => e.code === 'GOAL_MODEL_STREAM_INTERRUPTED');
+      else assert.equal((await call()).toolCalls[0].argumentsComplete, true);
+    });
+  }
+});
+
+
+test('Goal stream still accepts a text-only end_turn without message_stop', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const events = [
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Finished.' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+  ];
+  const body = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+  globalThis.fetch = async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  const result = await createChatCompletionStream({
+    baseUrl: 'https://example.invalid', apiKey: 'test-key', model: 'test-model',
+    messages: [{ role: 'user', content: 'go' }], detectInterruptedStream: true,
+  });
+  assert.equal(result.text, 'Finished.');
+  assert.deepEqual(result.toolCalls, []);
 });

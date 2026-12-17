@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CircleNotch, Target } from "@/lib/icons";
+import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -29,6 +31,7 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
   const [roundMode, setRoundMode] = useState("default");
   const [customRounds, setCustomRounds] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [autoContinue, setAutoContinue] = useState(false);
   const [error, setError] = useState("");
   const fieldRef = useRef(null);
   const acceptedRef = useRef(false);
@@ -37,6 +40,7 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
   const constraintsId = useId();
   const roundModeId = useId();
   const customRoundsId = useId();
+  const autoContinueId = useId();
   const descriptionId = useId();
   const seededRef = useRef(false);
   const objective = draft.objective.trim();
@@ -77,6 +81,7 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
         criteria: includeDetails ? draft.criteria.trim() : "",
         constraints: includeDetails ? draft.constraints.trim() : "",
         roundLimit,
+        autoContinue,
       }, () => {
         acceptedRef.current = true;
         seededRef.current = false;
@@ -85,6 +90,7 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
         setDraft(EMPTY_GOAL);
         setRoundMode("default");
         setCustomRounds("");
+        setAutoContinue(false);
       });
     } catch (err) {
       if (!acceptedRef.current) setError(err?.message || t("actionFailed"));
@@ -204,6 +210,14 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
             {!validRounds && (
               <p id={customRoundsId + "-error"} role="alert" className="mt-2 text-xs text-(--accent-red)">{t("goalInvalidRounds")}</p>
             )}
+            <div className="mt-4 flex items-start gap-2.5">
+              <Checkbox id={autoContinueId} className="mt-0.5 focus-visible:ring-2 focus-visible:ring-primary/50" checked={autoContinue} disabled={submitting}
+                aria-describedby={autoContinueId + "-hint"} onCheckedChange={(checked) => setAutoContinue(checked === true)} />
+              <div>
+                <label className="cursor-pointer text-sm font-medium text-(--text-primary)" htmlFor={autoContinueId}>{t("goalAutoContinue")}</label>
+                <p id={autoContinueId + "-hint"} className="mt-0.5 text-xs leading-5 text-(--text-secondary)">{t("goalAutoContinueHint")}</p>
+              </div>
+            </div>
             {error && <p role="alert" className="mt-4 rounded-xl bg-(--accent-red-bg) px-3 py-2 text-sm text-(--accent-red)">{error}</p>}
           </div>
           <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end border-(--separator) px-5 py-4 sm:px-7">
@@ -227,20 +241,51 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
   );
 }
 
-export function GoalMessageCard({ goalState, turnActive, onControl, children }) {
+function GoalDisclosure({ label, children }) {
+  return (
+    <details className="mt-1 min-w-0 text-xs text-(--text-secondary)">
+      <summary className="w-fit cursor-pointer rounded-sm px-1 py-1 font-medium hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent-blue)">
+        {label}
+      </summary>
+      <div className="codemini-goal-detail mt-1 min-w-0 rounded-lg border border-(--border-default) bg-(--bg-subtle) px-3 py-2.5">
+        {children}
+      </div>
+    </details>
+  );
+}
+
+function GoalMarkdown({ children }) {
+  return (
+    <StreamdownRenderer
+      text={children}
+      streaming={false}
+      inlineEmbeds={false}
+      showImages={false}
+      className="codemini-goal-md"
+    />
+  );
+}
+
+export function GoalMessageCard({ goalState, turnActive, onControl, children, docked = false }) {
   const [pendingAction, setPendingAction] = useState("");
   const [error, setError] = useState("");
+  const [resumeChoice, setResumeChoice] = useState(null);
+  const [requestedResume, setRequestedResume] = useState(null);
+  const resumeChoiceId = useId();
   const { status, iteration, iterationLimit, reason, id } = goalState;
   const roundLabel = t(iterationLimit === null ? "goalRoundUnlimited" : "goalRound")
     .replace("{current}", iteration).replace("{limit}", iterationLimit);
   const canResume = status === "paused" || status === "exhausted";
   const showControls = id && (status === "active" || canResume);
+  const selectedAutoContinue = resumeChoice?.state === goalState ? resumeChoice.checked : goalState.autoContinue === true;
+  const resuming = pendingAction === "resume" || (canResume && requestedResume === goalState && turnActive);
 
   async function control(action) {
     setPendingAction(action);
     setError("");
     try {
-      await onControl(action, id);
+      const result = await onControl(action, id, action === "resume" ? { autoContinue: selectedAutoContinue } : undefined);
+      if (action === "resume" && result?.accepted) setRequestedResume(goalState);
     } catch (err) {
       setError(err?.message || t("actionFailed"));
     } finally {
@@ -249,7 +294,7 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children }) 
   }
 
   return (
-    <article aria-label={t("goalCardTitle")} className="w-[29rem] max-w-full rounded-2xl border border-(--border-default) bg-(--bg-primary) px-4 py-3 text-(--text-primary)">
+    <article aria-label={t("goalCardTitle")} className={cn(docked ? "w-full" : "w-[29rem]", "max-w-full rounded-2xl border border-(--border-default) bg-(--bg-primary) px-4 py-3 text-(--text-primary)")}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold">
           <Target size={14} />{t("goalCardTitle")}
@@ -258,38 +303,55 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children }) 
           "text-xs font-medium",
           status === "active" ? "text-(--accent-blue)" : "text-(--text-secondary)",
         )}>
-          {t(STATUS[status] || "goalStatusStarting")}
+          {t(resuming ? "goalResuming" : goalState.recovering ? "goalRecovering"
+            : goalState.checking ? "goalChecking" : STATUS[status] || "goalStatusStarting")}
         </span>
       </div>
       <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">{goalState.objective}</p>
       {children && <div className="mt-2 flex flex-col gap-2">{children}</div>}
-      {(goalState.criteria || goalState.constraints) && (
-        <details className="mt-2 text-xs text-(--text-secondary)">
-          <summary className="w-fit cursor-pointer rounded-sm py-1 font-medium hover:text-(--text-primary)">{t("goalDetailDisclosure")}</summary>
-          <dl className="mt-1 flex flex-col gap-2 leading-5">
-            {goalState.criteria && <div><dt className="font-semibold">{t("goalCriteria")}</dt><dd className="whitespace-pre-wrap break-words">{goalState.criteria}</dd></div>}
-            {goalState.constraints && <div><dt className="font-semibold">{t("goalConstraints")}</dt><dd className="whitespace-pre-wrap break-words">{goalState.constraints}</dd></div>}
-          </dl>
-        </details>
-      )}
-      {goalState.progressMarkdown && (
-        <details className="mt-2 text-xs text-(--text-secondary)">
-          <summary className="w-fit cursor-pointer rounded-sm py-1 font-medium hover:text-(--text-primary)">{t("goalProgressDisclosure")}</summary>
-          <p className="mt-1 whitespace-pre-wrap break-words leading-5">{goalState.progressMarkdown}</p>
-        </details>
+      {(goalState.criteria || goalState.constraints || goalState.progressMarkdown) && (
+        <div className="mt-2 min-w-0">
+          {(goalState.criteria || goalState.constraints) && (
+            <GoalDisclosure label={t("goalDetailDisclosure")}>
+              <dl className="flex min-w-0 flex-col gap-2.5">
+                {[[goalState.criteria, "goalCriteria"], [goalState.constraints, "goalConstraints"]].map(([value, label]) =>
+                  value ? (
+                    <div key={label} className="min-w-0">
+                      <dt className="mb-1 font-semibold text-(--text-primary)">{t(label)}</dt>
+                      <dd className="min-w-0"><GoalMarkdown>{value}</GoalMarkdown></dd>
+                    </div>
+                  ) : null
+                )}
+              </dl>
+            </GoalDisclosure>
+          )}
+          {goalState.progressMarkdown && (
+            <GoalDisclosure label={t("goalProgressDisclosure")}>
+              <GoalMarkdown>{goalState.progressMarkdown}</GoalMarkdown>
+            </GoalDisclosure>
+          )}
+        </div>
       )}
       {reason && status !== "active" && <p className="mt-2 break-words text-xs leading-5 text-(--text-secondary)">{reason}</p>}
       {(iteration > 0 || showControls) && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-default) pt-2">
-          <span className="text-xs tabular-nums text-(--text-secondary)">
-            {iteration > 0 ? roundLabel : ""}
-          </span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-(--text-secondary)">
+            {iteration > 0 && <span className="tabular-nums">{roundLabel}</span>}
+            {canResume ? (
+              <div className="flex items-center gap-1.5">
+                <Checkbox id={resumeChoiceId} className="size-3.5 focus-visible:ring-2 focus-visible:ring-primary/50"
+                  checked={selectedAutoContinue} disabled={Boolean(pendingAction) || turnActive}
+                  onCheckedChange={(checked) => setResumeChoice({ state: goalState, checked: checked === true })} />
+                <label className="cursor-pointer" htmlFor={resumeChoiceId}>{t("goalAutoContinue")}</label>
+              </div>
+            ) : goalState.autoContinue ? <span>{t("goalAutoContinue")}</span> : null}
+          </div>
           {showControls && (
             <div className="flex items-center gap-1">
               {canResume && <Button type="button" variant="tab" size="sm" disabled={Boolean(pendingAction)} onClick={() => void control("clear")}>{t("goalClear")}</Button>}
               <Button type="button" variant="outline" size="sm" disabled={Boolean(pendingAction) || (canResume && turnActive)}
                 onClick={() => void control(canResume ? "resume" : "pause")}>
-                {t(canResume ? "goalResume" : "goalPause")}
+                {t(canResume ? resuming ? "goalResuming" : "goalResume" : "goalPause")}
               </Button>
             </div>
           )}

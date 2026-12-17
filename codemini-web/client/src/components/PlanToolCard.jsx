@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Avatar, Style } from "@dicebear/core";
 import bottts from "@dicebear/styles/bottts.json" with { type: "json" };
 import {
@@ -9,15 +9,14 @@ import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import {
   DisclosureRowButton,
 } from "@/components/DisclosureLeading.jsx";
-import { ToolCard } from "@/components/ToolCard.jsx";
-import { TodoCard } from "@/components/TodoList.jsx";
+import { TodoCard, TodoList } from "@/components/TodoList.jsx";
 import { UsageBadge } from "@/components/UsageBadge.jsx";
-import { ModelIdentityBadge } from "@/components/ModelIdentityBadge.jsx";
 import { extractLatestTodoFromPlanSteps } from "@/lib/answer-process.js";
 import { getTodoToolItems, parseMaybeJson } from "@/lib/tool-card-display.js";
 import { cn } from "@/lib/utils";
 import {
   planCardPresentation,
+  isCompletedStatus,
   planPhaseTitle,
   shouldExpandPlanStep,
   stripDelegationTaskPrefix,
@@ -118,76 +117,6 @@ function splitStepSegments(segments = []) {
   return { process, answers };
 }
 
-function StepProcessFold({ segments }) {
-  const [expanded, setExpanded] = useState(false);
-  const thoughtCount = segments.filter(
-    (item) => item.type === "thinking",
-  ).length;
-  const fold = !segments.some(item => item.type === "tools" && item.cards?.length);
-  const label = t("processed");
-  const details = t("processedDetails")
-    .replace("{{thoughts}}", thoughtCount)
-    .replace("{{tools}}", "0");
-
-  if (!segments.length) return null;
-
-  return (
-    <div className="codemini-disclosure my-0.5">
-      {fold && <DisclosureRowButton
-        className="codemini-process-trigger"
-        open={expanded}
-        onClick={() => setExpanded((value) => !value)}
-        icon={<span className="inline-block size-1.5 rounded-full bg-(--accent-green)" />}
-      >
-        <span>{label}</span>
-        {details ? (
-          <>
-            <span className="codemini-disclosure-sep" aria-hidden="true" />
-            <span className="min-w-0 truncate opacity-70">{details}</span>
-          </>
-        ) : null}
-      </DisclosureRowButton>}
-      {!fold || expanded ? (
-        <div className={fold ? "codemini-disclosure-tree" : "flex flex-col gap-1"}>
-          {segments.map((item, index) => {
-            if (item.type === "thinking") {
-              const thought = (
-                <div className="codemini-disclosure-body text-[12px] italic leading-5 text-(--text-secondary)">
-                  <StreamdownRenderer
-                    text={item.text}
-                    streaming={item.isStreaming}
-                    inlineEmbeds={false}
-                  />
-                </div>
-              );
-              return fold ? <div key={`th-${index}`}>{thought}</div> : (
-                <details key={`th-${index}`} className="text-xs text-(--text-muted)">
-                  <summary>{t("thinking")}</summary>
-                  {thought}
-                </details>
-              );
-            }
-            if (item.type === "tools") {
-              return (
-                <div key={`tools-${index}`} className="flex flex-col gap-1">
-                  {(item.cards || []).map((card) => (
-                    <ToolCard
-                      key={card.id || `${card.name}-${index}`}
-                      card={card}
-                      embedded
-                    />
-                  ))}
-                </div>
-              );
-            }
-            return null;
-          })}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 function StepAnswer({ segment }) {
   const isHandoff = segment?.type === "handoff";
   const text = String(segment?.text || "").trim();
@@ -206,22 +135,30 @@ function StepAnswer({ segment }) {
   }
 
   return (
-    <div className="codemini-disclosure">
-      <div className="px-3 py-1.5 text-[13px] leading-6 text-(--text-process)">
-        {t("subagentHandoff")}
+    <section className="min-w-0 break-words text-[13px] leading-relaxed text-(--text-secondary)" aria-label={t("subagentHandoff")}>
+      <div className="mb-1 text-xs text-(--text-muted)">{t("subagentHandoff")}</div>
+      <div className="codemini-delegation-frame">
+        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
       </div>
-      <div className="codemini-disclosure-payload codemini-disclosure-scroll mt-1 max-h-64 px-3 py-2 text-[12px] leading-relaxed text-(--text-secondary)">
-        <StreamdownRenderer
-          text={text}
-          streaming={false}
-          inlineEmbeds={false}
-        />
-      </div>
+    </section>
+  );
+}
+
+function StepUsage({ step }) {
+  if (!step?.usage && !step?.model) return null;
+  return (
+    <div className="codemini-step-usage flex items-center justify-end">
+      <UsageBadge
+        usage={step.usage}
+        sdkProvider={step.sdkProvider}
+        model={step.model}
+        compact
+      />
     </div>
   );
 }
 
-function StepBody({ step }) {
+function StepBody({ step, Process }) {
   const segments = Array.isArray(step?.segments) ? step.segments : [];
   const { process, answers } = splitStepSegments(segments);
   const hasContent =
@@ -247,23 +184,14 @@ function StepBody({ step }) {
             "—"
           )}
         </div>
-        {step?.usage ? (
-          <div className="flex items-center justify-end gap-1">
-            <ModelIdentityBadge
-              sdkProvider={step.sdkProvider}
-              model={step.model}
-              showOnlyWhenDifferent
-            />
-            <UsageBadge usage={step.usage} />
-          </div>
-        ) : null}
+        <StepUsage step={step} />
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-1.5">
-      {process.length > 0 && <StepProcessFold segments={process} />}
+      {process.length > 0 && Process && <Process segments={process} running={!isCompletedStatus(step?.status)} />}
       {answers.map((segment, index) => (
         <StepAnswer key={`ans-${index}`} segment={segment} />
       ))}
@@ -272,16 +200,7 @@ function StepBody({ step }) {
           {step.summary}
         </div>
       )}
-      {step?.usage ? (
-        <div className="flex items-center justify-end gap-1">
-          <ModelIdentityBadge
-            sdkProvider={step.sdkProvider}
-            model={step.model}
-            showOnlyWhenDifferent
-          />
-          <UsageBadge usage={step.usage} />
-        </div>
-      ) : null}
+      <StepUsage step={step} />
     </div>
   );
 }
@@ -299,7 +218,7 @@ function CrewWorkerMeta({ args, workers }) {
         ? t("crewSurveyHint")
         : t("crewWorkerHint");
   return (
-    <div className="mb-1 px-1 text-[11px] leading-snug text-(--text-muted)">
+    <div className="text-[11px] leading-snug text-(--text-muted)">
       {hint}
       {paths ? ` · ${paths}` : ""}
     </div>
@@ -311,18 +230,14 @@ function SubagentTaskDetails({ task }) {
   if (!text) return null;
 
   return (
-    <div className="codemini-disclosure">
-      <div className="px-3 py-1.5 text-[13px] leading-6 text-(--text-process)">
+    <section className="codemini-delegation-brief min-w-0" aria-label={t("planStepTask")}>
+      <div className="text-xs leading-5 text-(--text-muted)">
         {t("planStepTask")}
       </div>
-      <div className="codemini-disclosure-payload codemini-disclosure-scroll mt-1 max-h-48 px-3 py-2 text-[12px] leading-relaxed text-(--text-secondary)">
-        <StreamdownRenderer
-          text={text}
-          streaming={false}
-          inlineEmbeds={false}
-        />
+      <div className="codemini-delegation-brief-content codemini-delegation-frame mt-1 max-h-48 overflow-y-auto break-words text-(--text-secondary)">
+        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} className="codemini-goal-md" />
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -343,7 +258,7 @@ function SubagentDependencyDetails({ step, dependsOn = [] }) {
         : t("subagentDependencyReceived");
 
   return (
-    <div className="mb-1 flex min-h-8 items-center gap-2 px-1 text-[12px]">
+    <div className="flex min-h-8 items-center gap-2 text-[12px]">
       <span
         className={cn(
           "size-1.5 shrink-0 rounded-full",
@@ -360,7 +275,7 @@ function SubagentDependencyDetails({ step, dependsOn = [] }) {
   );
 }
 
-function SubagentStepRow({ step, index }) {
+function SubagentStepRow({ step, index, Process }) {
   const status = String(step?.status || "pending").toLowerCase();
   const [expanded, setExpanded] = useState(shouldExpandPlanStep(step));
   const open = status === "running" ? true : expanded;
@@ -415,14 +330,14 @@ function SubagentStepRow({ step, index }) {
       </DisclosureRowButton>
       {open ? (
         <div className="codemini-disclosure-tree">
-          <StepBody step={step} />
+          <StepBody step={step} Process={Process} />
         </div>
       ) : null}
     </div>
   );
 }
 
-export function PlanToolCard({ card }) {
+export function PlanToolCard({ card, Process }) {
   const { state } = useApp();
   const crewWorkers = Array.isArray(state.runtimeState?.crewWorkers)
     ? state.runtimeState.crewWorkers
@@ -491,12 +406,14 @@ export function PlanToolCard({ card }) {
   const singleTask = steps.length <= 1;
   const [open, setOpen] = useState(!isDelegationCard && running);
   const expanded = open;
+  const panelId = useId();
 
   return (
     <div className="codemini-task-row codemini-disclosure msg-process-meta relative w-full" data-task-status={phase}>
       <DisclosureRowButton
         className="codemini-task-trigger"
         open={expanded}
+        aria-controls={expanded ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
         icon={
           running && phase !== "waiting" ? (
@@ -522,7 +439,7 @@ export function PlanToolCard({ card }) {
           <UserCircle size={15} aria-hidden="true" className="shrink-0 text-(--text-secondary)" />
         ) : null}
         <span className="shrink-0">{title}</span>
-        {taskSummary && !expanded ? (
+        {taskSummary ? (
           <>
             <span className="codemini-disclosure-sep" aria-hidden="true" />
             <span
@@ -550,13 +467,17 @@ export function PlanToolCard({ card }) {
       </DisclosureRowButton>
 
       {expanded ? (
-        <div className="codemini-disclosure-tree">
+        <div id={panelId} className={cn("codemini-disclosure-tree min-w-0", isDelegationCard && "codemini-delegation-panel")}>
           {isDelegationCard ? <SubagentTaskDetails task={goal} /> : null}
           {isSubagent ? (
             <CrewWorkerMeta args={args} workers={crewWorkers} />
           ) : null}
-          {todoCard && !suppressCrewTodos ? (
-            <TodoCard todos={todoItems} persistKey={todoCard.id || ""} active={running} />
+          {todoItems.length > 0 && !suppressCrewTodos ? (
+            <section className="min-w-0" aria-label={t("tasksTitle")}>
+              {todoItems.length <= 5
+                ? <TodoList todos={todoItems} active={running} />
+                : <TodoCard todos={todoItems} persistKey={`${card?.id}-delegated-tasks`} active={running} />}
+            </section>
           ) : null}
           {isSubagent ? (
             <SubagentDependencyDetails
@@ -568,7 +489,7 @@ export function PlanToolCard({ card }) {
           ) : null}
           {steps.length > 0 ? (
             singleTask ? (
-              <StepBody step={primary} />
+              <StepBody step={primary} Process={Process} />
             ) : (
               <div className="flex flex-col gap-1">
                 {steps.map((step, index) => (
@@ -576,6 +497,7 @@ export function PlanToolCard({ card }) {
                     key={`${step.toolCallId || step.index || index}-${step.role || "step"}`}
                     step={step}
                     index={index}
+                    Process={Process}
                   />
                 ))}
               </div>
@@ -596,13 +518,13 @@ export function PlanToolCard({ card }) {
   );
 }
 
-export function PlanToolCardGroup({ cards = [] }) {
+export function PlanToolCardGroup({ cards = [], Process }) {
   const items = Array.isArray(cards) ? cards.filter(Boolean) : [];
   if (!items.length) return null;
   return (
     <div className="flex flex-col gap-2">
       {items.map((card) => (
-        <PlanToolCard key={card.id || card.name} card={card} />
+        <PlanToolCard key={card.id || card.name} card={card} Process={Process} />
       ))}
     </div>
   );

@@ -1,5 +1,5 @@
 import { ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS, normalizeMaxOutputTokens } from './output-limit.js';
-import { fetchWithRetry } from './fetch-with-retry.js';
+import { fetchWithRetry, gatewayHttpError } from './fetch-with-retry.js';
 import { resolveAnthropicReasoning } from './reasoning-effort.js';
 import { isCompletionTruncated } from './completion-status.js';
 import { stringifyGatewayJson } from './json-body.js';
@@ -418,10 +418,32 @@ function emptyToolCall(index) {
   };
 }
 
+function isCompleteJsonObjectInput(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return true;
+  try {
+    const parsed = JSON.parse(text);
+    return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+// Some gateways close the stream after message_delta without message_stop.
+// For tool calls, only tool_use can stand in for the missing message_stop.
+function anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped) {
+  if (!finishReason.trim() || isCompletionTruncated(finishReason)) return false;
+  if (messageStopped || toolCallsByIndex.size === 0) return true;
+  if (finishReason.trim() !== 'tool_use') return false;
+  return Array.from(toolCallsByIndex.values())
+    .every((tc) => tc.closed === true && isCompleteJsonObjectInput(tc.arguments || '{}'));
+}
+
 function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, blocksByIndex, finishReason = '', messageStopped = false) {
   // A closed block alone is not authority to execute tools: EOF can precede
-  // message completion. Gateways must also provide the Anthropic terminal events.
-  const messageComplete = messageStopped && Boolean(finishReason.trim()) && !isCompletionTruncated(finishReason);
+  // message completion. Without message_stop, require explicit tool_use
+  // and closed tool blocks with complete JSON input.
+  const messageComplete = anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped);
   const toolCalls = Array.from(toolCallsByIndex.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([, tc], i) => ({
@@ -456,7 +478,7 @@ function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, blocksB
         assistantMessage: buildAssistantMessage({})
       };
     }
-    throw new Error('Anthropic gateway stream returned empty assistant response');
+    throw new Error('Anthropic gateway stream returned empty assistant response', { cause: { code: 'MODEL_EMPTY_STREAM' } });
   }
 
   return {
@@ -505,6 +527,7 @@ export async function createChatCompletionStream({
   toolChoice,
   reasoningEffort,
   onPayloadPrepared,
+  detectInterruptedStream = false,
   onTextDelta,
   onReasoningDelta,
   onToolCallDelta,
@@ -540,7 +563,7 @@ export async function createChatCompletionStream({
 
     if (!response.ok || !response.body) {
       const text = await response.text().catch(() => '');
-      throw new Error(`Anthropic gateway error ${response.status}: ${text || response.statusText}`);
+      throw gatewayHttpError('Anthropic gateway error', response, text);
     }
 
     let text = '';
@@ -656,6 +679,10 @@ export async function createChatCompletionStream({
       }
     }
 
+    if (detectInterruptedStream && (!anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped)
+        || /^(length|max_tokens)$/i.test(finishReason))) {
+      throw Object.assign(new Error('Model stream ended before completion'), { code: 'GOAL_MODEL_STREAM_INTERRUPTED' });
+    }
     return buildFinalStreamResult(text, toolCallsByIndex, usage, messages, blocksByIndex, finishReason, messageStopped);
   } finally {
     timeoutSignal.removeEventListener('abort', onTimeoutAbort);

@@ -12,6 +12,7 @@ import {
   formatDurationMs,
   formatTokensPerSecond,
 } from "../../../../src/core/usage-timing.js";
+import { cn } from "@/lib/utils";
 import { getLocale, t } from "../../i18n/index.js";
 
 function formatUsageNumber(value) {
@@ -223,7 +224,7 @@ export function UsageBadge({ usage, sdkProvider, model, compact = false, classNa
     return (
       <Popover>
         <PopoverTrigger asChild>
-          <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1 text-[11px] text-(--text-muted) hover:text-(--text-primary)">
+          <button type="button" className={cn("inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md pl-1 pr-0 text-[11px] text-(--text-muted) hover:text-(--text-primary)", className)}>
             {logo && <img src={logo} alt="" className="size-[13px]" />}
             {tokens ? `${formatUsageNumber(tokens.total)} ${t("usageTokens")}` : t("modelPanelTitle")}
             {tokens?.cacheHitRate != null && (
@@ -242,7 +243,7 @@ export function UsageBadge({ usage, sdkProvider, model, compact = false, classNa
     <Tooltip>
       <TooltipTrigger asChild>
         <span
-          className={`inline-flex h-8 max-w-full items-center truncate rounded-md px-1.5 text-[11px] text-(--text-muted) ${className}`.trim()}
+          className={cn("inline-flex h-8 max-w-full items-center truncate rounded-md px-1.5 text-[11px] text-(--text-muted)", className)}
         >
           {summary.label}
         </span>

@@ -10,7 +10,7 @@ import {
   DisclosureRowButton,
 } from "./DisclosureLeading.jsx";
 import { UsageBadge } from "./UsageBadge.jsx";
-import { isCreatePlanCard } from "@/lib/plan-ui-state.js";
+import { isCreatePlanCard, isDelegationCard } from "@/lib/plan-ui-state.js";
 import {
   isHtmlArtifactCard,
   isRequestUserInputCard,
@@ -32,7 +32,10 @@ import {
   layoutAnswerProcessWithPlans,
   PROCESS_PAGE_SIZE,
   processPage,
+  processPages,
   processRows,
+  visibleProcessPageNumbers,
+  splitProcessToolGroups,
 } from "@/lib/answer-process.js";
 import {
   shouldShowCrewModeFileChanges,
@@ -128,6 +131,8 @@ import {
   Moon,
   Notebook,
   Play,
+  SkipBack,
+  SkipForward,
   XCircle,
 } from "@/lib/icons";
 
@@ -549,9 +554,11 @@ function ToolGroup({ cards }) {
       !isHtmlArtifactCard(card),
   );
 
+  const delegationOnly = cards.length > 0 && cards.every(isDelegationCard);
+
   return (
-    <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)}>
-      <PlanToolCardGroup cards={planCards} />
+    <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)} data-delegation-group={delegationOnly ? "" : undefined}>
+      <PlanToolCardGroup cards={planCards} Process={DelegatedWorkProcess} />
       {userInputCards.length > 0 && (
         <div
           className={cn("flex flex-col gap-2", planCards.length > 0 && "mt-4")}
@@ -836,7 +843,7 @@ function ProcessGroup({ group }) {
 
   return (
     <div className={cn("codemini-disclosure my-2", PROCESS_META_CLASS)}>
-      <PlanToolCardGroup cards={planCards} />
+      <PlanToolCardGroup cards={planCards} Process={DelegatedWorkProcess} />
       {userInputCards.length > 0 && (
         <div
           className={cn("flex flex-col gap-2", planCards.length > 0 && "mt-4")}
@@ -869,7 +876,9 @@ function ProcessGroup({ group }) {
               </>
             ) : null}
           </DisclosureRowButton>
-          {expanded && (
+          {expanded && (toolCount + thoughtCount > PROCESS_PAGE_SIZE ? (
+            <ProcessTimeline groups={nestedGroups} />
+          ) : (
             <div className="codemini-disclosure-tree">
               {nestedGroups.map((item, index) => {
                 if (item.type === "thinking") {
@@ -881,7 +890,7 @@ function ProcessGroup({ group }) {
                 return null;
               })}
             </div>
-          )}
+          ))}
         </>
       )}
     </div>
@@ -2237,25 +2246,49 @@ function renderGroupItem(group, i, pin = null) {
   return null;
 }
 
+function fillProcessText(key, values) {
+  return Object.entries(values).reduce(
+    (text, [name, value]) => text.replaceAll(`{{${name}}}`, String(value)),
+    t(key),
+  );
+}
+
 function ProcessTimeline({ groups, pin }) {
   const [pageEnd, setPageEnd] = useState(null);
   const rows = useMemo(() => processRows(groups), [groups]);
-  const { start, end, older, newer } = processPage(rows.length, pageEnd);
+  const { start, end } = processPage(rows.length, pageEnd);
+  const pages = processPages(rows.length, pageEnd);
+  const numbers = visibleProcessPageNumbers(pages.page, pages.pageCount);
+  const onFirst = pages.page === 1;
+  const onLast = pages.page === pages.pageCount;
   return (
     <div className="codemini-disclosure-tree process-timeline">
       {rows.slice(start, end).map((group, i) => renderGroupItem(group, start + i, pin))}
       {rows.length > PROCESS_PAGE_SIZE && (
         <nav className="process-pages" aria-label={t("processed")}>
-          <button type="button" disabled={!older} onClick={() => setPageEnd(older)}>
-            ‹ {t("processOlder")}
+          <button type="button" disabled={onFirst}
+            aria-label={t("processFirst")} title={t("processFirst")}
+            onClick={() => setPageEnd(pages.pages[0].pageEnd)}>
+            <SkipBack size={14} aria-hidden="true" />
           </button>
-          <span aria-live="polite">{start + 1}–{end} / {rows.length}</span>
-          <button type="button" disabled={end === rows.length} onClick={() => setPageEnd(newer)}>
-            {t("processNewer")} ›
+          {numbers.map((number, index) => number == null ? (
+            <span key={`gap-${index}`} className="process-pages-gap" aria-hidden="true">…</span>
+          ) : (
+            <button key={number} type="button"
+              aria-current={number === pages.page ? "page" : undefined}
+              aria-label={fillProcessText("processPage", { page: number })}
+              onClick={() => setPageEnd(pages.pages[number - 1].pageEnd)}>
+              {number}
+            </button>
+          ))}
+          <button type="button" disabled={onLast}
+            aria-label={t("processLatest")} title={t("processLatest")}
+            onClick={() => setPageEnd(null)}>
+            <SkipForward size={14} aria-hidden="true" />
           </button>
-          <button type="button" disabled={end === rows.length} onClick={() => setPageEnd(null)}>
-            {t("processLatest")}
-          </button>
+          <span className="process-pages-count" aria-live="polite">
+            {fillProcessText("processCount", { start: start + 1, end, total: rows.length })}
+          </span>
         </nav>
       )}
     </div>
@@ -2264,6 +2297,9 @@ function ProcessTimeline({ groups, pin }) {
 
 // Keep prose and interactive cards in place while a reply is streaming.
 function renderLiveGroups(groups, pin) {
+  const isInteractive = card => isTodoCard(card) || isCreatePlanCard(card)
+    || isRequestUserInputCard(card) || isHtmlArtifactCard(card);
+  const parts = splitProcessToolGroups(groups, isInteractive);
   const items = [];
   let pending = [];
   let count = 0;
@@ -2277,10 +2313,8 @@ function renderLiveGroups(groups, pin) {
     pending = [];
     count = 0;
   }
-  groups.forEach((group, i) => {
-    if (group.type === "thinking" || (group.type === "tools" && group.cards.every(
-      card => !isTodoCard(card) && !isCreatePlanCard(card) && !isRequestUserInputCard(card) && !isHtmlArtifactCard(card),
-    ))) {
+  parts.forEach((group, i) => {
+    if (group.type === "thinking" || (group.type === "tools" && group.cards.every(card => !isInteractive(card)))) {
       pending.push(group);
       count += group.type === "tools" ? group.cards.length : 1;
     } else {
@@ -2288,7 +2322,7 @@ function renderLiveGroups(groups, pin) {
       items.push(renderGroupItem(group, i, pin));
     }
   });
-  flush(groups.length);
+  flush(parts.length);
   return items;
 }
 
@@ -2321,11 +2355,19 @@ function AnswerProcessFold({ groups, durationMs }) {
   );
 }
 
+function DelegatedWorkProcess({ segments, running }) {
+  const groups = useMemo(() => buildRenderGroups(segments), [segments]);
+  if (!groups.length) return null;
+  if (!running) return <AnswerProcessFold groups={groups} />;
+  return renderLiveGroups(groups, findLatestPinnedProcess(groups));
+}
+
 export const MessageBubble = memo(function MessageBubble({
   message,
   retrievedMemories = [],
   onRetry,
   dockTodo = false,
+  dockGoal = false,
   turnActive = false,
   retryAllowed = false,
 }) {
@@ -2651,6 +2693,8 @@ export const MessageBubble = memo(function MessageBubble({
     </>
   ) : null;
 
+  if (dockGoal && goalState && !hasUserContext) return null;
+
   return (
     <div
       data-message-id={message.id}
@@ -2664,7 +2708,7 @@ export const MessageBubble = memo(function MessageBubble({
     >
       {role === "you" ? (
         <div className={cn("flex max-w-[85%] flex-col items-end", goalState ? "w-[29rem]" : "w-fit")}>
-          {goalState ? (
+          {goalState && !dockGoal ? (
             <GoalMessageCard goalState={goalState} turnActive={turnActive} onControl={actions.controlGoal}>
               {userContext}
             </GoalMessageCard>

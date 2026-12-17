@@ -1,5 +1,5 @@
 import { normalizeMaxOutputTokens } from './output-limit.js';
-import { fetchWithRetry } from './fetch-with-retry.js';
+import { fetchWithRetry, gatewayHttpError } from './fetch-with-retry.js';
 import {
   modelUsesFixedKimiSampling,
   resolveOpenAICompatibleReasoning
@@ -348,10 +348,30 @@ function isSuccessfulToolCompletion(finishReason) {
   return ['tool_calls', 'stop', 'function_call'].includes(normalizeFinishReason(finishReason));
 }
 
+// Some compatible gateways close the stream after finish_reason without sending
+// [DONE]. A successful finish_reason plus complete JSON arguments is enough.
+function isCompleteJsonObjectArguments(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return true;
+  try {
+    const parsed = JSON.parse(text);
+    return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+function toolArgumentsComplete(toolCallsByIndex, finishReason, streamDone) {
+  if (!isSuccessfulToolCompletion(finishReason)) return false;
+  if (streamDone) return true;
+  return Array.from(toolCallsByIndex.values())
+    .every((tc) => isCompleteJsonObjectArguments(tc.arguments || '{}'));
+}
+
 function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, finishReason = '', streamDone = false) {
-  // Choice completion and transport completion are both required. Neither EOF
-  // after finish_reason nor a gateway's bare [DONE] proves a complete tool call.
-  const argumentsComplete = streamDone && isSuccessfulToolCompletion(finishReason);
+  // A successful finish_reason is required. Without [DONE], complete JSON
+  // arguments are also required; a bare [DONE] alone proves nothing.
+  const argumentsComplete = toolArgumentsComplete(toolCallsByIndex, finishReason, streamDone);
   const toolCalls = Array.from(toolCallsByIndex.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([, tc], i) => ({
@@ -373,7 +393,7 @@ function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, finishR
         finishReason: finishReason || ''
       };
     }
-    throw new Error('Gateway stream returned empty assistant response');
+    throw new Error('Gateway stream returned empty assistant response', { cause: { code: 'MODEL_EMPTY_STREAM' } });
   }
 
   return {
@@ -523,6 +543,8 @@ export async function createChatCompletionStream({
   toolChoice,
   payloadExtras,
   onPayloadPrepared,
+  detectInterruptedStream = false,
+  restrictStreamOptionsFallback = false,
   reasoningEffort,
   reasoningParameter,
   maxTokens,
@@ -558,20 +580,30 @@ export async function createChatCompletionStream({
     body: stringifyGatewayJson(bodyPayload),
     signal: controller.signal
   });
-  let response = await fetchWithRetry(url, buildRequest(payload), { maxRetries });
-  if (!response.ok && payload.stream_options) {
-    const errorText = await response.text().catch(() => '');
-    if (/\b(stream_options|include_usage|unsupported|unknown|unrecognized|forbidden)\b/i.test(errorText)) {
-      const fallbackPayload = { ...payload };
-      delete fallbackPayload.stream_options;
-      response = await fetchWithRetry(url, buildRequest(fallbackPayload), { maxRetries });
-    } else {
-      throw new Error(`Gateway error ${response.status}: ${errorText || response.statusText}`);
+  const cleanup = () => {
+    timeoutSignal.removeEventListener('abort', onTimeoutAbort);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  };
+  let response;
+  try {
+    response = await fetchWithRetry(url, buildRequest(payload), { maxRetries });
+    if (!response.ok && payload.stream_options && (!restrictStreamOptionsFallback || [400, 422].includes(response.status))) {
+      const errorText = await response.text().catch(() => '');
+      if (/\b(stream_options|include_usage|unsupported|unknown|unrecognized|forbidden)\b/i.test(errorText)) {
+        const fallbackPayload = { ...payload };
+        delete fallbackPayload.stream_options;
+        response = await fetchWithRetry(url, buildRequest(fallbackPayload), { maxRetries });
+      } else {
+        throw gatewayHttpError('Gateway error', response, errorText);
+      }
     }
-  }
-  if (!response.ok || !response.body) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`Gateway error ${response.status}: ${text || response.statusText}`);
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => '');
+      throw gatewayHttpError('Gateway error', response, text);
+    }
+  } catch (error) {
+    cleanup();
+    throw error;
   }
   let text = '';
   let reasoningContent = '';
@@ -644,10 +676,14 @@ export async function createChatCompletionStream({
     }
     }
   } finally {
-    timeoutSignal.removeEventListener('abort', onTimeoutAbort);
-    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    cleanup();
   }
 
+  if (detectInterruptedStream && (!finishReason || (toolCallsByIndex.size > 0
+      && !toolArgumentsComplete(toolCallsByIndex, finishReason, streamDone))
+      || /^(length|max_tokens)$/i.test(finishReason))) {
+    throw Object.assign(new Error('Model stream ended before completion'), { code: 'GOAL_MODEL_STREAM_INTERRUPTED' });
+  }
   const result = buildFinalStreamResult(text, toolCallsByIndex, usage, messages, finishReason, streamDone);
   return {
     ...result,

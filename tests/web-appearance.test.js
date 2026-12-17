@@ -33,23 +33,24 @@ test('palette body, secondary text and links remain readable on both reading sur
 test('new installations default to neutral sans; invalid choices normalize independently', () => {
   assert.deepEqual(readAppearance(storageOf()), DEFAULT_APPEARANCE);
   assert.deepEqual(normalizeAppearance({mode:'dark', style:'invalid', palette:'warm', font:'serif'}), {
-    mode:'dark', palette:'warm', font:'serif', reduceStreamingMotion:false,
+    mode:'dark', palette:'warm', font:'serif', density:'standard', reduceStreamingMotion:false,
   });
   assert.deepEqual(normalizeAppearance(null), DEFAULT_APPEARANCE);
   assert.equal(normalizeAppearance({ reduceStreamingMotion: 'true' }).reduceStreamingMotion, false);
+  assert.equal(normalizeAppearance({ density: 'invalid' }).density, 'standard');
 });
 
 test('every palette can be combined with every reading font, without a style setting', () => {
   for (const palette of APPEARANCE_PALETTES) {
     for (const font of ['sans', 'serif', 'system']) {
-      assert.deepEqual(normalizeAppearance({mode:'light', style:'conversation', palette:palette.id, font}), {mode:'light', palette:palette.id, font, reduceStreamingMotion:false});
+      assert.deepEqual(normalizeAppearance({mode:'light', style:'conversation', palette:palette.id, font}), {mode:'light', palette:palette.id, font, density:'standard', reduceStreamingMotion:false});
     }
   }
 });
 
 test('legacy mode and palette survive reload and corrupted appearance JSON', () => {
   const storage = storageOf({[APPEARANCE_KEY]:'broken', 'codemini-theme':'dark', 'codemini-theme-palette':'catppuccin'});
-  assert.deepEqual(readAppearance(storage), {mode:'dark', palette:'catppuccin', font:'sans', reduceStreamingMotion:false});
+  assert.deepEqual(readAppearance(storage), {mode:'dark', palette:'catppuccin', font:'sans', density:'standard', reduceStreamingMotion:false});
 });
 
 test('saved choices restore; sidebar mode and system changes preserve fonts and colors', t => {
@@ -64,11 +65,11 @@ test('saved choices restore; sidebar mode and system changes preserve fonts and 
   const streamingMotionChanges = [];
   const unsubscribe = subscribeToStreamingMotion(() => streamingMotionChanges.push(getReduceStreamingMotion()));
   t.after(unsubscribe);
-  const selected = {mode:'auto', font:'serif', palette:'tokyonight', reduceStreamingMotion:true};
+  const selected = {mode:'auto', font:'serif', palette:'tokyonight', density:'compact', reduceStreamingMotion:true};
   applyAppearance(selected);
   assert.deepEqual(readAppearance(), selected);
   const cleanup = initializeAppearance();
-  assert.deepEqual(document.documentElement.dataset, {theme:'light', palette:'tokyonight', chatFont:'serif'});
+  assert.deepEqual(document.documentElement.dataset, {theme:'light', palette:'tokyonight', chatFont:'serif', uiDensity:'compact'});
   assert.equal(colors.get('--palette-canvas'), getAppearancePalette('tokyonight','light').canvas);
   media.matches = true;
   listeners.get('media')();
@@ -79,13 +80,15 @@ test('saved choices restore; sidebar mode and system changes preserve fonts and 
   assert.equal(document.documentElement.dataset.theme, 'light');
   assert.equal(document.documentElement.dataset.palette, 'tokyonight');
   assert.equal(document.documentElement.dataset.chatFont, 'serif');
+  assert.equal(document.documentElement.dataset.uiDensity, 'compact');
   localStorage.setItem(APPEARANCE_KEY, JSON.stringify({...selected,font:'system'}));
   listeners.get('storage')({key:APPEARANCE_KEY});
   assert.equal(document.documentElement.dataset.chatFont,'system');
   assert.deepEqual(streamingMotionChanges, [true]);
-  localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ ...selected, reduceStreamingMotion: false }));
+  localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ ...selected, density: 'standard', reduceStreamingMotion: false }));
   listeners.get('storage')({ key: APPEARANCE_KEY });
   assert.deepEqual(streamingMotionChanges, [true, false]);
+  assert.equal(document.documentElement.dataset.uiDensity, 'standard');
   cleanup();
   assert.equal(listeners.size,0);
 });

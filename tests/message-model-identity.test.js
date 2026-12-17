@@ -112,7 +112,7 @@ test('model identity hover uses the same tooltip chrome as token usage', async (
   assert.match(usage, /rounded-full bg-\(--bg-primary\)/);
 });
 
-test('delegated usage only shows model identity when it differs from the main model', async () => {
+test('delegated usage uses the same compact badge as the main reply', async () => {
   const badge = await fs.readFile(
     'codemini-web/client/src/components/ModelIdentityBadge.jsx',
     'utf8',
@@ -122,5 +122,9 @@ test('delegated usage only shows model identity when it differs from the main mo
     'utf8',
   );
   assert.match(badge, /showOnlyWhenDifferent && !panel\.showReplyModel/);
-  assert.match(planCard, /<ModelIdentityBadge[\s\S]*?showOnlyWhenDifferent[\s\S]*?<UsageBadge usage=\{step\.usage\}/);
+  assert.match(
+    planCard,
+    /function StepUsage[\s\S]*?<UsageBadge[\s\S]*?usage=\{step\.usage\}[\s\S]*?model=\{step\.model\}[\s\S]*?compact/,
+  );
+  assert.doesNotMatch(planCard, /<ModelIdentityBadge/);
 });

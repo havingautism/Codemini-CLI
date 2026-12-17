@@ -145,6 +145,8 @@ import {
   Search as SearchIcon,
   Settings as SettingsIcon,
   ShieldAlert,
+  SkipBack as SkipBackIcon,
+  SkipForward as SkipForwardIcon,
   SquareTerminal,
   Sun as SunIcon,
   Terminal as TerminalIcon,
@@ -303,6 +305,8 @@ export const Question = wrap(IconHelpCircle, IconHelpCircleFilled);
 export const Recycle = wrap(IconRecycle);
 export const ShieldWarning = wrap(ShieldAlert);
 export const SidebarSimple = wrap(PanelLeft, IconLayoutSidebarFilled);
+export const SkipBack = wrap(SkipBackIcon);
+export const SkipForward = wrap(SkipForwardIcon);
 export const SlidersHorizontal = wrap(IconAdjustmentsHorizontal);
 export const Sparkle = wrap(IconSparkle, IconSparklesFilled);
 export const Star = wrap(IconStar, IconStarFilled);

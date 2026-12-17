@@ -1,3 +1,4 @@
+import { setTimeout as waitForRetry } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { getAssignedModelProfile, profileReasoningFields, resolveProfileConfig } from './model-profiles.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -47,7 +48,7 @@ import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
 import { modelSupportsVision, omitModelImages } from './model-vision.js';
 import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningOptions, resolveModelTimeoutMs, resolvePlanningOptions } from './model-settings.js';
-import { beginGoalState, buildGoalRoundGuidance, controlGoalState, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
+import { beginGoalState, buildGoalRoundGuidance, controlGoalState, isTransientGoalModelError, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
 import fs from 'node:fs/promises';
@@ -170,7 +171,7 @@ import {
 } from './memory-session-review.js';
 import { normalizePlanState } from './plan-state.js';
 import { normalizeSpecState } from './spec-state.js';
-import { normalizeTodos } from './todo-state.js';
+import { describeAssignedTodos, normalizeTodos } from './todo-state.js';
 import { applyTaskReconciliation, buildTaskReconciliation } from './task-reconciliation.js';
 import {
   attachTimingToUsage,
@@ -739,11 +740,20 @@ export function getSubAgentPersonaPrompt(name = 'Alex') {
   ].join('\n');
 }
 
+function formatDelegatedChecklistSummary(todos) {
+  const items = normalizeTodos(todos);
+  if (!items.length) return '';
+  const done = items.filter((item) => item.status === 'completed').length;
+  return `Branch checklist: ${done}/${items.length} marked complete.`
+    + (done < items.length ? ' Remaining items are still open; a branch return does not complete them.' : '');
+}
+
 export function compactSubAgentResultForParent({
   text = '',
   summary = '',
   handoffPath = '',
   artifactPaths = [],
+  checklist = [],
   dirty,
   workerId = '',
   reviewOf = '',
@@ -790,6 +800,7 @@ export function compactSubAgentResultForParent({
   return [
     'Subagent finished. Use this conclusion; read the handoff file only if you need details.',
     String(summary || '').trim() ? `Summary: ${String(summary).trim()}` : '',
+    formatDelegatedChecklistSummary(checklist),
     clipped || '(empty)',
     id ? `Worker id: ${id}. Call back with resume: "${id}". Do not use a call id or handoff folder. Omit paths to keep the stored scope, or pass new disjoint paths.` : '',
     reviewLine,
@@ -807,6 +818,7 @@ export function compactForkResultForParent({
   summary = '',
   status = 'done',
   fileChanges = [],
+  checklist = [],
   maxChars = FORK_RESULT_MAX_CHARS,
 } = {}) {
   const body = String(text || '').trim();
@@ -821,6 +833,7 @@ export function compactForkResultForParent({
   return [
     `Fork branch "${name}" finished with status ${status}. Use this conclusion; branch tool details stay in the branch.`,
     String(summary || '').trim() ? `Summary: ${String(summary).trim()}` : '',
+    formatDelegatedChecklistSummary(checklist),
     clipped || '(empty)',
     changedPaths.length
       ? `Changed files:\n${changedPaths.map((path) => `- ${path}`).join('\n')}`
@@ -4617,6 +4630,8 @@ async function askModelInSession({
   requestToolApproval,
   persistSession = true,
   goalIteration = false,
+  goalModelRequest = false,
+  goalAutoContinue = false,
   unattendedCommandReview = scopedRuntimePermissions.getStore()?.unattended === true,
   executionMode,
   alwaysAllowTools,
@@ -4644,6 +4659,7 @@ async function askModelInSession({
   skipExecutionModeInsert = false,
   skipSystemPromptInsert = false,
   toolDefinitionsOverride = null,
+  assignedChecklist = false,
   forbiddenTools = [],
   crewState = null,
   crewWorkersInFlight = null,
@@ -4995,6 +5011,7 @@ async function askModelInSession({
       ? onCancelWorker
       : undefined,
     ...(notifyCrewWorkerWake ? { onCrewWorkerWake: notifyCrewWorkerWake } : {}),
+    assignedChecklist,
     getTodos: () => normalizeTodos(session.todos),
     onTodosUpdate: (todos) => {
       todosTouched = true;
@@ -5755,6 +5772,7 @@ async function askModelInSession({
                 : compactSubAgentResultForParent({
                 text: output.text,
                 summary,
+                checklist: output.checklist,
                 handoffPath: savedHandoff?.path,
                 artifactPaths: output.artifactPaths,
                 ...(crewDirty === undefined ? {} : { dirty: crewDirty }),
@@ -5912,6 +5930,7 @@ async function askModelInSession({
                 text: output.text,
                 summary,
                 status: stopFields.stopReason ? `${terminalStatus} (${stopFields.stopReason})` : terminalStatus,
+                checklist: output.checklist,
                 fileChanges,
               }),
             };
@@ -6412,6 +6431,7 @@ async function askModelInSession({
     },
   });
   let loopResult;
+  let remainingGoalModelRetries = 2;
   try {
     loopResult = await runAgentLoop({
       systemPrompt: skipSystemPromptInsert ? '' : effectiveSystemPrompt,
@@ -6493,49 +6513,69 @@ async function askModelInSession({
           return result;
         };
 
+        const request = () => createChatCompletionStream({
+          sdkProvider: config.sdk?.provider,
+          baseUrl: config.gateway.base_url,
+          apiKey: config.gateway.api_key,
+          model: selectedModel,
+          maxTokens: config.model?.max_output_tokens,
+          messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
+          tools,
+          ...resolveModelReasoningOptions(config),
+          timeoutMs: resolveModelTimeoutMs(config),
+          maxRetries: goalModelRequest ? 0 : config.gateway.max_retries ?? 2,
+          restrictStreamOptionsFallback: goalModelRequest,
+          detectInterruptedStream: goalAutoContinue,
+          onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
+            const { audit, snapshot } = buildPromptRequestAudit(
+              payload,
+              session.promptRequestSnapshot,
+              { requestPurpose: persistSession ? 'main' : initialMessagesOverride ? 'fork' : 'auxiliary' },
+            );
+            session.promptRequestSnapshot = snapshot;
+            if (persistSession) scheduleSessionSave();
+            wrappedAgentEvent({
+              type: 'prompt:request_audit',
+              summary: `${audit.firstChangedSection}: ${audit.changeReason}`,
+              details: audit,
+            });
+          } : undefined,
+          signal,
+          onTextDelta: (delta) => {
+            tracker.noteTextDelta(delta);
+            startAssistantStream();
+            wrappedAgentEvent({ type: 'assistant:delta', text: delta });
+          },
+          onReasoningDelta: (delta) => {
+            tracker.noteReasoningDelta(delta);
+            startAssistantStream();
+            wrappedAgentEvent({ type: 'assistant:reasoning_delta', text: delta });
+          },
+          onToolCallDelta: (toolCall) => {
+            tracker.noteToolCallDelta();
+            startAssistantStream();
+            wrappedAgentEvent({ type: 'assistant:tool_call_delta', toolCall });
+          }
+        });
+
         try {
-          const result = await createChatCompletionStream({
-            sdkProvider: config.sdk?.provider,
-            baseUrl: config.gateway.base_url,
-            apiKey: config.gateway.api_key,
-            model: selectedModel,
-            maxTokens: config.model?.max_output_tokens,
-            messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
-            tools,
-            ...resolveModelReasoningOptions(config),
-            timeoutMs: resolveModelTimeoutMs(config),
-            maxRetries: config.gateway.max_retries ?? 2,
-            onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
-              const { audit, snapshot } = buildPromptRequestAudit(
-                payload,
-                session.promptRequestSnapshot,
-                { requestPurpose: persistSession ? 'main' : initialMessagesOverride ? 'fork' : 'auxiliary' },
-              );
-              session.promptRequestSnapshot = snapshot;
-              if (persistSession) scheduleSessionSave();
-              wrappedAgentEvent({
-                type: 'prompt:request_audit',
-                summary: `${audit.firstChangedSection}: ${audit.changeReason}`,
-                details: audit,
-              });
-            } : undefined,
-            signal,
-            onTextDelta: (delta) => {
-              tracker.noteTextDelta(delta);
-              startAssistantStream();
-              wrappedAgentEvent({ type: 'assistant:delta', text: delta });
-            },
-            onReasoningDelta: (delta) => {
-              tracker.noteReasoningDelta(delta);
-              startAssistantStream();
-              wrappedAgentEvent({ type: 'assistant:reasoning_delta', text: delta });
-            },
-            onToolCallDelta: (toolCall) => {
-              tracker.noteToolCallDelta();
-              startAssistantStream();
-              wrappedAgentEvent({ type: 'assistant:tool_call_delta', toolCall });
+          let result;
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              result = await request();
+              break;
+            } catch (error) {
+              const retryDelayMs = Math.max(250, error?.retryAfterMs || 0);
+              if (signal?.aborted || !goalModelRequest || started
+                  || attempt >= 1 || remainingGoalModelRetries <= 0
+                  || retryDelayMs > 30_000 || !isTransientGoalModelError(error)) throw error;
+              remainingGoalModelRetries -= 1;
+              // No text, reasoning or tool delta has been emitted from this
+              // request. Reuse exact history (including finished tool receipts)
+              // without replaying the Agent loop or changing permission policy.
+              await waitForRetry(retryDelayMs, undefined, { signal });
             }
-          });
+          }
 
           if (!started && !result?.incomplete && (result?.text || result?.toolCalls?.length)) {
             startAssistantStream();
@@ -6544,6 +6584,14 @@ async function askModelInSession({
           return applyTiming(result);
         } catch (error) {
           applyTiming(null);
+          if (goalModelRequest && !signal?.aborted) {
+            throw Object.assign(new Error(error?.message || 'Model request failed', { cause: error }), {
+              goalModelRequestFailure: true,
+              ...(error?.httpStatus ? { httpStatus: error.httpStatus } : {}),
+              ...(Number.isFinite(error?.retryAfterMs) ? { retryAfterMs: error.retryAfterMs } : {}),
+              ...(error?.code ? { code: error.code } : {}),
+            });
+          }
           throw error;
         }
       }
@@ -6555,6 +6603,38 @@ async function askModelInSession({
     // Only cancellation of the turn itself can create a continuation session.
     if (signal?.aborted) {
       await handleAbortAftermath();
+    } else if (error?.goalModelRequestFailure) {
+      // Keep completed tool receipts available even if the model never returns
+      // another answer. A paused Goal can inspect them without blind replay.
+      if (goalAutoContinue && activeAssistantIndex >= 0) {
+        const partial = session.messages[activeAssistantIndex];
+        // Keep only readable body text from the interrupted draft in model
+        // history. Never send provisional tool calls or half-formed reasoning.
+        if (partial?.content?.trim()) {
+          const { content, at, model, sdk_provider, usage } = partial;
+          session.messages[activeAssistantIndex] = { role: 'assistant', content, at, model, sdk_provider, usage };
+          wrappedAgentEvent({ type: 'assistant:response', text: content, toolCalls: [], interrupted: true });
+        } else {
+          session.messages.splice(activeAssistantIndex, 1);
+          activeAssistantIndex = -1;
+          onAgentEvent?.({ type: 'assistant:response', text: '', toolCalls: [], interrupted: true });
+        }
+      }
+      await flushScheduledSave();
+      if (goalAutoContinue && persistSession) {
+        // Include current-turn receipts even when the next turn would normally
+        // read a previously cached compacted context.
+        const from = acceptedCompaction?.nextIndex ?? sessionLenBeforeLoop;
+        const view = acceptedCompaction?.view ?? compacted;
+        if (view) {
+          const prior = view.filter(item => item.compact_source_index == null || item.compact_source_index < from);
+          for (let index = from; index < session.messages.length; index += 1) {
+            prior.push({ ...session.messages[index], compact_source_index: index });
+          }
+          onCompactedUpdate?.(prior, acceptedCompaction?.meta);
+        }
+        await saveSession(session);
+      }
     } else if (error?.name === 'AbortError') {
       throw Object.assign(new Error(`Model request interrupted: ${error.message}`, { cause: error }), {
         code: 'MODEL_REQUEST_INTERRUPTED',
@@ -6776,12 +6856,7 @@ export async function runSubAgentTask({
     planFileSection,
     verificationPacket,
     focusedTaskNote,
-    assignedTasks.length
-      ? [
-          'Assigned tasks (use the tasks tool to keep this checklist current):',
-          ...assignedTasks.map((item) => `- [${item.status}] ${item.content}`),
-        ].join('\n')
-      : '',
+    describeAssignedTodos(assignedTasks, roleAllowedTools.includes('tasks')),
     'Task:',
     task
   ]
@@ -6871,6 +6946,7 @@ export async function runSubAgentTask({
     onAgentEvent: wrappedOnAgentEvent,
     requestToolApproval,
     persistSession: false,
+    assignedChecklist: assignedTasks.length > 0,
     executionMode: 'normal',
     // The daily-mode block ("answer without changing state") contradicts a
     // worker's role; the subagent prompt already states its contract.
@@ -6895,13 +6971,14 @@ export async function runSubAgentTask({
     ...(subResult.aborted ? { aborted: true } : {}),
     blockedCount,
     toolErrorCount,
+    ...(assignedTasks.length ? { checklist: subSession.todos } : {}),
     hasErrorLine,
     artifactPaths: artifactPaths.slice(0, SUB_AGENT_HANDOFF_MAX_ITEMS),
     messages: Array.isArray(subSession.messages) ? structuredClone(subSession.messages) : []
   };
 }
 
-function buildForkTaskInstruction(task, parentNote = '', tasks = []) {
+function buildForkTaskInstruction(task, parentNote = '', tasks = [], canUpdateTasks = false) {
   const framing = [
     'You are a parallel branch of the main agent. You inherit its full conversation, identity, system prompt, and tools, and you work independently on the task below.',
     'Investigate with the same discipline as the main agent, then stop and return a structured result: findings with file/line evidence, any changes you made, and open questions.',
@@ -6913,11 +6990,7 @@ function buildForkTaskInstruction(task, parentNote = '', tasks = []) {
     String(task || '').trim()
       ? `Branch task:\n${String(task).trim()}`
       : '',
-    Array.isArray(tasks) && tasks.length > 0
-      ? `Assigned checklist:\n${tasks
-          .map((item, index) => `${index + 1}. ${String(item?.content || '').trim()}`)
-          .join('\n')}`
-      : '',
+    describeAssignedTodos(tasks, canUpdateTasks, { itemUpdates: false }),
   ].filter(Boolean).join('\n\n');
 }
 
@@ -6985,7 +7058,7 @@ export async function runForkTask({
     .filter(Boolean);
   const branchAlwaysAllow = (Array.isArray(alwaysAllowTools) ? alwaysAllowTools : [])
     .filter((name) => !FORK_FORBIDDEN_TOOLS.includes(String(name || '').trim()));
-  const taskInstruction = buildForkTaskInstruction(task, parentNote, branchSession.todos);
+  const taskInstruction = buildForkTaskInstruction(task, parentNote, branchSession.todos, branchToolNames.includes('tasks'));
   const wrappedOnAgentEvent = (evt) => {
     if (evt?.type === 'assistant:response' && typeof onUsage === 'function') {
       const usage = normalizeModelUsage(evt.usage || evt.assistantMessage?.usage);
@@ -7030,6 +7103,7 @@ export async function runForkTask({
     skipExecutionModeInsert: true,
     skipSystemPromptInsert: true,
     toolDefinitionsOverride: toolDefinitions,
+    assignedChecklist: branchSession.todos.length > 0,
     forbiddenTools: FORK_FORBIDDEN_TOOLS,
   }).catch((error) => settleDelegationTimeout(error, signal));
   const text = result.text || '';
@@ -7038,6 +7112,7 @@ export async function runForkTask({
     text,
     ...delegationStopFields(result),
     ...(result.aborted ? { aborted: true } : {}),
+    ...(branchSession.todos.length ? { checklist: branchSession.todos } : {}),
     hasErrorLine,
     memoryCandidates,
     messages: Array.isArray(branchSession.messages)
@@ -9380,6 +9455,8 @@ export async function createChatRuntime({
       reviewRequest: options.goalReviewRequest ?? inputText,
       modelImages: Array.isArray(options?.modelImages) ? options.modelImages : [],
       goalIteration: options.goalIteration === true,
+      goalModelRequest: options.goalModelRequest === true,
+      goalAutoContinue: options.goalAutoContinue === true,
       unattendedCommandReview: permissionBinding.unattended,
       session: currentSession,
       config,
@@ -9511,7 +9588,8 @@ export async function createChatRuntime({
     let normalized = normalizeChatSubmission(submission);
     const displayText = normalized.text;
     const goalCommand = submission?.resumeGoalId
-      ? { action: 'resume', id: submission.resumeGoalId }
+      ? { action: 'resume', id: submission.resumeGoalId,
+          autoContinue: typeof submission.autoContinue === 'boolean' ? submission.autoContinue : undefined }
       : normalizeGoalRequest(submission?.goalState);
     if (submission?.goalState && !goalCommand) throw new Error('Check the goal text and round limit.');
     if (goalCommand) {
@@ -9608,16 +9686,23 @@ export async function createChatRuntime({
               if (event.type === 'tool:result' && event.permissionReason) permissionReason = event.permissionReason;
               onAgentEvent?.(event);
             };
-            const result = await executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, observe, {
-              ...executionOptions,
-              modelText: prompt,
-              goalReviewRequest,
-              modelImages: first ? executionOptions.modelImages : [],
-              attachmentIds: first ? executionOptions.attachmentIds : [],
-              abortSignal: signal,
-              goalIteration: isGoalFollowUp
-            });
-            return { ...result, permissionReason };
+            try {
+              const result = await executeSubmission(isGoalFollowUp ? `Goal round ${state.iteration}` : state.objective, observe, {
+                ...executionOptions,
+                modelText: prompt,
+                goalReviewRequest,
+                modelImages: first ? executionOptions.modelImages : [],
+                attachmentIds: first ? executionOptions.attachmentIds : [],
+                abortSignal: signal,
+                goalIteration: isGoalFollowUp,
+                goalModelRequest: true,
+                goalAutoContinue: state.autoContinue === true
+              });
+              return { ...result, permissionReason };
+            } catch (error) {
+              if (error?.goalModelRequestFailure) error.goalPermissionReason = permissionReason;
+              throw error;
+            }
           }
         }));
       } finally {

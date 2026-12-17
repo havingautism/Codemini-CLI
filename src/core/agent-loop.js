@@ -339,6 +339,10 @@ export function extractToolResultMeta(toolName, result) {
     return { status: 'incomplete', stopReason: String(result.stopReason) };
   }
 
+  if (name === 'tasks' && result.assignedChecklist && result.ok === true) {
+    return { ok: true, newTodos: result.newTodos };
+  }
+
   // A formatter may discard the structured failure flag, e.g. after a partial patch.
   if (result.ok === false) return { ok: false };
 

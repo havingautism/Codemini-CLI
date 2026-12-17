@@ -14,7 +14,7 @@ export function buildRenderGroups(segments) {
     if (seg.type === "tools") {
       pendingTools.push(...seg.cards);
     } else if (seg.type === "text") {
-      if (seg.text || seg.isStreaming) {
+      if (String(seg.text || "").trim() || seg.isStreaming) {
         flushTools();
         groups.push({
           type: "text",
@@ -26,7 +26,7 @@ export function buildRenderGroups(segments) {
       }
       // Empty non-streaming text between tools: skip, keep accumulating.
     } else if (seg.type === "thinking") {
-      if (seg.text) {
+      if (String(seg.text || "").trim()) {
         flushTools();
         groups.push({ type: "thinking", ...seg });
       }

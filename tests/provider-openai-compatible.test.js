@@ -134,7 +134,9 @@ test('OpenAI-compatible stream requires message and stream completion before too
     { name: 'tool_calls and DONE', reason: 'tool_calls', done: true, executable: true },
     { name: 'compatible stop and DONE', reason: 'stop', done: true, executable: true },
     { name: 'legacy function_call and DONE', reason: 'function_call', done: true, executable: true },
-    { name: 'EOF after tool_calls', reason: 'tool_calls' },
+    // Gateways that close after finish_reason without [DONE] still completed the call.
+    { name: 'EOF after tool_calls', reason: 'tool_calls', executable: true },
+    { name: 'EOF after tool_calls with incomplete JSON', reason: 'tool_calls', raw: '{"value":' },
     { name: 'EOF before both terminal markers' },
     { name: 'DONE without finish_reason', done: true },
     { name: 'DONE with empty finish_reason', reason: '', done: true },
@@ -169,7 +171,8 @@ test('OpenAI-compatible stream requires message and stream completion before too
       });
       assert.equal(result.toolCalls.length, 1);
       assert.equal(result.toolCalls[0].arguments, raw);
-      const completed = ['tool_calls', 'stop', 'function_call'].includes(fixture.reason) && fixture.done === true;
+      const completed = ['tool_calls', 'stop', 'function_call'].includes(fixture.reason)
+        && (fixture.done === true || fixture.name === 'EOF after tool_calls');
       assert.equal(result.toolCalls[0].argumentsComplete, completed);
       assert.equal(result.usage.total_tokens, 15);
       let requests = 0;
@@ -201,6 +204,37 @@ test('OpenAI-compatible non-stream tool calls require a successful finish reason
       });
       assert.equal(result.toolCalls.length, 1);
       assert.equal(result.toolCalls[0].argumentsComplete, ['tool_calls', 'stop', 'function_call'].includes(reason));
+    });
+  }
+});
+
+test('Goal stream treats a successful finish_reason without [DONE] as complete only when tool arguments are whole JSON', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const cases = [
+    { name: 'tool_calls without DONE', reason: 'tool_calls', raw: '{"value":"ok"}', interrupted: false },
+    { name: 'stop with tools without DONE', reason: 'stop', raw: '{"value":"ok"}', interrupted: false },
+    { name: 'text stop without DONE', reason: 'stop', interrupted: false },
+    { name: 'incomplete JSON without DONE', reason: 'tool_calls', raw: '{"value":', interrupted: true },
+    { name: 'EOF without finish_reason', raw: '{"value":"ok"}', interrupted: true },
+    { name: 'length without DONE', reason: 'length', raw: '{"value":"ok"}', interrupted: true },
+  ];
+  for (const c of cases) {
+    await t.test(c.name, async () => {
+      const chunks = [];
+      if (c.raw !== undefined) chunks.push({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'counter', arguments: c.raw } }] } }] });
+      else chunks.push({ choices: [{ index: 0, delta: { content: 'All done.' } }] });
+      if (c.reason !== undefined) chunks.push({ choices: [{ index: 0, delta: {}, finish_reason: c.reason }] });
+      globalThis.fetch = async () => new Response(chunks.map(x => `data: ${JSON.stringify(x)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+      const call = () => createChatCompletionStream({
+        baseUrl: 'https://example.invalid/v1', apiKey: 'test-key', model: 'test-model',
+        messages: [{ role: 'user', content: 'go' }], maxRetries: 0, detectInterruptedStream: true,
+      });
+      if (c.interrupted) await assert.rejects(call, (e) => e.code === 'GOAL_MODEL_STREAM_INTERRUPTED');
+      else {
+        const result = await call();
+        if (c.raw !== undefined) assert.equal(result.toolCalls[0].argumentsComplete, true);
+      }
     });
   }
 });

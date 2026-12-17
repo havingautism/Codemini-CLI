@@ -1449,6 +1449,12 @@ export function createWebRuntimeApi({
       const bridge = await loadBridge(res, body?.sessionId);
       if (!bridge) return true;
       try {
+        // Reject an existing Goal before the pool can acknowledge it as queued.
+        const goalRejection = bridge.getGoalSubmitRejection?.(body.goalState);
+        if (goalRejection) {
+          jsonResponse(res, goalRejection, goalRejection.code === "GOAL_ALREADY_SET" ? 409 : 400);
+          return true;
+        }
         const attachmentData = await resolveAttachmentSubmission(
           body.sessionId,
           body.text,
@@ -1497,11 +1503,12 @@ export function createWebRuntimeApi({
     if (!bridge) return true;
     try {
       if (body.action === "resume") {
-        if (typeof body.id !== "string" || !body.id) {
+        if (typeof body.id !== "string" || !body.id ||
+          (body.autoContinue !== undefined && typeof body.autoContinue !== "boolean")) {
           jsonResponse(res, { error: true, message: "This goal is no longer available." }, 400);
           return true;
         }
-        const result = submitOperation(body.sessionId, (target) => target.handleGoalControl("resume", body.id));
+        const result = submitOperation(body.sessionId, (target) => target.handleGoalControl("resume", body.id, { autoContinue: body.autoContinue }));
         jsonResponse(res, result, result.accepted ? 202 : 409);
       } else {
         const result = bridge.handleGoalControl(body.action, body.id);

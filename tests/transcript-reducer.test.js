@@ -1232,3 +1232,24 @@ test('a step without streamed text appends the response after its marker', () =>
   assert.deepEqual(next.segments.filter(seg => seg.type === 'text').map(seg => seg.text),
     ['Earlier step.', 'Next step.']);
 });
+
+test('a child tool follows its exact dispatch even with a newer active turn; missing parents never leak', () => {
+  const owner = runningSubagentMessage();
+  const other = structuredClone(owner);
+  other.id = 'active-sibling';
+  other.segments[0].cards[0].id = 'sibling';
+  other.segments[0].cards[0].planRun.steps[0].toolCallId = 'sibling';
+  const sessionId = 'session-subagent';
+  let state = { sessionMessagesById: { [sessionId]: [owner, other] } };
+  const event = {
+    type: 'tool:start', sessionId, messageId: other.id,
+    id: 'only-on-worker', name: 'read', parentToolCallId: 'subagent-1',
+  };
+  assert.equal(reduceSessionTranscriptEvent(state, { ...event, parentToolCallId: 'missing' }), state);
+  state = reduceSessionTranscriptEvent(state, event);
+  const [updated, untouched] = state.sessionMessagesById[sessionId];
+  assert.equal(untouched, other);
+  assert.deepEqual(topLevelToolCards(updated).map(card => card.id), ['subagent-1']);
+  assert.equal(updated.segments[0].cards[0].planRun.steps[0].segments
+    .find(segment => segment.type === 'tools')?.cards[0]?.id, event.id);
+});

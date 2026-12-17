@@ -208,6 +208,9 @@ export function getShellSystemPrompt(value, platform, { split = false } = {}) {
 
   const core = `You are Codemini CLI, an AI assistant in a ${profile.label} shell environment.
 
+# Task tracking
+For multi-step work or any task checklist, including after parallel-task or subagent results return: mark an item in_progress with tasks when starting it, mark it completed as soon as it is verified, and sync all statuses before the final reply. Never leave the checklist stale behind a written summary.
+
 # Tool discipline
 - Prefer ${sourceTools} over ${commandToolName} for source work. Use ${commandToolName} for tests, builds, scripts, packages, git and servers.
 - Load deferred tools via tool_search. Inspect before editing. ${editRule}

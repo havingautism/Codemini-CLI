@@ -21,6 +21,19 @@ export function SettingsAppearance({ value, onChange, disabled }) {
           options={['light', 'dark', 'auto'].map((mode) => ({ value: mode, label: t({light: 'lightMode', dark: 'darkMode', auto: 'autoModeTheme'}[mode]) }))}
         />
       </SettingsField>
+      <SettingsField id="appearance-density" label={t('appearanceDensity')} description={t('appearanceDensityHelp')}>
+        <SettingsSegmentedControl
+          idPrefix="appearance-density"
+          label={t('appearanceDensity')}
+          value={value.density}
+          disabled={disabled}
+          onValueChange={(density) => change('density', density)}
+          options={[
+            { value: 'standard', label: t('appearanceDensityStandard') },
+            { value: 'compact', label: t('appearanceDensityCompact') },
+          ]}
+        />
+      </SettingsField>
       <SettingsField id="appearance-palette" label={t('appearancePalette')} description={t('appearancePaletteHelp')}>
         <ToggleGroup id="appearance-palette" aria-label={t('appearancePalette')} type="single" size="auto" value={value.palette} onValueChange={(palette) => palette && change('palette', palette)} disabled={disabled} className="settings-palette-grid">
           {APPEARANCE_PALETTES.map((palette) => (

@@ -210,6 +210,6 @@ test('tasks-only fork serializes the assigned checklist into the branch instruct
 
   const branchInstruction = String(countCalls.requests[0].messages.at(-1)?.content || '');
   assert.match(branchInstruction, /Assigned checklist:/);
-  assert.match(branchInstruction, /1\. Check frontend tests/);
-  assert.match(branchInstruction, /2\. Report missing coverage/);
+  assert.match(branchInstruction, /1\. \[pending\] Check frontend tests/);
+  assert.match(branchInstruction, /2\. \[pending\] Report missing coverage/);
 });
