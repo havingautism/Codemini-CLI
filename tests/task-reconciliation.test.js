@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { applyTaskReconciliation, buildTaskReconciliation } from '../src/core/task-reconciliation.js';
-import { updateAssignedTodos } from '../src/core/todo-state.js';
+import { describeAssignedTodos, updateAssignedTodos } from '../src/core/todo-state.js';
 import { buildSubagentToolSegmentsFromMessages } from '../src/core/crew-worker-run.js';
 import { extractToolResultMeta } from '../src/core/agent-loop.js';
 import { createChatRuntime, runSubAgentTask } from '../src/core/chat-runtime.js';
@@ -196,8 +196,14 @@ test('parallel fork reconciliation is attached to its own Web card, not the pare
       const prompt = body.messages.filter(m => m.role === 'user').at(-1)?.content;
       assert.match(prompt, /Update only this checklist/);
       assert.match(prompt, /\[in_progress\] Read the fixture/);
+      // A fork reuses the parent's frozen tool schema, which has no `updates`.
+      assert.doesNotMatch(prompt, /updates/);
+      assert.match(prompt, /Send tasks with the full list/);
+      const forkTasks = body.tools.find(item => item.function?.name === 'tasks')?.function.parameters;
+      assert.equal(forkTasks?.properties.updates, undefined);
+      assert.deepEqual(forkTasks?.required, ['tasks']);
     }
-    if (turn === 2) return tool('tasks', { updates: [{ id: 1, status: 'in_progress' }] }, 'fork-todos');
+    if (turn === 2) return tool('tasks', { tasks }, 'fork-todos');
     if (turn === 3) return tool('read', { path: 'sample.txt' }, 'fork-read');
     if (turn === 4) return reply([{ content: 'Inspected the fixture.' }], 'stop');
     return reply([{ content: 'Received branch results.' }], 'stop');
@@ -253,6 +259,7 @@ test('subagent claims and completes assigned items using scoped updates, without
     const body = JSON.parse(init.body);
     assert.ok(body.stream, 'no reconciliation call without receipts');
     assert.match(body.messages.find(item => item.role === 'user').content, /2\. \[pending\] Pass regression tests/);
+    assert.match(body.messages.find(item => item.role === 'user').content, /tasks\(\{"updates"/, 'subagent schema exposes updates');
     assert.ok(body.tools.find(item => item.function?.name === 'tasks')?.function.parameters.properties.updates);
     switch (++turn) {
       case 1: return tool('tasks', { updates: [{ id: 2, status: 'in_progress' }] }, 'claim');
@@ -273,4 +280,15 @@ test('subagent claims and completes assigned items using scoped updates, without
     ['completed', 'in_progress']);
   assert.deepEqual(session.todos, [{ content: 'Parent only', status: 'pending' }]);
   assert.equal(turn, 4);
+});
+
+test('assigned checklist guidance matches the schema the branch actually receives', () => {
+  const subagent = describeAssignedTodos(tasks, true);
+  assert.match(subagent, /tasks\(\{"updates"/);
+  const fork = describeAssignedTodos(tasks, true, { itemUpdates: false });
+  assert.doesNotMatch(fork, /updates/);
+  assert.match(fork, /Send tasks with the full list/);
+  assert.match(fork, /1\. \[in_progress\] Read the fixture/);
+  assert.doesNotMatch(describeAssignedTodos(tasks, false, { itemUpdates: false }), /Send tasks|updates/);
+  assert.equal(describeAssignedTodos([], true, { itemUpdates: false }), '');
 });

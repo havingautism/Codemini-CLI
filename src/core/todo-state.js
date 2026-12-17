@@ -117,14 +117,18 @@ export function updateAssignedTodos(todos, updates) {
   return { todos: next };
 }
 
-export function describeAssignedTodos(todos, canUpdate) {
+// itemUpdates is false when the branch reuses a frozen schema without `updates`
+// (fork branches keep the parent's tool schemas for prompt-cache reuse).
+export function describeAssignedTodos(todos, canUpdate, { itemUpdates = true } = {}) {
   const items = normalizeTodos(todos);
   if (!items.length) return '';
   return [
     'Assigned checklist:',
     ...items.map((item, i) => `- ${i + 1}. [${item.status}] ${item.content}`),
     canUpdate
-      ? 'Update only this checklist. Claim a pending item with tasks({"updates":[{"id":1,"status":"in_progress"}]}) (use its actual ID). Mark it completed after verifying its result, as soon as it is done. Before returning, sync any changed statuses and leave unfinished or unverified items open. A summary alone does not update the checklist. Do not change the titles or order.'
+      ? `${itemUpdates
+          ? 'Update only this checklist. Claim a pending item with tasks({"updates":[{"id":1,"status":"in_progress"}]}) (use its actual ID). Mark it completed after verifying its result, as soon as it is done.'
+          : 'Update only this checklist. Send tasks with the full list, keeping every title and the order unchanged and changing only statuses. Mark an item in_progress when starting it, and completed after verifying its result, as soon as it is done.'} Before returning, sync any changed statuses and leave unfinished or unverified items open. A summary alone does not update the checklist. Do not change the titles or order.`
       : '',
   ].filter(Boolean).join('\n');
 }

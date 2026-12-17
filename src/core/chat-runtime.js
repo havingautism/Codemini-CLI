@@ -6990,7 +6990,7 @@ function buildForkTaskInstruction(task, parentNote = '', tasks = [], canUpdateTa
     String(task || '').trim()
       ? `Branch task:\n${String(task).trim()}`
       : '',
-    describeAssignedTodos(tasks, canUpdateTasks),
+    describeAssignedTodos(tasks, canUpdateTasks, { itemUpdates: false }),
   ].filter(Boolean).join('\n\n');
 }
 
