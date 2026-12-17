@@ -2339,6 +2339,7 @@ export const MessageBubble = memo(function MessageBubble({
   retrievedMemories = [],
   onRetry,
   dockTodo = false,
+  dockGoal = false,
   turnActive = false,
   retryAllowed = false,
 }) {
@@ -2664,6 +2665,8 @@ export const MessageBubble = memo(function MessageBubble({
     </>
   ) : null;
 
+  if (dockGoal && goalState && !hasUserContext) return null;
+
   return (
     <div
       data-message-id={message.id}
@@ -2677,7 +2680,7 @@ export const MessageBubble = memo(function MessageBubble({
     >
       {role === "you" ? (
         <div className={cn("flex max-w-[85%] flex-col items-end", goalState ? "w-[29rem]" : "w-fit")}>
-          {goalState ? (
+          {goalState && !dockGoal ? (
             <GoalMessageCard goalState={goalState} turnActive={turnActive} onControl={actions.controlGoal}>
               {userContext}
             </GoalMessageCard>

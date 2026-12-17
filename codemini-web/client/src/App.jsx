@@ -20,6 +20,7 @@ import { getLocale, t } from "../i18n/index.js";
 import { Sidebar } from "@/components/Sidebar.jsx";
 import { ChatPanel } from "@/components/ChatPanel.jsx";
 import { ApprovalCard } from "@/components/ApprovalDialog.jsx";
+import { ComposerActionDock } from "@/components/ComposerActionDock.jsx";
 import { UserInputCard } from "@/components/UserInputDialog.jsx";
 import { InputBar } from "@/components/InputBar.jsx";
 import { createComposerDraftStore } from "@/lib/composer-drafts.js";
@@ -31,7 +32,6 @@ import { RuntimeActivityStrip } from "@/components/RuntimeActivityStrip.jsx";
 import { CrewProgressDock } from "@/components/CrewProgressDock.jsx";
 import { cancelCrewWorker, closeTerminalSession, fetchAgentTerminals } from "@/hooks/use-api.js";
 import { SessionPanel } from "@/components/SessionPanel.jsx";
-import { TodoCard } from "@/components/TodoList.jsx";
 import { findLiveTodoDock } from "@/lib/live-todo-dock.js";
 import { interactiveRequestForSession } from "@/lib/session-ui-state.js";
 import { scheduledAttentionKey } from "@/lib/scheduled-task-ui.js";
@@ -425,6 +425,8 @@ function Shell() {
     [state.busy, state.messages, state.runtimeState?.crewActive],
   );
   liveTodoDockRef.current = liveTodoDock;
+  const newestGoalMessage = state.messages.findLast(message => message.role === "you" && message.goalState);
+  const dockedGoalMessage = newestGoalMessage?.goalState.status === "cleared" ? null : newestGoalMessage;
 
   const closeMobileSidebar = useCallback(() => {
     setMobileSidebarOpen(false);
@@ -793,6 +795,7 @@ function Shell() {
                 messagesLoading={state.messagesLoading}
                 isGeneral={state.isGeneral}
                 targetMessageId={state.targetMessageId}
+                dockedGoalMessageId={dockedGoalMessage?.id || ""}
                 dockedTodoMessageId={liveTodoDock?.messageId || ""}
                 busy={state.busy}
                 onTargetMessageHandled={actions.clearChatMessageTarget}
@@ -822,15 +825,6 @@ function Shell() {
                 runtimeState={state.runtimeState}
                 onCancelWorker={(workerId) => cancelCrewWorker(currentId, workerId)}
               />
-              {liveTodoDock ? (
-                <div className="mb-2">
-                  <TodoCard
-                    variant="dock"
-                    todos={liveTodoDock.todos}
-                    persistKey={liveTodoDock.card?.id || liveTodoDock.messageId}
-                  />
-                </div>
-              ) : null}
               <ReflectApprovalDialog
                 open={state.reflectDialogOpen}
                 draft={state.pendingReflectApproval}
@@ -850,28 +844,32 @@ function Shell() {
                 onOpenChange={actions.setDreamDialogOpen}
                 onRetry={() => actions.runChatAction("dream")}
               />
-              {(approvalRequest || userInputRequest) && (
-                <div className="mb-2 flex flex-col gap-2">
-                  {approvalRequest && (
-                    <ApprovalCard
-                      key={approvalRequest.id}
-                      request={approvalRequest}
-                      disabled={!state.runtimeConnected}
-                      onDecision={(id, actionName, payload) =>
-                        actions.approve(id, actionName, approvalRequest.sessionId, payload)
-                      }
-                    />
-                  )}
-                  {userInputRequest && (
-                    <UserInputCard
-                      key={userInputRequest.id}
-                      request={userInputRequest}
-                      disabled={!state.runtimeConnected}
-                      onRespond={(id, response) =>
-                        actions.respondToUserInput(id, response, userInputRequest.sessionId)
-                      }
-                    />
-                  )}
+              <ComposerActionDock
+                key={`action-dock:${currentId || "new"}`}
+                goal={dockedGoalMessage?.goalState} todo={liveTodoDock}
+                busy={state.busy}
+                onControl={actions.controlGoal}
+              />
+              {userInputRequest && (
+                <div className="mb-2">
+                  <UserInputCard
+                    key={userInputRequest.id}
+                    request={userInputRequest}
+                    disabled={!state.runtimeConnected}
+                    onRespond={(id, response) => actions.respondToUserInput(id, response, userInputRequest.sessionId)}
+                  />
+                </div>
+              )}
+              {approvalRequest && (
+                <div className="codemini-composer-approval mb-2">
+                  <ApprovalCard
+                    key={`${approvalRequest.sessionId}:${approvalRequest.id}`}
+                    request={approvalRequest}
+                    disabled={!state.runtimeConnected}
+                    onDecision={(id, actionName, payload) =>
+                      actions.approve(id, actionName, approvalRequest.sessionId, payload)
+                    }
+                  />
                 </div>
               )}
               {rs.status === "interrupted" && !approvalRequest && !userInputRequest && (

@@ -257,6 +257,8 @@ export const zh = {
   removeLoadedSkill: "移除技能",
 
   // Approval
+  dockExpand: "展开",
+  dockCollapse: "收起",
   approveTitle: "确认操作",
   approve: "仅本次允许",
   approveAlways: "始终允许",
@@ -1865,6 +1867,10 @@ export const zh = {
   appearanceSettings: "主题设置",
   appearanceHelp: "外观偏好保存在当前浏览器中。保存后应用，也可以分别调整配色和字体。",
   appearanceMode: "明暗模式",
+  appearanceDensity: "界面密度",
+  appearanceDensityHelp: "紧凑约为标准的 90%，仅影响当前浏览器。",
+  appearanceDensityStandard: "标准",
+  appearanceDensityCompact: "紧凑",
   appearancePalette: "配色",
   appearancePaletteHelp: "每张卡片展示浅色与深色搭配，可与任意字体组合。",
   appearanceFont: "正文字体",

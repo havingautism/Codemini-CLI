@@ -1033,6 +1033,19 @@ body {
   background: var(--shell-canvas, #f8f8fa);
 }
 
+/* Scale the document so portaled dialogs and menus stay in the same coordinate space. */
+@supports (zoom: 0.9) {
+  html[data-ui-density="compact"] {
+    --codemini-ui-zoom: 0.9;
+    zoom: var(--codemini-ui-zoom);
+  }
+
+  /* Viewport units are still measured before CSS zoom. Keep the composer at the window edge. */
+  html[data-ui-density="compact"] .codemini-app-shell {
+    height: calc(100dvh / var(--codemini-ui-zoom));
+  }
+}
+
 [data-theme="dark"] .codemini-app-shell {
   background: transparent;
 }

@@ -241,6 +241,7 @@ const ChatPanelContent = memo(function ChatPanelContent({
   isGeneral = false,
   targetMessageId = "",
   dockedTodoMessageId = "",
+  dockedGoalMessageId = "",
   busy = false,
   onTargetMessageHandled,
   onRetryMessage,
@@ -454,13 +455,14 @@ const ChatPanelContent = memo(function ChatPanelContent({
           message={msg}
           retrievedMemories={retrievedMemoriesByReplyId.get(msg.id)}
           onRetry={onRetryMessage}
+          dockGoal={msg.id === dockedGoalMessageId}
           dockTodo={Boolean(dockedTodoMessageId) && msg.id === dockedTodoMessageId}
           turnActive={busy}
           retryAllowed={!busy && msg.id === retryableMessageId}
         />
       </MessageScrollerItem>
     );
-  }), [messages, anchorId, retrievedMemoriesByReplyId, onRetryMessage, dockedTodoMessageId, busy, retryableMessageId]);
+  }), [messages, anchorId, retrievedMemoriesByReplyId, onRetryMessage, dockedTodoMessageId, dockedGoalMessageId, busy, retryableMessageId]);
 
   return (
     <div className="flex-1 relative overflow-hidden">

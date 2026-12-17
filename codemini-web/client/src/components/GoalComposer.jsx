@@ -266,7 +266,7 @@ function GoalMarkdown({ children }) {
   );
 }
 
-export function GoalMessageCard({ goalState, turnActive, onControl, children }) {
+export function GoalMessageCard({ goalState, turnActive, onControl, children, docked = false }) {
   const [pendingAction, setPendingAction] = useState("");
   const [error, setError] = useState("");
   const [resumeChoice, setResumeChoice] = useState(null);
@@ -294,7 +294,7 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children }) 
   }
 
   return (
-    <article aria-label={t("goalCardTitle")} className="w-[29rem] max-w-full rounded-2xl border border-(--border-default) bg-(--bg-primary) px-4 py-3 text-(--text-primary)">
+    <article aria-label={t("goalCardTitle")} className={cn(docked ? "w-full" : "w-[29rem]", "max-w-full rounded-2xl border border-(--border-default) bg-(--bg-primary) px-4 py-3 text-(--text-primary)")}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold">
           <Target size={14} />{t("goalCardTitle")}
