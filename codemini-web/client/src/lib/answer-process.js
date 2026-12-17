@@ -199,6 +199,26 @@ function isUserInputGroup(group) {
   return false;
 }
 
+// Adjacent tool calls are merged for display. An interactive card can arrive
+// later in that same group; make it a boundary, not a reason to stop paging
+// the ordinary calls before or after it.
+export function splitProcessToolGroups(groups, isInteractive) {
+  return groups.flatMap(group => {
+    if (group.type !== "tools" || group.cards.length === 0) return [group];
+    const parts = [];
+    let interactive;
+    for (const card of group.cards) {
+      const next = Boolean(isInteractive(card));
+      if (!parts.length || next !== interactive) {
+        parts.push({ ...group, cards: [] });
+        interactive = next;
+      }
+      parts.at(-1).cards.push(card);
+    }
+    return parts.length > 1 ? parts : [group];
+  });
+}
+
 export const PROCESS_PAGE_SIZE = 20;
 
 export function processRows(groups) {

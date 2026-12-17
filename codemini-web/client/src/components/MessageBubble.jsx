@@ -33,6 +33,7 @@ import {
   PROCESS_PAGE_SIZE,
   processPage,
   processRows,
+  splitProcessToolGroups,
 } from "@/lib/answer-process.js";
 import {
   shouldShowCrewModeFileChanges,
@@ -871,7 +872,9 @@ function ProcessGroup({ group }) {
               </>
             ) : null}
           </DisclosureRowButton>
-          {expanded && (
+          {expanded && (toolCount + thoughtCount > PROCESS_PAGE_SIZE ? (
+            <ProcessTimeline groups={nestedGroups} />
+          ) : (
             <div className="codemini-disclosure-tree">
               {nestedGroups.map((item, index) => {
                 if (item.type === "thinking") {
@@ -883,7 +886,7 @@ function ProcessGroup({ group }) {
                 return null;
               })}
             </div>
-          )}
+          ))}
         </>
       )}
     </div>
@@ -2266,6 +2269,9 @@ function ProcessTimeline({ groups, pin }) {
 
 // Keep prose and interactive cards in place while a reply is streaming.
 function renderLiveGroups(groups, pin) {
+  const isInteractive = card => isTodoCard(card) || isCreatePlanCard(card)
+    || isRequestUserInputCard(card) || isHtmlArtifactCard(card);
+  const parts = splitProcessToolGroups(groups, isInteractive);
   const items = [];
   let pending = [];
   let count = 0;
@@ -2279,10 +2285,8 @@ function renderLiveGroups(groups, pin) {
     pending = [];
     count = 0;
   }
-  groups.forEach((group, i) => {
-    if (group.type === "thinking" || (group.type === "tools" && group.cards.every(
-      card => !isTodoCard(card) && !isCreatePlanCard(card) && !isRequestUserInputCard(card) && !isHtmlArtifactCard(card),
-    ))) {
+  parts.forEach((group, i) => {
+    if (group.type === "thinking" || (group.type === "tools" && group.cards.every(card => !isInteractive(card)))) {
       pending.push(group);
       count += group.type === "tools" ? group.cards.length : 1;
     } else {
@@ -2290,7 +2294,7 @@ function renderLiveGroups(groups, pin) {
       items.push(renderGroupItem(group, i, pin));
     }
   });
-  flush(groups.length);
+  flush(parts.length);
   return items;
 }
 

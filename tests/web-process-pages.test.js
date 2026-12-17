@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { processPage, processRows } from "../codemini-web/client/src/lib/answer-process.js";
+import { processPage, processRows, splitProcessToolGroups } from "../codemini-web/client/src/lib/answer-process.js";
 
 test("process pages count individual calls and preserve interleaved thoughts", () => {
   const cards = Array.from({ length: 41 }, (_, id) => ({ id }));
@@ -37,4 +37,19 @@ test("new calls leave the selected older range in place until returning to lates
   assert.deepEqual([page.start, page.end], [3, 23]);
   assert.equal(processPage(68, page.newer).start, 23);
   assert.equal(processPage(68).start, 48);
+});
+
+test("an interactive call appended to a paginated live tool batch keeps older calls pageable", () => {
+  const reads = Array.from({ length: 24 }, (_, id) => ({ id, name: "read" }));
+  const subagent = { id: "delegate", name: "run_subagent" };
+  const question = { id: "question", name: "request_user_input" };
+  const tail = { id: "tail", name: "read" };
+  const isInteractive = item => item.name !== "read";
+  const groups = [{ type: "tools", cards: [...reads, subagent, question, tail] }];
+  const parts = splitProcessToolGroups(groups, isInteractive);
+  assert.deepEqual(parts.map(group => group.cards), [reads, [subagent, question], [tail]]);
+  assert.deepEqual(processPage(processRows([parts[0]]).length), {
+    start: 4, end: 24, older: 4, newer: null,
+  });
+  assert.deepEqual(groups[0].cards, [...reads, subagent, question, tail]);
 });
