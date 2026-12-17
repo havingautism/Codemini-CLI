@@ -839,3 +839,103 @@ test('Goal model request retries identical tool history once, pauses on permanen
     }
   }
 });
+
+test('opt-in Goal resumes an interrupted answer on the same round without rerunning tools', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-auto-continue-'));
+  const previousDir = process.env.CODEMINI_GLOBAL_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    closeSqliteDatabasesForTests();
+    if (previousDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousDir;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  assert.equal(normalizeGoalRequest({ objective: 'Check the fixture' }).autoContinue, false);
+  assert.equal(normalizeGoalRequest({ objective: 'Check the fixture', autoContinue: 'true' }), null);
+  await fs.writeFile(path.join(dir, 'receipt.txt'), 'DONE ONCE');
+  const config = {
+    sdk: { provider: 'openai-compatible' },
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', timeout_ms: 3000 },
+    model: { name: 'fixture', reasoning_enabled: false },
+    execution: { mode: 'normal', approval_mode: 'full_access', max_steps: 6 },
+    sandbox: { enabled: false }, memory: { enabled: false },
+  };
+  await saveConfig(config);
+  for (const scenario of ['socket', 'eof', 'length', 'tool-fragment', 'limit', 'manual-stop', '401', 'retry-after', 'review-invalid']) {
+    const session = await createSession(dir);
+    const controller = new AbortController();
+    let requests = 0;
+    let reads = 0;
+    let reviews = 0;
+    let recoveries = 0;
+    const frames = (delta, finish = null) => sse({ choices: [{ index: 0, delta, finish_reason: finish }] });
+    const stream = payload => new Response(payload, { headers: { 'content-type': 'text/event-stream' } });
+    const call = (id, args) => ({ tool_calls: [{ index: 0, id, type: 'function',
+      function: { name: 'read', arguments: args } }] });
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const respond = content => Response.json({ choices: [{ message: { content } }] });
+      if (!body.stream) {
+        if (!body.messages[0].content.startsWith('Independently assess')) return respond('Fixture title');
+        reviews++;
+        if (scenario === 'review-invalid' && reviews === 1) return respond('Not parseable');
+        const { machineEvidence } = JSON.parse(body.messages.at(-1).content);
+        assert.equal(machineEvidence.length, 1, scenario);
+        return respond(JSON.stringify({ verdict: 'done', reason: 'Verified',
+          checks: [{ criterionId: 'c1', evidenceIds: [machineEvidence[0].evidenceId] }] }));
+      }
+      if (++requests === 1) return stream(frames(call('read-once', '{"path":"receipt.txt"}'), 'tool_calls') + 'data: [DONE]\n\n');
+      assert.equal(body.messages.filter(item => item.role === 'tool' && item.tool_call_id === 'read-once').length, 1);
+      if (requests === 2 || scenario === 'limit') {
+        if (scenario === 'review-invalid') return stream(frames({ content: 'Verified with the earlier receipt.' }, 'stop') + 'data: [DONE]\n\n');
+        if (scenario === '401') return new Response('Unauthorized', { status: 401 });
+        if (scenario === 'retry-after') return new Response('Retry later', { status: 429, headers: { 'retry-after': '120' } });
+        if (scenario === 'tool-fragment') return stream(frames(call('not-authorized-by-stream', '{"path":"receipt.txt"}')));
+        const fragment = frames({ content: 'Partial draft, not proof.' }, scenario === 'length' ? 'length' : null);
+        if (scenario === 'length') return stream(fragment + 'data: [DONE]\n\n');
+        if (scenario === 'socket') {
+          let delivered = false;
+          return stream(new ReadableStream({ pull(output) {
+            if (delivered) output.error(Object.assign(new Error('closed'), { code: 'ECONNRESET' }));
+            else { delivered = true; output.enqueue(new TextEncoder().encode(fragment)); }
+          } }));
+        }
+        return stream(fragment);
+      }
+      assert.match(body.messages.findLast(item => item.role === 'user').content, /Continue from the interruption/);
+      assert.equal(body.messages.some(item => item.tool_calls?.some(call => call.id === 'not-authorized-by-stream')), false);
+      if (scenario !== 'tool-fragment') assert.ok(body.messages.some(item => item.role === 'assistant' && item.content === 'Partial draft, not proof.'));
+      return stream(frames({ content: 'Verified with the earlier receipt.' }, 'stop') + 'data: [DONE]\n\n');
+    };
+    const runtime = await createChatRuntime({ config, session, workspaceRoot: dir, systemPrompt: 'Fixture.' });
+    try {
+      const result = await runtime.submitMessage({
+        goalState: { objective: 'Verify the saved result', roundLimit: 1, autoContinue: true },
+        abortSignal: controller.signal
+      }, event => {
+        if (event.type === 'goal:state' && event.goalState.recovering) {
+          recoveries++;
+          if (scenario === 'manual-stop') controller.abort();
+        }
+        if (event.type === 'tool:start' && event.name === 'read') reads++;
+      });
+      const done = ['socket', 'eof', 'length', 'tool-fragment', 'review-invalid'].includes(scenario);
+      assert.equal(result.goalState.status, done ? 'completed' : 'paused', `${scenario}: ${result.goalState.reason}`);
+      assert.equal(result.goalState.autoContinue, true);
+      assert.equal(result.goalState.recovering, undefined);
+      assert.equal(result.goalState.iteration, 1, scenario);
+      assert.equal(recoveries, scenario === 'limit' ? 2 : done || scenario === 'manual-stop' ? 1 : 0, scenario);
+      assert.equal(requests, scenario === 'limit' ? 4 : done && scenario !== 'review-invalid' ? 3 : 2, scenario);
+      assert.equal(reviews, scenario === 'review-invalid' ? 2 : done ? 1 : 0, scenario);
+      assert.equal(reads, 1, scenario);
+      assert.equal(readGoalState(session.id).evidence.length, 1, scenario);
+      const saved = await loadSession(session.id);
+      assert.equal(saved.messages.filter(item => item.role === 'tool').length, 1);
+      assert.equal(saved.messages.filter(item => item.model_context_source === 'goal').length, requests - 2);
+    } finally {
+      await runtime.dispose();
+    }
+  }
+});

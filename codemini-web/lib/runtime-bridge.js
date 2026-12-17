@@ -1597,14 +1597,15 @@ export class RuntimeBridge {
       ? this.#uiMessages.find((item) => item.id === messageId)
       : this.#uiMessages.find((item) => item.goalState?.id === goalState.id);
     if (!message) return;
-    if (goalState.status === 'active' && goalState.iteration !== message.goalState?.iteration) {
+    if (goalState.status === 'active' && (goalState.iteration !== message.goalState?.iteration
+      || (goalState.recovering && !message.goalState?.recovering))) {
       this.#resetActiveAssistantTarget();
     }
     this.#updateUiMessage(message.id, (item) => ({ ...item, goalState }));
     this.#publish({ type: 'goal:card', messageId: message.id, goalState });
   }
 
-  handleGoalControl(action, id) {
+  handleGoalControl(action, id, { autoContinue } = {}) {
     if (action === 'yield') {
       this.#runtime.yieldGoal?.();
       return { ok: true };
@@ -1616,7 +1617,7 @@ export class RuntimeBridge {
       if (current?.id !== id || !['paused', 'exhausted'].includes(current.status)) {
         return { accepted: false, error: true, code: 'STALE_GOAL', message: 'This goal is no longer available to resume.' };
       }
-      return this.#handleStructuredRun((onAgentEvent) => this.#runtime.submitMessage({ resumeGoalId: id }, onAgentEvent));
+      return this.#handleStructuredRun((onAgentEvent) => this.#runtime.submitMessage({ resumeGoalId: id, autoContinue }, onAgentEvent));
     }
     if (!['pause', 'clear'].includes(action)) return null;
     const goalState = this.#runtime.controlGoal?.(action, id);
@@ -1653,7 +1654,7 @@ export class RuntimeBridge {
           fileReferences: normalizeFileReferences(message.fileReferences),
           ...(goalRequest ? { goalState: {
             objective: goalRequest.objective, criteria: goalRequest.criteria, constraints: goalRequest.constraints,
-            iterationLimit: goalRequest.roundLimit, status: 'starting'
+            iterationLimit: goalRequest.roundLimit, autoContinue: goalRequest.autoContinue, status: 'starting'
           } } : {}),
           ...(isVisualFeedbackUserMessage(message)
             ? visualFeedbackUserMessageFields(message.modelText)

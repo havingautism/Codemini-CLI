@@ -3620,7 +3620,7 @@ export function AppProvider({ children }) {
 
     return {
       submit,
-      controlGoal: (action, id) => api.controlGoal(stateRef.current.currentSessionId, action, id),
+      controlGoal: (action, id, options) => api.controlGoal(stateRef.current.currentSessionId, action, id, options),
       retryMessage: async (messageId) => {
         const messages = stateRef.current.messages;
         if (messageId !== latestRetryableMessageId(messages)) return;

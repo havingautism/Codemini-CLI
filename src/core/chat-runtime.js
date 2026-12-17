@@ -4631,6 +4631,7 @@ async function askModelInSession({
   persistSession = true,
   goalIteration = false,
   goalModelRequest = false,
+  goalAutoContinue = false,
   unattendedCommandReview = scopedRuntimePermissions.getStore()?.unattended === true,
   executionMode,
   alwaysAllowTools,
@@ -6524,6 +6525,7 @@ async function askModelInSession({
           timeoutMs: resolveModelTimeoutMs(config),
           maxRetries: goalModelRequest ? 0 : config.gateway.max_retries ?? 2,
           restrictStreamOptionsFallback: goalModelRequest,
+          detectInterruptedStream: goalAutoContinue,
           onPayloadPrepared: config.context?.prompt_request_audit === true ? (payload) => {
             const { audit, snapshot } = buildPromptRequestAudit(
               payload,
@@ -6586,6 +6588,7 @@ async function askModelInSession({
             throw Object.assign(new Error(error?.message || 'Model request failed', { cause: error }), {
               goalModelRequestFailure: true,
               ...(error?.httpStatus ? { httpStatus: error.httpStatus } : {}),
+              ...(Number.isFinite(error?.retryAfterMs) ? { retryAfterMs: error.retryAfterMs } : {}),
               ...(error?.code ? { code: error.code } : {}),
             });
           }
@@ -6603,7 +6606,35 @@ async function askModelInSession({
     } else if (error?.goalModelRequestFailure) {
       // Keep completed tool receipts available even if the model never returns
       // another answer. A paused Goal can inspect them without blind replay.
+      if (goalAutoContinue && activeAssistantIndex >= 0) {
+        const partial = session.messages[activeAssistantIndex];
+        // Keep only readable body text from the interrupted draft in model
+        // history. Never send provisional tool calls or half-formed reasoning.
+        if (partial?.content?.trim()) {
+          const { content, at, model, sdk_provider, usage } = partial;
+          session.messages[activeAssistantIndex] = { role: 'assistant', content, at, model, sdk_provider, usage };
+          wrappedAgentEvent({ type: 'assistant:response', text: content, toolCalls: [], interrupted: true });
+        } else {
+          session.messages.splice(activeAssistantIndex, 1);
+          activeAssistantIndex = -1;
+          onAgentEvent?.({ type: 'assistant:response', text: '', toolCalls: [], interrupted: true });
+        }
+      }
       await flushScheduledSave();
+      if (goalAutoContinue && persistSession) {
+        // Include current-turn receipts even when the next turn would normally
+        // read a previously cached compacted context.
+        const from = acceptedCompaction?.nextIndex ?? sessionLenBeforeLoop;
+        const view = acceptedCompaction?.view ?? compacted;
+        if (view) {
+          const prior = view.filter(item => item.compact_source_index == null || item.compact_source_index < from);
+          for (let index = from; index < session.messages.length; index += 1) {
+            prior.push({ ...session.messages[index], compact_source_index: index });
+          }
+          onCompactedUpdate?.(prior, acceptedCompaction?.meta);
+        }
+        await saveSession(session);
+      }
     } else if (error?.name === 'AbortError') {
       throw Object.assign(new Error(`Model request interrupted: ${error.message}`, { cause: error }), {
         code: 'MODEL_REQUEST_INTERRUPTED',
@@ -9425,6 +9456,7 @@ export async function createChatRuntime({
       modelImages: Array.isArray(options?.modelImages) ? options.modelImages : [],
       goalIteration: options.goalIteration === true,
       goalModelRequest: options.goalModelRequest === true,
+      goalAutoContinue: options.goalAutoContinue === true,
       unattendedCommandReview: permissionBinding.unattended,
       session: currentSession,
       config,
@@ -9556,7 +9588,8 @@ export async function createChatRuntime({
     let normalized = normalizeChatSubmission(submission);
     const displayText = normalized.text;
     const goalCommand = submission?.resumeGoalId
-      ? { action: 'resume', id: submission.resumeGoalId }
+      ? { action: 'resume', id: submission.resumeGoalId,
+          autoContinue: typeof submission.autoContinue === 'boolean' ? submission.autoContinue : undefined }
       : normalizeGoalRequest(submission?.goalState);
     if (submission?.goalState && !goalCommand) throw new Error('Check the goal text and round limit.');
     if (goalCommand) {
@@ -9662,7 +9695,8 @@ export async function createChatRuntime({
                 attachmentIds: first ? executionOptions.attachmentIds : [],
                 abortSignal: signal,
                 goalIteration: isGoalFollowUp,
-                goalModelRequest: true
+                goalModelRequest: true,
+                goalAutoContinue: state.autoContinue === true
               });
               return { ...result, permissionReason };
             } catch (error) {

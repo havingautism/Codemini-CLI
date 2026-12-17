@@ -456,7 +456,7 @@ function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, blocksB
         assistantMessage: buildAssistantMessage({})
       };
     }
-    throw new Error('Anthropic gateway stream returned empty assistant response');
+    throw new Error('Anthropic gateway stream returned empty assistant response', { cause: { code: 'MODEL_EMPTY_STREAM' } });
   }
 
   return {
@@ -505,6 +505,7 @@ export async function createChatCompletionStream({
   toolChoice,
   reasoningEffort,
   onPayloadPrepared,
+  detectInterruptedStream = false,
   onTextDelta,
   onReasoningDelta,
   onToolCallDelta,
@@ -656,6 +657,10 @@ export async function createChatCompletionStream({
       }
     }
 
+    if (detectInterruptedStream && (!messageStopped
+        || /^(length|max_tokens)$/i.test(finishReason))) {
+      throw Object.assign(new Error('Model stream ended before completion'), { code: 'GOAL_MODEL_STREAM_INTERRUPTED' });
+    }
     return buildFinalStreamResult(text, toolCallsByIndex, usage, messages, blocksByIndex, finishReason, messageStopped);
   } finally {
     timeoutSignal.removeEventListener('abort', onTimeoutAbort);

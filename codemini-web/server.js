@@ -1503,11 +1503,12 @@ export function createWebRuntimeApi({
     if (!bridge) return true;
     try {
       if (body.action === "resume") {
-        if (typeof body.id !== "string" || !body.id) {
+        if (typeof body.id !== "string" || !body.id ||
+          (body.autoContinue !== undefined && typeof body.autoContinue !== "boolean")) {
           jsonResponse(res, { error: true, message: "This goal is no longer available." }, 400);
           return true;
         }
-        const result = submitOperation(body.sessionId, (target) => target.handleGoalControl("resume", body.id));
+        const result = submitOperation(body.sessionId, (target) => target.handleGoalControl("resume", body.id, { autoContinue: body.autoContinue }));
         jsonResponse(res, result, result.accepted ? 202 : 409);
       } else {
         const result = bridge.handleGoalControl(body.action, body.id);

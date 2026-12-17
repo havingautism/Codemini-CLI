@@ -211,11 +211,11 @@ export async function closeVisualFeedback(sessionId, options = {}) {
   }));
 }
 
-export async function controlGoal(sessionId, action, id) {
+export async function controlGoal(sessionId, action, id, options) {
   return readJsonOrThrow(await api('/api/chat/goal/control', {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ sessionId, action, id }),
+    body: JSON.stringify({ sessionId, action, id, ...options }),
   }));
 }
 

@@ -373,7 +373,7 @@ function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, finishR
         finishReason: finishReason || ''
       };
     }
-    throw new Error('Gateway stream returned empty assistant response');
+    throw new Error('Gateway stream returned empty assistant response', { cause: { code: 'MODEL_EMPTY_STREAM' } });
   }
 
   return {
@@ -523,6 +523,7 @@ export async function createChatCompletionStream({
   toolChoice,
   payloadExtras,
   onPayloadPrepared,
+  detectInterruptedStream = false,
   restrictStreamOptionsFallback = false,
   reasoningEffort,
   reasoningParameter,
@@ -658,6 +659,10 @@ export async function createChatCompletionStream({
     cleanup();
   }
 
+  if (detectInterruptedStream && (!finishReason || (toolCallsByIndex.size > 0 && !streamDone)
+      || /^(length|max_tokens)$/i.test(finishReason))) {
+    throw Object.assign(new Error('Model stream ended before completion'), { code: 'GOAL_MODEL_STREAM_INTERRUPTED' });
+  }
   const result = buildFinalStreamResult(text, toolCallsByIndex, usage, messages, finishReason, streamDone);
   return {
     ...result,

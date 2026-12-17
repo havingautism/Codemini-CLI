@@ -768,6 +768,7 @@ export function applyStreamEventToMessage(message, event, options = {}) {
       } else {
         segments = finishStreamingTextSegments(segments);
       }
+      if (event.interrupted) return settleIncompleteTranscriptMessage({ ...next, segments }, { reason: "failed" });
       return {
         ...next,
         ...(options.markCompleteOnResponse ? { isComplete: true } : {}),

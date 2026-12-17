@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { setTimeout as waitForRecovery } from 'node:timers/promises';
 import { atomicWriteUtf8 } from './atomic-write.js';
 import { getBaseConfigDir } from './paths.js';
 import { getGlobalDatabase } from './sqlite-database.js';
@@ -12,6 +13,8 @@ import { isShellToolName } from './shell-tool-name.js';
 import { DEFAULT_GOAL_ROUND_LIMIT, isGoalRoundLimit } from './goal-rounds.js';
 
 const MAX_STALLS = 3;
+const MAX_AUTO_CONTINUATIONS = 2;
+const MAX_RECOVERY_DELAY_MS = 30_000;
 const RECENT_RECEIPTS = 12;
 const OLDER_RECEIPTS = 52;
 const BOOKKEEPING_TOOLS = new Set([
@@ -164,7 +167,7 @@ function reviewGoalEvidence(criteria, evidence, checks) {
 // Keep the latest receipts in detail. Older citations get priority over
 // incidental reads, but must still be assessed again against the current state.
 function retainGoalEvidence(state, recent) {
-  const all = [...state.evidence, ...recent];
+  const all = [...new Map([...state.evidence, ...recent].map(item => [item.evidenceId, item])).values()];
   const older = all.slice(0, -RECENT_RECEIPTS);
   const cited = new Set(state.citedEvidenceIds);
   const keep = new Set(older.filter(item => cited.has(item.evidenceId)).slice(-OLDER_RECEIPTS));
@@ -186,8 +189,9 @@ export function normalizeGoalRequest(input) {
   const constraints = typeof input.constraints === 'string' ? input.constraints.trim() : '';
   const roundLimit = input.roundLimit === undefined ? DEFAULT_GOAL_ROUND_LIMIT : input.roundLimit;
   if (!objective || objective.length + criteria.length + constraints.length > 8000 ||
-      !isGoalRoundLimit(roundLimit)) return null;
-  return { action: 'start', objective, criteria, constraints, roundLimit };
+      !isGoalRoundLimit(roundLimit) ||
+      (input.autoContinue !== undefined && typeof input.autoContinue !== 'boolean')) return null;
+  return { action: 'start', objective, criteria, constraints, roundLimit, autoContinue: input.autoContinue === true };
 }
 
 function changeGoalState(sessionId, expected, changes) {
@@ -214,7 +218,7 @@ export function readGoalState(sessionId) {
   const goalState = JSON.parse(row.payload_json);
   if (goalState.status === 'active' && ownerExited(goalState.ownerPid)) {
     return changeGoalState(sessionId, goalState, {
-      status: 'paused', reason: 'The previous process stopped.'
+      status: 'paused', reason: 'The previous process stopped.', recovering: false
     }) || readGoalState(sessionId);
   }
   return goalState;
@@ -238,7 +242,8 @@ export function beginGoalState(sessionId, command) {
     }
     const goalState = changeGoalState(sessionId, current, {
       status: 'active', reason: current.acceptancePending ? current.reason : '', stalls: current.acceptancePending ? current.stalls : 0, ownerPid: process.pid,
-      roundLimit, iterationLimit
+      roundLimit, iterationLimit, recovering: false,
+      autoContinue: command.autoContinue ?? current.autoContinue === true
     });
     return goalState ? { goalState } : { error: 'The goal changed. Try again from its card.' };
   }
@@ -249,6 +254,7 @@ export function beginGoalState(sessionId, command) {
     id: randomUUID(), revision: 0, status: 'active', ownerPid: process.pid,
     objective: command.objective, criteria: command.criteria, constraints: command.constraints,
     roundLimit: command.roundLimit, iterationLimit: command.roundLimit,
+    autoContinue: command.autoContinue === true, recovering: false,
     iteration: 0, stalls: 0, reason: '', evidence: [], citedEvidenceIds: [], progress: null, acceptancePending: false,
     recentSuccessFingerprints: [], permissionBlock: '', executionPending: false
   };
@@ -268,6 +274,9 @@ export function publicGoalState(goalState) {
   const { id, objective, criteria, constraints, status, iteration, iterationLimit, reason } = goalState;
   return {
     id, objective, criteria, constraints, status, iteration, iterationLimit, reason,
+    ...(goalState.autoContinue === true ? { autoContinue: true } : {}),
+    ...(status === 'active' && goalState.recovering ? { recovering: true } : {}),
+    ...(status === 'active' && goalState.acceptancePending ? { checking: true } : {}),
     ...(goalState.progress?.markdown ? { progressMarkdown: goalState.progress.markdown } : {}),
   };
 }
@@ -342,7 +351,7 @@ function collectMachineEvidence(messages, startIndex, iteration) {
 async function judgeGoalState(goalState, report, config, signal, permissionReason) {
   const criteria = goalCriteria(goalState);
   const modelOptions = resolveAuxiliaryModel(config);
-  const result = await createChatCompletion({
+  const request = () => createChatCompletion({
     sdkProvider: config.sdk?.provider,
     baseUrl: config.gateway?.base_url,
     apiKey: config.gateway?.api_key,
@@ -366,9 +375,18 @@ async function judgeGoalState(goalState, report, config, signal, permissionReaso
     maxTokens: Math.min(modelOptions.maxTokens ?? Infinity, 1024),
     // This is a tool-free review of saved evidence, so retrying a transient
     // gateway failure here never replays execution or consumes another round.
-    maxRetries: 1,
+    maxRetries: 0,
     signal
   });
+  let result;
+  try {
+    result = await request();
+  } catch (error) {
+    const delay = Math.max(250, error?.retryAfterMs ?? 0);
+    if (signal.aborted || delay > MAX_RECOVERY_DELAY_MS || !isTransientGoalModelError(error)) throw error;
+    await waitForRecovery(delay, undefined, { signal });
+    result = await request();
+  }
   const verdict = parseModelJsonObject(result?.text);
   if (!['continue', 'blocked', 'unreachable', 'done'].includes(verdict?.verdict) ||
       typeof verdict.reason !== 'string' || !verdict.reason.trim()) return null;
@@ -386,22 +404,51 @@ async function judgeGoalState(goalState, report, config, signal, permissionReaso
 export async function runGoalState({ session, goalState, config, signal, execute, onState, shouldYield }) {
   const sessionId = session.id;
   const finish = (status, reason, changes = {}) => {
-    changeGoalState(sessionId, goalState, { status, reason, ...changes });
+    changeGoalState(sessionId, goalState, { status, reason, recovering: false, ...changes });
     const latest = readGoalState(sessionId);
     if (latest?.id === goalState.id) onState?.(publicGoalState(latest));
     return { type: 'goal', goalState: latest?.id === goalState.id ? publicGoalState(latest) : null };
   };
   let feedback = goalState.reason;
   let activeExecutionStartIndex = null;
-  const pauseForModel = (error, permissionReason = '') => {
+  let autoContinuations = 0;
+  let continuingInterruptedRound = false;
+  const recoverySnapshot = (permissionReason = '') => {
     const roundEvidence = activeExecutionStartIndex === null ? []
       : collectMachineEvidence(session.messages, activeExecutionStartIndex, goalState.iteration);
-    return finish('paused', goalModelPauseReason(error, config), {
+    return {
       evidence: retainGoalEvidence(goalState, roundEvidence),
       permissionBlock: permissionReason || goalState.permissionBlock,
+    };
+  };
+  const pauseForModel = (error, permissionReason) => finish('paused',
+    permissionReason || goalState.permissionBlock || (autoContinuations >= MAX_AUTO_CONTINUATIONS
+      ? (getReplyLanguage(config) === 'zh' ? '已达自动续跑上限。进度已保留，可手动继续。'
+        : 'Automatic continuation limit reached. Progress was saved; you can resume manually.')
+      : goalModelPauseReason(error, config)),
+    recoverySnapshot(permissionReason));
+
+  const scheduleRecovery = async (error, { permissionReason, review = false } = {}) => {
+    if (!goalState.autoContinue || signal.aborted || shouldYield?.()
+        || permissionReason || goalState.permissionBlock
+        || autoContinuations >= MAX_AUTO_CONTINUATIONS) return false;
+    const delay = Math.max(300 * 2 ** autoContinuations, error?.retryAfterMs ?? 0);
+    if (delay > MAX_RECOVERY_DELAY_MS) return false;
+    const saved = changeGoalState(sessionId, goalState, {
+      ...(!review ? recoverySnapshot() : {}),
+      recovering: true,
     });
+    if (!saved) return false;
+    goalState = saved;
+    autoContinuations += 1;
+    onState?.(publicGoalState(saved));
+    await waitForRecovery(delay, undefined, { signal });
+    return true;
   };
   try {
+    // A manual resume with pending acceptance may not start an agent turn at
+    // all. Acknowledge the state change before waiting on the reviewer.
+    if (goalState.acceptancePending) onState?.(publicGoalState(goalState));
     while (true) {
       if (signal.aborted) return finish('paused', 'Stopped by the user.');
       const current = readGoalState(sessionId);
@@ -410,33 +457,53 @@ export async function runGoalState({ session, goalState, config, signal, execute
       let report = goalState.pendingAcceptance?.report || '';
       let observedPermissionReason = goalState.pendingAcceptance?.permissionReason || '';
       if (!goalState.acceptancePending) {
-        if (goalState.iterationLimit !== null && goalState.iteration >= goalState.iterationLimit) {
+        if (!continuingInterruptedRound && goalState.iterationLimit !== null && goalState.iteration >= goalState.iterationLimit) {
           return finish('exhausted', feedback);
         }
         const recoveringExecution = goalState.executionPending;
         const claimed = changeGoalState(sessionId, goalState, {
-          iteration: goalState.iteration + 1,
-          executionPending: true,
+          iteration: goalState.iteration + (continuingInterruptedRound ? 0 : 1),
+          executionPending: true, recovering: false,
         });
         if (!claimed) return finish('paused', '');
         goalState = claimed;
         const startIndex = session.messages.length;
-        activeExecutionStartIndex = startIndex;
+        if (!continuingInterruptedRound) activeExecutionStartIndex = startIndex;
+        continuingInterruptedRound = false;
         onState?.(publicGoalState(goalState));
         const nextWork = [
           recoveringExecution
-            ? 'A previous execution was interrupted. Reconcile its saved tool results and verify state before repeating any operation with side effects. If its outcome is uncertain, pause instead of retrying blindly.'
+            ? 'A previous execution was interrupted. Continue from the interruption, including any unfinished answer, without repeating the completed work. Reconcile saved tool results and verify state before repeating any operation with side effects. If its outcome is uncertain, pause instead of retrying blindly.'
             : '',
           feedback,
         ].filter(Boolean).join('\n');
-        const result = await execute(goalState, nextWork);
-        if (signal.aborted || result?.aborted) return finish('paused', 'Stopped by the user.');
+        let result;
+        try {
+          result = await execute(goalState, nextWork);
+        } catch (error) {
+          if (signal.aborted) return finish('paused', 'Stopped by the user.', recoverySnapshot(error?.goalPermissionReason));
+          if (!error?.goalModelRequestFailure) throw error;
+          const retryable = isTransientGoalModelError(error) || error.code === 'GOAL_MODEL_STREAM_INTERRUPTED'
+            || error.cause?.cause?.code === 'MODEL_EMPTY_STREAM';
+          if (!retryable || !await scheduleRecovery(error, { permissionReason: error.goalPermissionReason })) {
+            return pauseForModel(error, error.goalPermissionReason);
+          }
+          continuingInterruptedRound = true;
+          continue;
+        }
+        if (signal.aborted || result?.aborted) return finish('paused', 'Stopped by the user.', recoverySnapshot(result?.permissionReason));
         const latest = readGoalState(sessionId);
         if (latest?.id !== goalState.id || latest.revision !== goalState.revision) return finish('paused', '');
         if (result?.type !== 'assistant') return finish('paused', result?.text || 'Execution did not complete a turn.');
-        if (result.stopReason === 'incomplete_retries') return pauseForModel(null, result.permissionReason);
+        if (result.stopReason === 'incomplete_retries') {
+          if (!await scheduleRecovery(null, { permissionReason: result.permissionReason })) {
+            return pauseForModel(null, result.permissionReason);
+          }
+          continuingInterruptedRound = true;
+          continue;
+        }
         report = redactReviewText([result.stopReason ? `Execution stopped: ${result.stopReason}` : '', result.text].filter(Boolean).join('\n')).slice(-3000);
-        const recentEvidence = collectMachineEvidence(session.messages, startIndex, goalState.iteration);
+        const recentEvidence = collectMachineEvidence(session.messages, activeExecutionStartIndex, goalState.iteration);
         // Only new successful receipts can reset the stall counter. A stream
         // of distinct errors, or rereading the same evidence alongside such
         // errors, must not keep an unlimited Goal running indefinitely.
@@ -457,7 +524,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
         const permissionBlock = recovered ? '' : reason;
         const recorded = changeGoalState(sessionId, goalState, {
           evidence, recentSuccessFingerprints, stalls, permissionBlock, progress, acceptancePending: true, executionPending: false,
-          pendingAcceptance: { report, permissionReason: observedPermissionReason },
+          pendingAcceptance: { report, permissionReason: observedPermissionReason }, recovering: false,
         });
         if (!recorded) return finish('paused', '');
         goalState = recorded;
@@ -475,10 +542,19 @@ export async function runGoalState({ session, goalState, config, signal, execute
         verdict = await judgeGoalState(goalState, report, config, signal, observedPermissionReason || permissionBlock || '');
       } catch (error) {
         if (signal.aborted) return finish('paused', 'Stopped by the user.');
+        if (isTransientGoalModelError(error)
+          && await scheduleRecovery(error, { permissionReason: observedPermissionReason, review: true })) continue;
         return finish('paused', permissionBlock || `Acceptance check failed: ${error?.message || 'Unknown error'}`);
       }
       if (signal.aborted) return finish('paused', 'Stopped by the user.');
-      if (!verdict) return finish('paused', permissionBlock || 'The acceptance check returned no usable result.');
+      if (!verdict) {
+        // A malformed reply is not an acceptance or a blocker from the model.
+        // Recheck the same saved evidence; never skip the completion gate.
+        if (await scheduleRecovery(null, { permissionReason: observedPermissionReason, review: true })) continue;
+        return finish('paused', permissionBlock || (getReplyLanguage(config) === 'zh'
+          ? '未收到有效验收结果。点继续只会重做验收。'
+          : 'No usable acceptance result. Resume to retry only the acceptance check.'));
+      }
       const retained = new Set(goalState.evidence.map(item => item.evidenceId));
       const checked = {
         acceptancePending: false,
@@ -503,8 +579,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
       feedback = verdict.reason;
     }
   } catch (error) {
-    if (signal.aborted) return finish('paused', 'Stopped by the user.');
-    if (error?.goalModelRequestFailure) return pauseForModel(error, error.goalPermissionReason);
+    if (signal.aborted) return finish('paused', 'Stopped by the user.', recoverySnapshot());
     if (goalState.permissionBlock) return finish('paused', goalState.permissionBlock);
     return finish('failed', `Goal execution or acceptance check failed. ${error?.message || 'Unknown error'}`);
   }
