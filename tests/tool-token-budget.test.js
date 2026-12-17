@@ -77,3 +77,22 @@ test('alias-only parameters stay out of the model schema', () => {
   assert.equal(grep.query, undefined);
   assert.equal(grep.pattern.type, 'string');
 });
+
+test('item-level task updates are advertised only for assigned checklists', () => {
+  const options = {
+    workspaceRoot: '/workspace',
+    platform: 'linux',
+    config: { sandbox: { enabled: false } },
+  };
+  const schema = (assignedChecklist) => getBuiltinTools({ ...options, assignedChecklist })
+    .definitions.find(({ function: fn }) => fn.name === 'tasks').function.parameters;
+
+  const primary = schema(false);
+  assert.deepEqual(Object.keys(primary.properties), ['tasks']);
+  assert.deepEqual(primary.required, ['tasks']);
+
+  const delegated = schema(true);
+  assert.deepEqual(Object.keys(delegated.properties), ['tasks', 'updates']);
+  assert.equal(delegated.required, undefined, 'updates-only calls must be valid');
+  assert.deepEqual(delegated.properties.updates.items.required, ['id', 'status']);
+});

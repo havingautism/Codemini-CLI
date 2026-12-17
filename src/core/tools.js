@@ -4284,8 +4284,9 @@ export function getBuiltinTools({
       type: "function",
       function: {
         name: "tasks",
-        description:
-          "Track multi-step work. Use tasks for full replacement, or updates to set the status of numbered items in an assigned delegation checklist. Pass exactly one. Mark items in_progress when starting and completed once verified. Leave unfinished work open. Skip a single trivial step.",
+        description: assignedChecklist
+          ? "Track assigned work with updates by item ID, or replace tasks without changing titles or order. Pass exactly one. Mark completed only when verified."
+          : "Replace the whole task list. Use it for multi-step work, keep one item in_progress, and mark items completed as you verify them. Before your final response, update any remaining statuses from the actual results; leave unfinished work open. Skip a single trivial step.",
         parameters: {
           type: "object",
           properties: {
@@ -4303,21 +4304,24 @@ export function getBuiltinTools({
                 },
                 required: ["content", "status"],
               },
-              description: "Full replacement list. For assigned tasks, keep the titles and order unchanged.",
+              description: "Full replacement list.",
             },
-            updates: {
-              type: "array",
-              description: "Status changes for a delegated checklist; IDs are one-based and local to the branch.",
-              items: {
-                type: "object",
-                properties: {
-                  id: { type: "integer", minimum: 1 },
-                  status: { type: "string", enum: ["pending", "in_progress", "completed"] },
+            ...(assignedChecklist ? {
+              updates: {
+                type: "array",
+                description: "Status changes for a delegated checklist; IDs are one-based and local to the branch.",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "integer", minimum: 1 },
+                    status: { type: "string", enum: ["pending", "in_progress", "completed"] },
+                  },
+                  required: ["id", "status"],
                 },
-                required: ["id", "status"],
               },
-            },
+            } : {}),
           },
+          ...(assignedChecklist ? {} : { required: ["tasks"] }),
         },
       },
     },
