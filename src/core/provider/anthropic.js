@@ -430,18 +430,19 @@ function isCompleteJsonObjectInput(raw) {
 }
 
 // Some gateways close the stream after message_delta without message_stop.
-// A normal stop_reason plus closed tool blocks with complete JSON input is enough.
+// For tool calls, only tool_use can stand in for the missing message_stop.
 function anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped) {
   if (!finishReason.trim() || isCompletionTruncated(finishReason)) return false;
-  if (messageStopped) return true;
+  if (messageStopped || toolCallsByIndex.size === 0) return true;
+  if (finishReason.trim() !== 'tool_use') return false;
   return Array.from(toolCallsByIndex.values())
     .every((tc) => tc.closed === true && isCompleteJsonObjectInput(tc.arguments || '{}'));
 }
 
 function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, blocksByIndex, finishReason = '', messageStopped = false) {
   // A closed block alone is not authority to execute tools: EOF can precede
-  // message completion. Require a normal stop_reason, plus message_stop or
-  // closed tool blocks with complete JSON input.
+  // message completion. Without message_stop, require explicit tool_use
+  // and closed tool blocks with complete JSON input.
   const messageComplete = anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped);
   const toolCalls = Array.from(toolCallsByIndex.entries())
     .sort((a, b) => a[0] - b[0])
