@@ -1373,6 +1373,7 @@ body {
 }
 
 .codemini-delegation-panel {
+  border-left: 0;
   margin-inline-start: clamp(10px, 2vw, 20px);
   margin-inline-end: 8px;
   padding-inline-start: clamp(8px, 1.5vw, 14px);
