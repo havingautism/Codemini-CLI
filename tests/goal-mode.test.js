@@ -939,3 +939,65 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
     }
   }
 });
+
+test('Goal executes a whole tool call whose stream ends after finish_reason without [DONE]', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-nodone-'));
+  const previousDir = process.env.CODEMINI_GLOBAL_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    closeSqliteDatabasesForTests();
+    if (previousDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousDir;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  await fs.writeFile(path.join(dir, 'receipt.txt'), 'DONE ONCE');
+  const config = {
+    sdk: { provider: 'openai-compatible' },
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', timeout_ms: 3000 },
+    model: { name: 'fixture', reasoning_enabled: false },
+    execution: { mode: 'normal', approval_mode: 'full_access', max_steps: 6 },
+    sandbox: { enabled: false }, memory: { enabled: false },
+  };
+  await saveConfig(config);
+  for (const autoContinue of [false, true]) {
+    const session = await createSession(dir);
+    let requests = 0;
+    let reads = 0;
+    let recoveries = 0;
+    const frames = (delta, finish = null) => sse({ choices: [{ index: 0, delta, finish_reason: finish }] });
+    const stream = payload => new Response(payload, { headers: { 'content-type': 'text/event-stream' } });
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const respond = content => Response.json({ choices: [{ message: { content } }] });
+      if (!body.stream) {
+        if (!body.messages[0].content.startsWith('Independently assess')) return respond('Fixture title');
+        const { machineEvidence } = JSON.parse(body.messages.at(-1).content);
+        return respond(JSON.stringify({ verdict: 'done', reason: 'Verified',
+          checks: [{ criterionId: 'c1', evidenceIds: [machineEvidence[0].evidenceId] }] }));
+      }
+      if (++requests === 1) {
+        // Gateway closes right after finish_reason: tool_calls and omits data: [DONE].
+        return stream(frames({ tool_calls: [{ index: 0, id: 'read-nodone', type: 'function',
+          function: { name: 'read', arguments: '{"path":"receipt.txt"}' } }] }, 'tool_calls'));
+      }
+      return stream(frames({ content: 'Verified with the receipt.' }, 'stop'));
+    };
+    const runtime = await createChatRuntime({ config, session, workspaceRoot: dir, systemPrompt: 'Fixture.' });
+    try {
+      const result = await runtime.submitMessage({
+        goalState: { objective: 'Verify the saved result', roundLimit: 3, autoContinue },
+      }, event => {
+        if (event.type === 'goal:state' && event.goalState.recovering) recoveries++;
+        if (event.type === 'tool:start' && event.name === 'read') reads++;
+      });
+      assert.equal(result.goalState.status, 'completed', `auto=${autoContinue}: ${result.goalState.reason}`);
+      assert.equal(result.goalState.iteration, 1, `auto=${autoContinue}`);
+      assert.equal(reads, 1, `auto=${autoContinue}`);
+      assert.equal(recoveries, 0, `auto=${autoContinue}`);
+    } finally {
+      await runtime.dispose();
+    }
+  }
+});

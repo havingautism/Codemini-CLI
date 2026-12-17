@@ -418,10 +418,31 @@ function emptyToolCall(index) {
   };
 }
 
+function isCompleteJsonObjectInput(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return true;
+  try {
+    const parsed = JSON.parse(text);
+    return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+// Some gateways close the stream after message_delta without message_stop.
+// A normal stop_reason plus closed tool blocks with complete JSON input is enough.
+function anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped) {
+  if (!finishReason.trim() || isCompletionTruncated(finishReason)) return false;
+  if (messageStopped) return true;
+  return Array.from(toolCallsByIndex.values())
+    .every((tc) => tc.closed === true && isCompleteJsonObjectInput(tc.arguments || '{}'));
+}
+
 function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, blocksByIndex, finishReason = '', messageStopped = false) {
   // A closed block alone is not authority to execute tools: EOF can precede
-  // message completion. Gateways must also provide the Anthropic terminal events.
-  const messageComplete = messageStopped && Boolean(finishReason.trim()) && !isCompletionTruncated(finishReason);
+  // message completion. Require a normal stop_reason, plus message_stop or
+  // closed tool blocks with complete JSON input.
+  const messageComplete = anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped);
   const toolCalls = Array.from(toolCallsByIndex.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([, tc], i) => ({
@@ -657,7 +678,7 @@ export async function createChatCompletionStream({
       }
     }
 
-    if (detectInterruptedStream && (!messageStopped
+    if (detectInterruptedStream && (!anthropicMessageComplete(toolCallsByIndex, finishReason, messageStopped)
         || /^(length|max_tokens)$/i.test(finishReason))) {
       throw Object.assign(new Error('Model stream ended before completion'), { code: 'GOAL_MODEL_STREAM_INTERRUPTED' });
     }

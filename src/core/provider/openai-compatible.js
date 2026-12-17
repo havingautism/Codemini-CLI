@@ -348,10 +348,30 @@ function isSuccessfulToolCompletion(finishReason) {
   return ['tool_calls', 'stop', 'function_call'].includes(normalizeFinishReason(finishReason));
 }
 
+// Some compatible gateways close the stream after finish_reason without sending
+// [DONE]. A successful finish_reason plus complete JSON arguments is enough.
+function isCompleteJsonObjectArguments(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return true;
+  try {
+    const parsed = JSON.parse(text);
+    return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+function toolArgumentsComplete(toolCallsByIndex, finishReason, streamDone) {
+  if (!isSuccessfulToolCompletion(finishReason)) return false;
+  if (streamDone) return true;
+  return Array.from(toolCallsByIndex.values())
+    .every((tc) => isCompleteJsonObjectArguments(tc.arguments || '{}'));
+}
+
 function buildFinalStreamResult(text, toolCallsByIndex, usage, messages, finishReason = '', streamDone = false) {
-  // Choice completion and transport completion are both required. Neither EOF
-  // after finish_reason nor a gateway's bare [DONE] proves a complete tool call.
-  const argumentsComplete = streamDone && isSuccessfulToolCompletion(finishReason);
+  // A successful finish_reason is required. Without [DONE], complete JSON
+  // arguments are also required; a bare [DONE] alone proves nothing.
+  const argumentsComplete = toolArgumentsComplete(toolCallsByIndex, finishReason, streamDone);
   const toolCalls = Array.from(toolCallsByIndex.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([, tc], i) => ({
@@ -659,7 +679,8 @@ export async function createChatCompletionStream({
     cleanup();
   }
 
-  if (detectInterruptedStream && (!finishReason || (toolCallsByIndex.size > 0 && !streamDone)
+  if (detectInterruptedStream && (!finishReason || (toolCallsByIndex.size > 0
+      && !toolArgumentsComplete(toolCallsByIndex, finishReason, streamDone))
       || /^(length|max_tokens)$/i.test(finishReason))) {
     throw Object.assign(new Error('Model stream ended before completion'), { code: 'GOAL_MODEL_STREAM_INTERRUPTED' });
   }
