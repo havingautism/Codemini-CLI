@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { processPage, processRows, splitProcessToolGroups } from "../codemini-web/client/src/lib/answer-process.js";
+import { processPage, processPages, processRows, splitProcessToolGroups, visibleProcessPageNumbers } from "../codemini-web/client/src/lib/answer-process.js";
 
 test("process pages count individual calls and preserve interleaved thoughts", () => {
   const cards = Array.from({ length: 41 }, (_, id) => ({ id }));
@@ -29,6 +29,21 @@ test("latest page is full and older pages cover all rows exactly once", () => {
     }
     assert.equal(page.start, 0);
   }
+});
+
+test("numbered pages stay aligned to the newest rows", () => {
+  const pages = processPages(43);
+  assert.equal(pages.pageCount, 3);
+  assert.equal(pages.page, 3);
+  assert.deepEqual(pages.pages.map((item) => [item.start, item.end, item.pageEnd]), [
+    [0, 3, 3],
+    [3, 23, 23],
+    [23, 43, null],
+  ]);
+  assert.equal(processPages(43, 3).page, 1);
+  assert.equal(processPages(43, 23).page, 2);
+  assert.equal(processPages(68, 23).page, 2);
+  assert.deepEqual(visibleProcessPageNumbers(6, 12), [1, null, 5, 6, 7, null, 12]);
 });
 
 test("new calls leave the selected older range in place until returning to latest", () => {

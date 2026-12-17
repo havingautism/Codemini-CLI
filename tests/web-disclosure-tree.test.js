@@ -123,7 +123,16 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
   );
   assert.match(
     plan,
-    /function SubagentTaskDetails[\s\S]*?<details className="codemini-delegation-brief[\s\S]*?<summary[^>]+>[\s\S]*?planStepTask[\s\S]*?codemini-delegation-brief-content[^"]*max-h-48[^"]*overflow-y-auto/,
+    /function SubagentTaskDetails[\s\S]*?codemini-delegation-brief[\s\S]*?planStepTask[\s\S]*?codemini-delegation-brief-content[^"]*max-h-48[^"]*overflow-y-auto/,
+  );
+  assert.doesNotMatch(
+    plan,
+    /function SubagentTaskDetails[\s\S]*?<(?:details|summary)[\s\S]*?function SubagentDependencyDetails/,
+    'task details stay open instead of folding',
+  );
+  assert.match(
+    plan,
+    /isDelegationCard \? <SubagentTaskDetails task=\{goal\} \/> : null\}/,
   );
   assert.match(
     plan,

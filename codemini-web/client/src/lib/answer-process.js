@@ -240,6 +240,45 @@ export function processPage(total, pageEnd = null) {
   };
 }
 
+// Pages are aligned to the newest rows, so the last page stays full.
+// The final page uses a null end and keeps following new rows.
+export function processPages(total, pageEnd = null) {
+  const safeTotal = Math.max(0, Number(total) || 0);
+  const pageCount = Math.max(1, Math.ceil(safeTotal / PROCESS_PAGE_SIZE));
+  const firstLength = safeTotal - (pageCount - 1) * PROCESS_PAGE_SIZE;
+  const pages = [];
+  for (let index = 0; index < pageCount; index += 1) {
+    const end = index === pageCount - 1 ? safeTotal : firstLength + index * PROCESS_PAGE_SIZE;
+    pages.push({
+      number: index + 1,
+      start: index === 0 ? 0 : end - PROCESS_PAGE_SIZE,
+      end,
+      pageEnd: index === pageCount - 1 ? null : end,
+    });
+  }
+  const viewed = processPage(safeTotal, pageEnd);
+  let index = pages.findIndex((item) => item.start === viewed.start && item.end === viewed.end);
+  if (index < 0) {
+    index = pages.findIndex((item) => viewed.end > item.start && viewed.end <= item.end);
+  }
+  return { page: index >= 0 ? index + 1 : pageCount, pageCount, pages };
+}
+
+export function visibleProcessPageNumbers(page, pageCount) {
+  if (pageCount <= 7) return Array.from({ length: pageCount }, (_, index) => index + 1);
+  const keep = new Set([1, pageCount]);
+  for (let number = page - 1; number <= page + 1; number += 1) {
+    if (number >= 1 && number <= pageCount) keep.add(number);
+  }
+  const sorted = [...keep].sort((left, right) => left - right);
+  const visible = [];
+  sorted.forEach((number, index) => {
+    if (index > 0 && number - sorted[index - 1] > 1) visible.push(null);
+    visible.push(number);
+  });
+  return visible;
+}
+
 /**
  * During a reply, only the newest thinking block stays expanded.
  * Tool calls, answer text, and plans do not collapse it. The previous

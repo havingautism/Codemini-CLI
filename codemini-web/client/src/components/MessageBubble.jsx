@@ -32,7 +32,9 @@ import {
   layoutAnswerProcessWithPlans,
   PROCESS_PAGE_SIZE,
   processPage,
+  processPages,
   processRows,
+  visibleProcessPageNumbers,
   splitProcessToolGroups,
 } from "@/lib/answer-process.js";
 import {
@@ -129,6 +131,8 @@ import {
   Moon,
   Notebook,
   Play,
+  SkipBack,
+  SkipForward,
   XCircle,
 } from "@/lib/icons";
 
@@ -2242,25 +2246,49 @@ function renderGroupItem(group, i, pin = null) {
   return null;
 }
 
+function fillProcessText(key, values) {
+  return Object.entries(values).reduce(
+    (text, [name, value]) => text.replaceAll(`{{${name}}}`, String(value)),
+    t(key),
+  );
+}
+
 function ProcessTimeline({ groups, pin }) {
   const [pageEnd, setPageEnd] = useState(null);
   const rows = useMemo(() => processRows(groups), [groups]);
-  const { start, end, older, newer } = processPage(rows.length, pageEnd);
+  const { start, end } = processPage(rows.length, pageEnd);
+  const pages = processPages(rows.length, pageEnd);
+  const numbers = visibleProcessPageNumbers(pages.page, pages.pageCount);
+  const onFirst = pages.page === 1;
+  const onLast = pages.page === pages.pageCount;
   return (
     <div className="codemini-disclosure-tree process-timeline">
       {rows.slice(start, end).map((group, i) => renderGroupItem(group, start + i, pin))}
       {rows.length > PROCESS_PAGE_SIZE && (
         <nav className="process-pages" aria-label={t("processed")}>
-          <button type="button" disabled={!older} onClick={() => setPageEnd(older)}>
-            ‹ {t("processOlder")}
+          <button type="button" disabled={onFirst}
+            aria-label={t("processFirst")} title={t("processFirst")}
+            onClick={() => setPageEnd(pages.pages[0].pageEnd)}>
+            <SkipBack size={14} aria-hidden="true" />
           </button>
-          <span aria-live="polite">{start + 1}–{end} / {rows.length}</span>
-          <button type="button" disabled={end === rows.length} onClick={() => setPageEnd(newer)}>
-            {t("processNewer")} ›
+          {numbers.map((number, index) => number == null ? (
+            <span key={`gap-${index}`} className="process-pages-gap" aria-hidden="true">…</span>
+          ) : (
+            <button key={number} type="button"
+              aria-current={number === pages.page ? "page" : undefined}
+              aria-label={fillProcessText("processPage", { page: number })}
+              onClick={() => setPageEnd(pages.pages[number - 1].pageEnd)}>
+              {number}
+            </button>
+          ))}
+          <button type="button" disabled={onLast}
+            aria-label={t("processLatest")} title={t("processLatest")}
+            onClick={() => setPageEnd(null)}>
+            <SkipForward size={14} aria-hidden="true" />
           </button>
-          <button type="button" disabled={end === rows.length} onClick={() => setPageEnd(null)}>
-            {t("processLatest")}
-          </button>
+          <span className="process-pages-count" aria-live="polite">
+            {fillProcessText("processCount", { start: start + 1, end, total: rows.length })}
+          </span>
         </nav>
       )}
     </div>

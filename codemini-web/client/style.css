@@ -1386,16 +1386,48 @@ body {
 }
 
 .codemini-delegation-panel {
-  --delegation-panel-gap: 8px;
+  --delegation-panel-gap: 10px;
+  --delegation-frame-pad: 10px;
   gap: var(--delegation-panel-gap);
   border-left: 0;
-  margin-inline-start: clamp(10px, 2vw, 20px);
-  margin-inline-end: 8px;
-  padding-inline-start: clamp(8px, 1.5vw, 14px);
+  margin: 2px 12px 10px;
+  padding: 0;
 }
 
-.codemini-delegation-panel:has(> .codemini-delegation-brief:last-child) {
-  margin-block-end: var(--delegation-panel-gap);
+.codemini-delegation-panel .codemini-answer-fold {
+  margin-block: 0;
+}
+
+.codemini-delegation-panel .codemini-answer-fold > .codemini-process-trigger {
+  padding: 4px 10px 4px var(--delegation-frame-pad);
+}
+
+.codemini-delegation-panel .codemini-answer-fold > .process-timeline {
+  margin: 2px 0 0 calc(var(--delegation-frame-pad) + 7px);
+  padding-left: 14px;
+}
+
+.codemini-delegation-frame {
+  min-width: 0;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  padding: 8px var(--delegation-frame-pad);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+
+.codemini-delegation-panel .codemini-step-usage {
+  justify-content: flex-end;
+  padding-right: var(--delegation-frame-pad);
+}
+
+.codemini-delegation-frame .msg-body > :first-child,
+.codemini-delegation-frame .msg-body > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.codemini-delegation-frame .msg-body > :last-child,
+.codemini-delegation-frame .msg-body > :last-child > :last-child {
+  margin-bottom: 0;
 }
 
 .codemini-chat-session .msg-body.codemini-goal-md {
@@ -1505,11 +1537,29 @@ body {
 }
 
 .process-pages button {
-  padding: 4px 6px;
-  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  min-width: 22px;
+  min-height: 22px;
   border-radius: 5px;
   color: inherit;
+  line-height: 1;
   cursor: pointer;
+}
+
+.process-pages button[aria-current="page"] {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.process-pages-count {
+  margin-left: 4px;
+}
+
+.process-pages-gap {
+  padding: 0 2px;
 }
 
 .process-pages button:disabled {

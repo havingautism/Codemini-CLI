@@ -11,7 +11,6 @@ import {
 } from "@/components/DisclosureLeading.jsx";
 import { TodoCard, TodoList } from "@/components/TodoList.jsx";
 import { UsageBadge } from "@/components/UsageBadge.jsx";
-import { ModelIdentityBadge } from "@/components/ModelIdentityBadge.jsx";
 import { extractLatestTodoFromPlanSteps } from "@/lib/answer-process.js";
 import { getTodoToolItems, parseMaybeJson } from "@/lib/tool-card-display.js";
 import { cn } from "@/lib/utils";
@@ -138,8 +137,24 @@ function StepAnswer({ segment }) {
   return (
     <section className="min-w-0 break-words text-[13px] leading-relaxed text-(--text-secondary)" aria-label={t("subagentHandoff")}>
       <div className="mb-1 text-xs text-(--text-muted)">{t("subagentHandoff")}</div>
-      <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
+      <div className="codemini-delegation-frame">
+        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
+      </div>
     </section>
+  );
+}
+
+function StepUsage({ step }) {
+  if (!step?.usage && !step?.model) return null;
+  return (
+    <div className="codemini-step-usage flex items-center justify-end">
+      <UsageBadge
+        usage={step.usage}
+        sdkProvider={step.sdkProvider}
+        model={step.model}
+        compact
+      />
+    </div>
   );
 }
 
@@ -169,16 +184,7 @@ function StepBody({ step, Process }) {
             "—"
           )}
         </div>
-        {step?.usage ? (
-          <div className="flex items-center justify-end gap-1">
-            <ModelIdentityBadge
-              sdkProvider={step.sdkProvider}
-              model={step.model}
-              showOnlyWhenDifferent
-            />
-            <UsageBadge usage={step.usage} />
-          </div>
-        ) : null}
+        <StepUsage step={step} />
       </div>
     );
   }
@@ -194,16 +200,7 @@ function StepBody({ step, Process }) {
           {step.summary}
         </div>
       )}
-      {step?.usage ? (
-        <div className="flex items-center justify-end gap-1">
-          <ModelIdentityBadge
-            sdkProvider={step.sdkProvider}
-            model={step.model}
-            showOnlyWhenDifferent
-          />
-          <UsageBadge usage={step.usage} />
-        </div>
-      ) : null}
+      <StepUsage step={step} />
     </div>
   );
 }
@@ -221,7 +218,7 @@ function CrewWorkerMeta({ args, workers }) {
         ? t("crewSurveyHint")
         : t("crewWorkerHint");
   return (
-    <div className="mb-1 px-1 text-[11px] leading-snug text-(--text-muted)">
+    <div className="text-[11px] leading-snug text-(--text-muted)">
       {hint}
       {paths ? ` · ${paths}` : ""}
     </div>
@@ -233,14 +230,14 @@ function SubagentTaskDetails({ task }) {
   if (!text) return null;
 
   return (
-    <details className="codemini-delegation-brief min-w-0">
-      <summary className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs leading-5 text-(--text-muted) hover:bg-(--bg-hover) focus-visible:outline-2 focus-visible:outline-(--accent-blue)">
+    <section className="codemini-delegation-brief min-w-0" aria-label={t("planStepTask")}>
+      <div className="text-xs leading-5 text-(--text-muted)">
         {t("planStepTask")}
-      </summary>
-      <div className="codemini-delegation-brief-content mt-0.5 max-h-48 overflow-y-auto break-words rounded-md bg-(--bg-subtle) px-2 py-1 text-(--text-secondary)">
-        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
       </div>
-    </details>
+      <div className="codemini-delegation-brief-content codemini-delegation-frame mt-1 max-h-48 overflow-y-auto break-words text-(--text-secondary)">
+        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} className="codemini-goal-md" />
+      </div>
+    </section>
   );
 }
 
@@ -261,7 +258,7 @@ function SubagentDependencyDetails({ step, dependsOn = [] }) {
         : t("subagentDependencyReceived");
 
   return (
-    <div className="mb-1 flex min-h-8 items-center gap-2 px-1 text-[12px]">
+    <div className="flex min-h-8 items-center gap-2 text-[12px]">
       <span
         className={cn(
           "size-1.5 shrink-0 rounded-full",
@@ -471,6 +468,7 @@ export function PlanToolCard({ card, Process }) {
 
       {expanded ? (
         <div id={panelId} className={cn("codemini-disclosure-tree min-w-0", isDelegationCard && "codemini-delegation-panel")}>
+          {isDelegationCard ? <SubagentTaskDetails task={goal} /> : null}
           {isSubagent ? (
             <CrewWorkerMeta args={args} workers={crewWorkers} />
           ) : null}
@@ -514,7 +512,6 @@ export function PlanToolCard({ card, Process }) {
               {t("subagentNoDetails")}
             </div>
           )}
-          {isDelegationCard ? <SubagentTaskDetails task={goal} /> : null}
         </div>
       ) : null}
     </div>
