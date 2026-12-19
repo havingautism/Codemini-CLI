@@ -25,8 +25,12 @@ function interactiveShell(shellDefault) {
   if (process.platform === 'win32') {
     if (label === 'cmd') return { command: spec.command, args: ['/d'] };
     if (label === 'bash') return { command: spec.command, args: ['--login'] };
+    // ConPTY may fail to resolve a bare powershell.exe in a restricted PATH.
+    const command = spec.command === 'powershell.exe'
+      ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      : spec.command;
     return {
-      command: spec.command,
+      command,
       args: [
         '-NoLogo',
         '-NoProfile',

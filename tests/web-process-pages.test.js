@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { processPage, processPages, processRows, splitProcessToolGroups, visibleProcessPageNumbers } from "../codemini-web/client/src/lib/answer-process.js";
+import { timelinePages, processPage, processPages, processRows, splitProcessToolGroups, visibleProcessPageNumbers } from "../codemini-web/client/src/lib/answer-process.js";
 
 test("process pages count individual calls and preserve interleaved thoughts", () => {
   const cards = Array.from({ length: 41 }, (_, id) => ({ id }));
@@ -67,4 +67,22 @@ test("an interactive call appended to a paginated live tool batch keeps older ca
     start: 4, end: 24, older: 4, newer: null,
   });
   assert.deepEqual(groups[0].cards, [...reads, subagent, question, tail]);
+});
+
+test("history keeps page numbers and ranges stable across incoming rows", () => {
+  const selection = timelinePages(41).select(1);
+  for (const total of [42, 61, 98]) {
+    const first = timelinePages(total, selection);
+    assert.deepEqual([first.page, first.start, first.end, first.added], [1, 0, 1, total - 41]);
+    assert.deepEqual(first.select(1), selection);
+    const second = timelinePages(total, first.select(2));
+    assert.deepEqual([second.start, second.end], [1, 21]);
+    const third = timelinePages(total, second.select(3));
+    assert.deepEqual([third.start, third.end], [21, 41]);
+    const latest = timelinePages(total);
+    assert.deepEqual([latest.start, latest.end, latest.added], [total - 20, total, 0]);
+    assert.equal(latest.select(latest.pageCount), null);
+  }
+  const shorter = timelinePages(32, selection);
+  assert.deepEqual([shorter.start, shorter.end, shorter.added], [12, 32, 0]);
 });

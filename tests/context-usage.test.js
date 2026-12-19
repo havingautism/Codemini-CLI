@@ -119,11 +119,13 @@ test('runtime CTX uses the post-compact estimate until the next request reports 
       ],
       compact: {
         estimatedTokens: 11115,
+        tokensSaved: 3456,
         estimatedAt: compactAt,
         view: [
           {
             role: 'assistant',
             content: 'summary',
+            context_parts: { history: 9999 },
             at: new Date(compactAt - 10).toISOString(),
             usage: { inputTokens: 148820 },
           },
@@ -143,6 +145,8 @@ test('runtime CTX uses the post-compact estimate until the next request reports 
   });
 
   assert.equal(snapshot.currentContextTokens, 11115);
+  assert.equal(snapshot.toJSON().contextParts, undefined);
+  assert.deepEqual(snapshot.toJSON().lastCompaction, { at: compactAt, tokensSaved: 3456 });
   assert.equal(snapshot.contextUsageSource, 'estimated');
   assert.equal(snapshot.maxContextTokens, 202752);
   assert.ok(Math.abs(snapshot.contextUsagePct - (11115 / 202752) * 100) < 1e-6);

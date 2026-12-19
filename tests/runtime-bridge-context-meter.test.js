@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createChatRuntime } from '../src/core/chat-runtime.js';
 import { saveConfig } from '../src/core/config-store.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
-import { createSession } from '../src/core/session-store.js';
+import { createSession, loadSession } from '../src/core/session-store.js';
 import { RuntimeBridge } from '../codemini-web/lib/runtime-bridge.js';
 
 const sse = (payload) => `data: ${JSON.stringify(payload)}\n\n`;
@@ -41,6 +41,7 @@ test('Web CTX meter receives runtime:state after every assistant:response', asyn
     globalThis.fetch = async (_url, init) => {
       const body = JSON.parse(init.body);
       if (!body.stream) return Response.json({ choices: [{ message: { content: 'Title' } }] });
+      assert.ok(body.messages.every(message => !('context_parts' in message)));
       request += 1;
       const delta = request <= TOOL_STEPS
         ? { tool_calls: [{ index: 0, id: `call-${request}`, type: 'function', function: { name: 'read', arguments: '{}' } }] }
@@ -76,8 +77,15 @@ test('Web CTX meter receives runtime:state after every assistant:response', asyn
       assert.equal(state.busy, true);
       // The meter must reflect the usage this response just reported, not the turn-start value.
       assert.equal(state.currentContextTokens, event.usage.inputTokens);
+      assert.ok(state.contextParts.history > 0);
+      assert.ok(state.contextParts.system > 0);
+      assert.equal(state.contextParts.results > 0, step > 0);
+      assert.ok(Object.values(state.contextParts).every(Number.isSafeInteger));
       assert.equal(state.contextUsagePct, (event.usage.inputTokens / 100000) * 100);
     });
+    const reopened = await loadSession(session.id);
+    const last = reopened.messages.findLast(message => message.role === 'assistant');
+    assert.ok(last.context_parts.results > 0);
   } finally {
     globalThis.fetch = originalFetch;
     await bridge?.dispose();

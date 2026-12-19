@@ -24,6 +24,7 @@ import {
 import { describeCrewRunSubagent } from "../../../../src/core/tool-display.js";
 import { shouldSuppressCrewTaskTodos } from "@/lib/crew-ui-state.js";
 import { useApp } from "@/context/app-context.jsx";
+import { statusLabel } from "@/lib/delegation-label.js";
 import { t } from "../../i18n/index.js";
 
 const SUBAGENT_AVATAR_STYLE = new Style(bottts);
@@ -37,43 +38,6 @@ const STATUS_DOT = {
   waiting: "bg-[var(--accent-orange)]",
   blocked: "bg-[var(--accent-orange)]",
 };
-
-const STATUS_LABEL_KEY = {
-  planning: "subagentStatusReady",
-  executing: "subagentStatusRunning",
-  waiting: "subagentStatusWaiting",
-  completed: "subagentStatusDone",
-  blocked: "subagentStatusBlocked",
-  failed: "subagentStatusFailed",
-  aborted: "subagentStatusAborted",
-  cancelled: "subagentStatusCancelled",
-};
-
-const FORK_STATUS_LABEL_KEY = {
-  planning: "forkStatusReady",
-  executing: "forkStatusRunning",
-  waiting: "forkStatusWaiting",
-  completed: "forkStatusDone",
-  blocked: "forkStatusBlocked",
-  failed: "forkStatusFailed",
-  aborted: "forkStatusAborted",
-  cancelled: "forkStatusCancelled",
-};
-
-const INCOMPLETE_LABEL_KEY = {
-  timeout: "delegationTimedOut",
-  max_steps: "delegationStepLimit",
-  doom_loop: "delegationRepeatedCall",
-  incomplete_retries: "delegationRetryLimit",
-  checkpoint: "delegationPaused",
-};
-
-function statusLabel(phase, kind = "subagent", stopReason = "") {
-  if (phase === "incomplete") return t(INCOMPLETE_LABEL_KEY[stopReason] || "delegationIncomplete");
-  if (phase === "returned") return t("delegationReturned");
-  const keys = kind === "fork" ? FORK_STATUS_LABEL_KEY : STATUS_LABEL_KEY;
-  return t(keys[phase] || (kind === "fork" ? "forkStatusReady" : "subagentStatusReady"));
-}
 
 function isRunSubagentCard(card) {
   return String(card?.name || "").toLowerCase() === "run_subagent";
@@ -137,7 +101,7 @@ function StepAnswer({ segment }) {
   return (
     <section className="min-w-0 break-words text-[13px] leading-relaxed text-(--text-secondary)" aria-label={t("subagentHandoff")}>
       <div className="mb-1 text-xs text-(--text-muted)">{t("subagentHandoff")}</div>
-      <div className="codemini-delegation-frame">
+      <div className="codemini-delegation-frame max-h-48 overflow-y-auto">
         <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
       </div>
     </section>

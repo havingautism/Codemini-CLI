@@ -432,6 +432,9 @@ export function TerminalPanel({
               aria-hidden="true"
             />
             <span className="sr-only">{statusLabel}</span>
+            <span className="truncate text-[11px] font-normal text-(--text-muted)" title={t("terminalHostHint")}>
+              {t("terminalHost")}
+            </span>
           </div>
           {/* <div
             className="truncate font-mono text-[11px] text-(--text-muted)"
