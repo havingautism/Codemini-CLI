@@ -733,7 +733,7 @@ textarea, input {
 
 .codemini-disclosure button.codemini-process-trigger:is(:hover, :focus-visible, [aria-expanded="true"]),
 .codemini-disclosure .codemini-tool-row:has(> button[aria-expanded]):is(:hover, :focus-within),
-.codemini-disclosure .codemini-tool-row:has(> button[data-dock-tab][aria-expanded="true"]) {
+.codemini-disclosure .codemini-tool-row:has(> button[aria-expanded="true"]) {
   background: var(--bg-hover);
 }
 

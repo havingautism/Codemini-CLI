@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CircleNotch, Target } from "@/lib/icons";
 import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,22 +8,13 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { goalStatusKey } from "@/lib/goal-display.js";
 import { cn } from "@/lib/utils";
 import { DEFAULT_GOAL_ROUND_LIMIT, isGoalRoundLimit } from "../../../../src/core/goal-rounds.js";
 import { t } from "../../i18n/index.js";
 
 const EMPTY_GOAL = { objective: "", criteria: "", constraints: "" };
 const EDITOR_STYLE = "field-sizing-fixed resize-none rounded-2xl border-(--border-default) bg-(--bg-primary) px-4 py-3.5 text-[15px] leading-6 shadow-none hover:border-(--border-strong) focus-visible:border-primary/55 focus-visible:ring-2 focus-visible:ring-primary/15";
-const STATUS = {
-  starting: "goalStatusStarting",
-  active: "goalStatusActive",
-  paused: "goalStatusPaused",
-  exhausted: "goalStatusExhausted",
-  completed: "goalStatusCompleted",
-  failed: "goalStatusFailed",
-  cleared: "goalStatusCleared",
-};
-
 export function GoalComposer({ disabled, initialObjective, onSubmit }) {
   const [open, setOpen] = useState(false);
   const [details, setDetails] = useState(false);
@@ -266,7 +257,7 @@ function GoalMarkdown({ children }) {
   );
 }
 
-export function GoalMessageCard({ goalState, turnActive, onControl, children, docked = false }) {
+export function GoalMessageCard({ goalState, turnActive, onControl, children, docked = false, onResumingChange }) {
   const [pendingAction, setPendingAction] = useState("");
   const [error, setError] = useState("");
   const [resumeChoice, setResumeChoice] = useState(null);
@@ -279,6 +270,10 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children, do
   const showControls = id && (status === "active" || canResume);
   const selectedAutoContinue = resumeChoice?.state === goalState ? resumeChoice.checked : goalState.autoContinue === true;
   const resuming = pendingAction === "resume" || (canResume && requestedResume === goalState && turnActive);
+
+  useEffect(() => {
+    onResumingChange?.(resuming ? goalState : null);
+  }, [goalState, resuming, onResumingChange]);
 
   async function control(action) {
     setPendingAction(action);
@@ -303,8 +298,7 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children, do
           "text-xs font-medium",
           status === "active" ? "text-(--accent-blue)" : "text-(--text-secondary)",
         )}>
-          {t(resuming ? "goalResuming" : goalState.recovering ? "goalRecovering"
-            : goalState.checking ? "goalChecking" : STATUS[status] || "goalStatusStarting")}
+          {t(goalStatusKey(goalState, resuming))}
         </span>
       </div>
       <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">{goalState.objective}</p>

@@ -17,6 +17,7 @@ import {
   stripAnsi,
 } from '../codemini-web/lib/web-terminal.js';
 import { ensureNodePtySpawnHelperExecutable } from '../codemini-web/lib/node-pty-spawn-helper.js';
+import { platformShellDefault } from '../src/core/shell.js';
 
 async function withTempCwd(fn) {
   const testRoot = path.join(process.cwd(), '.codemini', 'test-terminal');
@@ -144,6 +145,29 @@ test('formatTerminalPlainText is copy-friendly', () => {
   assert.match(text, /PS \/tmp> echo hi\n/);
   assert.match(text, /\nhi$/);
   assert.equal(text.match(/pwsh · \/tmp/g)?.length, 1);
+});
+
+test('Windows ignores a legacy bash default while Unix keeps the configured shell', () => {
+  assert.equal(platformShellDefault('bash', 'win32'), 'powershell');
+  for (const platform of ['linux', 'darwin']) {
+    for (const shell of ['bash', 'powershell']) assert.equal(platformShellDefault(shell, platform), shell);
+  }
+});
+
+test('Windows terminal starts and restarts PowerShell with a saved bash default', { skip: process.platform !== 'win32' }, async () => {
+  await withTempCwd(async (cwd) => {
+    const tab = 'legacy-bash';
+    const snapshot = () => getTerminalSnapshot(cwd, 'bash', tab);
+    for (const restart of [false, true]) {
+      const initial = restart ? restartTerminal(cwd, 'bash', tab).snapshot : snapshot();
+      assert.match(initial.shell, /^(pwsh|powershell)$/i);
+      writeTerminalInput(cwd, "Write-Output ('PS_VERSION_' + $PSVersionTable.PSVersion.Major)\r", 'bash', tab);
+      for (let i = 0; i < 100 && !/PS_VERSION_\d/.test(stripAnsi(snapshot().data)); i++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.match(stripAnsi(snapshot().data), initial.shell === 'pwsh' ? /PS_VERSION_7/ : /PS_VERSION_5/);
+    }
+  });
 });
 
 test('web terminal runs hand-typed commands through a PTY', async () => {

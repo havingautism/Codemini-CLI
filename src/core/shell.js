@@ -291,6 +291,12 @@ export function probeWindowsPowerShellVersion(executable) {
   return powerShellVersions.get(executable);
 }
 
+// Windows profiles and interactive terminals ignore legacy Bash defaults.
+// Explicit low-level shell invocations still go through resolveShell unchanged.
+export function platformShellDefault(configured, platform = process.platform) {
+  return platform === 'win32' ? 'powershell' : configured;
+}
+
 function resolveWindowsPowerShell() {
   if (windowsPowerShell === undefined) {
     const result = spawnSync('where.exe', ['$PATH:pwsh.exe'], { encoding: 'utf8', windowsHide: true });

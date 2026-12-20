@@ -139,6 +139,11 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
     /function StepAnswer[\s\S]*?<section[^>]*aria-label=\{t\("subagentHandoff"\)\}>[\s\S]*?<StreamdownRenderer text=\{text\} streaming=\{false\} inlineEmbeds=\{false\} \/>[\s\S]*?function StepBody/,
     'handoffs should render as a static title and payload like task details',
   );
+  assert.match(
+    plan,
+    /function StepAnswer[\s\S]*?codemini-delegation-frame[^"]*max-h-48[^"]*overflow-y-auto[\s\S]*?function StepUsage/,
+    'long handoffs should scroll inside the same height limit as task details',
+  );
   assert.doesNotMatch(
     plan,
     /function StepAnswer[\s\S]*?(?:DisclosureRowButton|setOpen|preview)[\s\S]*?function StepBody/,

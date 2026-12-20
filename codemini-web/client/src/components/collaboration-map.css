@@ -1,0 +1,66 @@
+.cm-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.cm-map-scroll {
+  overflow: auto;
+  background: radial-gradient(var(--border-default) 1px, transparent 1px) 0 0 / 17px 17px;
+}
+.cm-map-tree {
+  --link: 30px;
+  --node: 158px;
+  --wire: var(--border-strong);
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  justify-content: center;
+  padding: 20px;
+}
+.cm-map-tree, .cm-map-tree li {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.cm-map-tree ul { margin: 0; padding: 0 0 0 var(--link); position: relative; }
+.cm-map-tree li { padding: 10px 0 10px var(--link); }
+.cm-map-tree li::before, .cm-map-tree ul::before, .cm-map-tree li::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: var(--link);
+  border-top: 1px solid var(--wire);
+}
+.cm-map-tree li::after { top: 0; bottom: 0; width: 0; border-top: none; border-left: 1px solid var(--wire); }
+.cm-map-tree li:first-child::after { top: 50%; }
+.cm-map-tree li:last-child::after { bottom: 50%; }
+.cm-map-tree button {
+  width: var(--node);
+  padding: 12px 14px;
+  border-radius: 12px;
+  text-align: left;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 2px 6px #00000008;
+  cursor: pointer;
+}
+.cm-map-tree button:is(:hover, [aria-pressed=true]) { border-color: var(--accent-blue); }
+.cm-map-tree button[aria-pressed=true] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 12%, transparent); }
+.cm-map-tree b { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.cm-map-tree svg { color: var(--accent-blue); flex-shrink: 0; }
+.cm-map-tree small { display: block; margin-top: 5px; font-size: 12px; color: var(--text-secondary); }
+.cm-map-detail, .cm-map-scroll { height: min(460px, 62dvh); }
+.cm-map-detail { overflow-y: auto; overflow-wrap: anywhere; padding: 20px; border-left: 1px solid var(--border-default); }
+.cm-map-detail h3 { font-size: 16px; font-weight: 600; }
+.cm-map-detail h4 { margin-top: 18px; font-size: 12px; color: var(--text-muted); }
+.cm-map-detail p { white-space: pre-wrap; margin-top: 12px; }
+@media (max-width: 760px) {
+  .cm-map { grid-template-columns: minmax(0, 1fr); }
+  .cm-map-tree { --link: 16px; --node: 126px; padding: 10px; }
+  .cm-map-tree li { padding-block: 5px; }
+  .cm-map-tree button { padding: 8px; }
+  .cm-map-scroll { height: min(310px, 37dvh); }
+  .cm-map-detail { height: min(300px, 35dvh); border-left: none; border-top: 1px solid var(--border-default); padding: 14px; }
+}

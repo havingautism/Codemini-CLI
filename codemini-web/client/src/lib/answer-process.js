@@ -264,6 +264,22 @@ export function processPages(total, pageEnd = null) {
   return { page: index >= 0 ? index + 1 : pageCount, pageCount, pages };
 }
 
+// Keep the same page boundaries while reading history. Only an explicit
+// jump to latest should realign the pages to newly arrived rows.
+export function timelinePages(total, selection = null) {
+  const frozen = selection && selection.total <= total;
+  const size = frozen ? selection.total : total;
+  const pages = processPages(size, frozen ? selection.end : null);
+  const current = pages.pages[pages.page - 1];
+  return {
+    ...pages, start: current.start, end: current.end, added: total - size,
+    select(number) {
+      const { end, pageEnd } = pages.pages[number - 1];
+      return pageEnd === null && size === total ? null : { total: size, end };
+    },
+  };
+}
+
 export function visibleProcessPageNumbers(page, pageCount) {
   if (pageCount <= 7) return Array.from({ length: pageCount }, (_, index) => index + 1);
   const keep = new Set([1, pageCount]);

@@ -348,14 +348,12 @@ function collectMachineEvidence(messages, startIndex, iteration) {
   return evidence;
 }
 
-async function judgeGoalState(goalState, report, config, signal, permissionReason) {
+async function judgeGoalState(goalState, report, config, signal, permissionReason, modelOptions) {
   const criteria = goalCriteria(goalState);
-  const modelOptions = resolveAuxiliaryModel(config);
   const request = () => createChatCompletion({
     sdkProvider: config.sdk?.provider,
     baseUrl: config.gateway?.base_url,
     apiKey: config.gateway?.api_key,
-    timeoutMs: Math.min(config.gateway?.timeout_ms || 30000, 30000),
     ...modelOptions,
     tools: [],
     messages: [
@@ -412,6 +410,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
   let feedback = goalState.reason;
   let activeExecutionStartIndex = null;
   let autoContinuations = 0;
+  let reviewDeadline;
   let continuingInterruptedRound = false;
   const recoverySnapshot = (permissionReason = '') => {
     const roundEvidence = activeExecutionStartIndex === null ? []
@@ -434,6 +433,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
         || autoContinuations >= MAX_AUTO_CONTINUATIONS) return false;
     const delay = Math.max(300 * 2 ** autoContinuations, error?.retryAfterMs ?? 0);
     if (delay > MAX_RECOVERY_DELAY_MS) return false;
+    if (review && Date.now() + delay >= reviewDeadline) return false;
     const saved = changeGoalState(sessionId, goalState, {
       ...(!review ? recoverySnapshot() : {}),
       recovering: true,
@@ -457,6 +457,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
       let report = goalState.pendingAcceptance?.report || '';
       let observedPermissionReason = goalState.pendingAcceptance?.permissionReason || '';
       if (!goalState.acceptancePending) {
+        reviewDeadline = undefined;
         if (!continuingInterruptedRound && goalState.iterationLimit !== null && goalState.iteration >= goalState.iterationLimit) {
           return finish('exhausted', feedback);
         }
@@ -538,19 +539,46 @@ export async function runGoalState({ session, goalState, config, signal, execute
       // Retry the review against the saved evidence, not by redoing execution.
       const { permissionBlock, stalls } = goalState;
       let verdict;
+      let reviewError;
+      // Budget all retries of this evidence together. A new round or explicit
+      // resume gets a fresh budget. Expiry must not cancel the work turn.
+      const modelOptions = {
+        timeoutMs: Math.min(config.gateway?.timeout_ms || 30000, 30000),
+        ...resolveAuxiliaryModel(config),
+      };
+      reviewDeadline ??= Date.now() + modelOptions.timeoutMs;
+      const timeout = AbortSignal.timeout(Math.max(0, reviewDeadline - Date.now()));
+      const reviewSignal = AbortSignal.any([signal, timeout]);
       try {
-        verdict = await judgeGoalState(goalState, report, config, signal, observedPermissionReason || permissionBlock || '');
+        verdict = await judgeGoalState(goalState, report, config, reviewSignal, observedPermissionReason || permissionBlock || '', modelOptions);
       } catch (error) {
         if (signal.aborted) return finish('paused', 'Stopped by the user.');
-        if (isTransientGoalModelError(error)
-          && await scheduleRecovery(error, { permissionReason: observedPermissionReason, review: true })) continue;
-        return finish('paused', permissionBlock || `Acceptance check failed: ${error?.message || 'Unknown error'}`);
+        if (timeout.aborted) reviewError = timeout.reason;
+        else if (isTransientGoalModelError(error) || /^(?:Anthropic )?gateway returned empty assistant response$/i.test(error?.message)) {
+          reviewError = error;
+        } else {
+          return finish('paused', permissionBlock || `Acceptance check failed: ${error?.message || 'Unknown error'}`);
+        }
       }
       if (signal.aborted) return finish('paused', 'Stopped by the user.');
+      // An inconclusive review cannot certify success. If execution ended on
+      // an ordinary error, spend one recovery on diagnosis instead of judging
+      // the same failed receipt repeatedly. Keep the normal round/stall gates.
+      const last = goalState.evidence.at(-1);
+      if (!verdict && goalState.autoContinue && autoContinuations < MAX_AUTO_CONTINUATIONS
+          && !permissionBlock && !observedPermissionReason && !reviewError?.retryAfterMs
+          && last?.status === 'error' && last.evidenceId.startsWith(`r${goalState.iteration}-`)
+          && stalls < MAX_STALLS && (goalState.iterationLimit === null || goalState.iteration < goalState.iterationLimit)) {
+        autoContinuations += 1;
+        verdict = { verdict: 'continue', cited: [], reason: getReplyLanguage(config) === 'zh'
+          ? '上次工具执行失败，验收未得出结论。先检查当前状态和失败原因，换用已授权的方法验证。不要重复有副作用的操作，结果不确定时暂停。'
+          : 'The last tool failed and the review was inconclusive. Inspect current state and diagnose the failure. Use an authorized alternative to verify. Do not repeat side effects. Pause if the outcome is uncertain.' };
+      }
       if (!verdict) {
         // A malformed reply is not an acceptance or a blocker from the model.
         // Recheck the same saved evidence; never skip the completion gate.
-        if (await scheduleRecovery(null, { permissionReason: observedPermissionReason, review: true })) continue;
+        if (!timeout.aborted && await scheduleRecovery(reviewError, { permissionReason: observedPermissionReason, review: true })) continue;
+        if (reviewError) return finish('paused', permissionBlock || `Acceptance check failed: ${reviewError.message}`);
         return finish('paused', permissionBlock || (getReplyLanguage(config) === 'zh'
           ? '未收到有效验收结果。点继续只会重做验收。'
           : 'No usable acceptance result. Resume to retry only the acceptance check.'));

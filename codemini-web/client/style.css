@@ -1540,13 +1540,21 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   padding: 2px 5px;
-  min-width: 22px;
-  min-height: 22px;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 5px;
   color: inherit;
   line-height: 1;
   cursor: pointer;
+}
+
+@media (pointer: coarse), (max-width: 600px) {
+  .process-pages button {
+    min-width: 40px;
+    min-height: 40px;
+  }
 }
 
 .process-pages button[aria-current="page"] {

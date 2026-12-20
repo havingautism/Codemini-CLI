@@ -2,7 +2,7 @@ import { fork } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import stripAnsiText from 'strip-ansi';
-import { resolveShell } from '../../src/core/shell.js';
+import { platformShellDefault, resolveShell } from '../../src/core/shell.js';
 import { ensureNodePtySpawnHelperExecutable } from './node-pty-spawn-helper.js';
 export {
   buildPowerShellColorBootstrap,
@@ -55,12 +55,11 @@ function sessionKey(cwd, terminalId = '') {
   return terminalId ? `${directory}\0${terminalId}` : directory;
 }
 
-function shellLabel(shellDefault) {
+function terminalShell(configured) {
+  const shellDefault = platformShellDefault(configured);
   const spec = resolveShell(shellDefault);
   const base = path.basename(spec.command).replace(/\.exe$/i, '');
-  if (/pwsh|powershell/i.test(base)) return 'pwsh';
-  if (/cmd/i.test(base)) return 'cmd';
-  return base || 'shell';
+  return { shellDefault, shell: base || 'shell' };
 }
 
 function broadcast(session, event) {
@@ -219,8 +218,7 @@ function ensureSession(cwd, shellDefault = 'powershell', terminalId = '') {
     session = {
       key,
       cwd: path.resolve(String(cwd || process.cwd())),
-      shellDefault,
-      shell: shellLabel(shellDefault),
+      ...terminalShell(shellDefault),
       clients: new Set(),
       transcript: '',
       lines: [],
@@ -231,10 +229,9 @@ function ensureSession(cwd, shellDefault = 'powershell', terminalId = '') {
     };
     sessions.set(key, session);
     spawnSession(session);
-  } else {
-    session.shellDefault = shellDefault || session.shellDefault;
-    session.shell = shellLabel(session.shellDefault);
-    if (!session.connected) spawnSession(session);
+  } else if (!session.connected) {
+    Object.assign(session, terminalShell(shellDefault || session.shellDefault));
+    spawnSession(session);
   }
   return session;
 }
@@ -334,6 +331,7 @@ export function clearTerminal(cwd, shellDefault = 'powershell', terminalId = '')
 export function restartTerminal(cwd, shellDefault = 'powershell', terminalId = '') {
   const session = findInteractiveSession(cwd, shellDefault, terminalId);
   if (!session) return { ok: false, error: 'Terminal tab is closed' };
+  Object.assign(session, terminalShell(shellDefault || session.shellDefault));
   session.command = '';
   session.transcript = '';
   session.lines = [];

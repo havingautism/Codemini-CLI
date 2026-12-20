@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getAssignedModelProfile, profileReasoningFields, resolveProfileConfig } from './model-profiles.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { normalizeExecutionMode, usesEngineeringRuntime, isExecutionModeInput } from './execution-mode.js';
+import { estimateContextParts } from './context-parts.js';
 import { normalizeModelUsage } from './model-usage.js';
 export { normalizeModelUsage } from './model-usage.js';
 import {
@@ -3944,7 +3945,7 @@ function hasPostCompactActualUsage(messages = [], estimatedAt) {
   return false;
 }
 
-export function recordCompactContextEstimate(session, { messages, estimatedTokens, config, executionMode } = {}) {
+export function recordCompactContextEstimate(session, { messages, estimatedTokens, tokensSaved, config, executionMode } = {}) {
   if (!session) return 0;
   const raw = Number(estimatedTokens);
   let tokens;
@@ -3966,6 +3967,7 @@ export function recordCompactContextEstimate(session, { messages, estimatedToken
     ...(session.compact || {}),
     estimatedTokens: tokens,
     estimatedAt,
+    tokensSaved: Number.isFinite(tokensSaved) ? Math.max(0, Math.round(tokensSaved)) : undefined,
   };
   return tokens;
 }
@@ -4098,6 +4100,12 @@ export function buildRuntimeStateSnapshot({ currentSession, config, model, execu
         currentContextTokens,
         contextUsagePct,
         contextUsageSource,
+        contextParts: useCompactEstimate ? undefined : activeMessages.findLast(
+          (message) => message?.role === 'assistant' && isModelVisibleMessage(message)
+        )?.context_parts,
+        lastCompaction: compactEstimate?.estimatedAt ? {
+          at: compactEstimate.estimatedAt, tokensSaved: compactEstimate.tokensSaved,
+        } : undefined,
         replyLanguage: getReplyLanguage(config)
       }),
       enumerable: false,
@@ -4708,6 +4716,7 @@ async function askModelInSession({
     const storedTokens = recordCompactContextEstimate(session, {
       messages: compacted,
       estimatedTokens,
+      tokensSaved,
       config,
       executionMode,
     });
@@ -6134,6 +6143,7 @@ async function askModelInSession({
     }
     return false;
   };
+  let requestParts;
   const wrappedAgentEvent = (event) => {
     // Always accumulate messages in session (for token tracking), only save when persisting
     if (event?.type === 'assistant:start') {
@@ -6226,6 +6236,8 @@ async function askModelInSession({
       }
       if (persistSession && event.assistantMessage) {
         const index = activeAssistantIndex >= 0 ? activeAssistantIndex : session.messages.length - 1;
+        if (requestParts) session.messages[index].context_parts = requestParts;
+        requestParts = undefined;
         event.assistantMessage[COMPACT_ORIGIN] = { message: session.messages[index], index };
       }
       activeAssistantIndex = -1;
@@ -6389,7 +6401,7 @@ async function askModelInSession({
     if (acceptedCompaction) session.compact = previousCompactEstimate;
   };
   const captureCompaction = (result) => {
-    recordCompactContextEstimate(session, { estimatedTokens: result.estimatedTokens, config, executionMode });
+    recordCompactContextEstimate(session, { estimatedTokens: result.estimatedTokens, tokensSaved: result.tokensSaved, config, executionMode });
     // Streaming can open the next assistant before the gateway accepts the checkpoint.
     const nextIndex = activeAssistantIndex >= 0 ? activeAssistantIndex : session.messages.length;
     const toolsById = new Map();
@@ -6513,13 +6525,14 @@ async function askModelInSession({
           return result;
         };
 
+        const requestMessages = modelSupportsVision(config) ? messages : omitModelImages(messages);
         const request = () => createChatCompletionStream({
           sdkProvider: config.sdk?.provider,
           baseUrl: config.gateway.base_url,
           apiKey: config.gateway.api_key,
           model: selectedModel,
           maxTokens: config.model?.max_output_tokens,
-          messages: modelSupportsVision(config) ? messages : omitModelImages(messages),
+          messages: requestMessages,
           tools,
           ...resolveModelReasoningOptions(config),
           timeoutMs: resolveModelTimeoutMs(config),
@@ -6581,7 +6594,9 @@ async function askModelInSession({
             startAssistantStream();
           }
 
-          return applyTiming(result);
+          const timed = applyTiming(result);
+          if (persistSession && !result?.incomplete) requestParts = estimateContextParts(requestMessages, tools);
+          return timed;
         } catch (error) {
           applyTiming(null);
           if (goalModelRequest && !signal?.aborted) {
@@ -9310,6 +9325,7 @@ export async function createChatRuntime({
           recordCompactContextEstimate(currentSession, {
             messages: result.messages,
             estimatedTokens: result.estimatedTokens,
+            tokensSaved: result.tokensSaved,
             config,
             executionMode,
           });

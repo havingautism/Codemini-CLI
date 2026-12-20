@@ -677,6 +677,77 @@ test('Goal continues independent authorized work after a shell structure denial 
   }
 });
 
+test('resuming pending acceptance after a failed pwsh command can recover without replaying it', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-pwsh-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const session = await createSession(dir);
+  const config = { gateway: { base_url: 'http://127.0.0.1:9/v1' }, model: { name: 'fixture', fast_name: 'lite' } };
+  const states = [];
+  const run = (goalState, execute) => runGoalState({ session, goalState, config, execute,
+    signal: new AbortController().signal, onState: state => states.push(state) });
+  const start = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Verify file', roundLimit: 2 })).goalState;
+  const reply = content => Response.json({ choices: [{ message: { content } }] });
+  globalThis.fetch = async () => reply('invalid verdict');
+  const paused = await run(start, async () => {
+    session.messages.push(
+      { role: 'assistant', tool_calls: [{ id: 'pw', function: { name: 'pwsh', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'pw', tool_status: 'done', tool_result_meta: { ok: false }, content: 'exit 1' });
+    return { type: 'assistant', text: 'Command failed' };
+  });
+  assert.equal(paused.goalState.status, 'paused');
+  const resume = beginGoalState(session.id, { action: 'resume', id: start.id, autoContinue: true }).goalState;
+  let reviews = 0;
+  globalThis.fetch = async () => ++reviews === 1 ? reply('') : reply(JSON.stringify({
+    verdict: 'done', reason: 'Verified', checks: [{ criterionId: 'c1', evidenceIds: ['r2-e1'] }],
+  }));
+  const result = await run(resume, async (state, feedback) => {
+    assert.equal(state.iteration, 2);
+    assert.match(feedback, /authorized alternative|已授权/);
+    session.messages.push(
+      { role: 'assistant', tool_calls: [{ id: 'read', function: { name: 'read', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'read', tool_status: 'done', content: 'Verified' });
+    return { type: 'assistant', text: 'Verified' };
+  });
+  assert.equal(result.goalState.status, 'completed', result.goalState.reason);
+  assert.equal(reviews, 2);
+  assert.ok(states.some(state => state.iteration === 2 && state.status === 'active' && !state.checking));
+
+  // Expiry of the shared Lite budget must prevent further retries without
+  // aborting the parent turn.
+  config.model.fast_timeout_ms = 600000;
+  const next = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Check again', autoContinue: true })).goalState;
+  const deadline = new AbortController();
+  const originalTimeout = AbortSignal.timeout;
+  let firstTimer = true;
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    if (!firstTimer) return originalTimeout(ms);
+    firstTimer = false;
+    assert.ok(ms > 590000 && ms <= 600000);
+    return deadline.signal;
+  });
+  let requests = 0;
+  globalThis.fetch = async (_url, init) => {
+    requests++;
+    deadline.abort(new DOMException('Review expired', 'TimeoutError'));
+    init.signal.throwIfAborted();
+    return reply('unexpected');
+  };
+  const expired = await run(next, async () => ({ type: 'assistant', text: 'Check again' }));
+  assert.equal(requests, 1);
+  assert.equal(expired.goalState.status, 'paused');
+  assert.match(expired.goalState.reason, /Review expired/);
+  assert.equal(readGoalState(session.id).acceptancePending, true);
+});
+
 test('Changing error text and repeating the same successful read cannot sustain an unlimited Goal', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-error-stall-'));
   const previousDir = process.env.CODEMINI_GLOBAL_DIR;

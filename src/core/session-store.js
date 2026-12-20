@@ -342,6 +342,14 @@ function sanitizeMessage(msg) {
   }
   const usage = sanitizeUsage(msg?.usage);
   if (usage) out.usage = usage;
+  if (msg.role === 'assistant' && msg.context_parts) {
+    const parts = {};
+    for (const key of ['history', 'results', 'system', 'memory', 'schemas']) {
+      const count = msg.context_parts[key];
+      if (Number.isSafeInteger(count) && count >= 0) parts[key] = count;
+    }
+    if (Object.keys(parts).length) out.context_parts = parts;
+  }
 
   if (typeof msg?.plan_goal === 'string' && msg.plan_goal.trim()) {
     out.plan_goal = msg.plan_goal.trim();
@@ -421,7 +429,7 @@ function sanitizeSession(session, fallbackId = '') {
       out.compact.mode = session.compact.mode.trim();
     }
     if (typeof session.compact.duringTurn === 'boolean') out.compact.duringTurn = session.compact.duringTurn;
-    for (const key of ['estimatedTokens', 'estimatedAt']) {
+    for (const key of ['estimatedTokens', 'estimatedAt', 'tokensSaved']) {
       if (Number.isFinite(session.compact[key])) out.compact[key] = session.compact[key];
     }
   }

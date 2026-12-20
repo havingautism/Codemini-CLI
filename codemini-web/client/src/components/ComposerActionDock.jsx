@@ -2,19 +2,16 @@ import { useId, useState } from "react";
 import { CaretDown, CaretUp, ListBullets, Target } from "@/lib/icons";
 import { GoalMessageCard } from "@/components/GoalComposer.jsx";
 import { TodoList } from "@/components/TodoList.jsx";
+import { goalStatusKey } from "@/lib/goal-display.js";
 import { t } from "../../i18n/index.js";
-
-const goalStatusKeys = {
-  active: "goalStatusActive", paused: "goalStatusPaused", exhausted: "goalStatusExhausted",
-  completed: "goalStatusCompleted", failed: "goalStatusFailed",
-};
 
 export function ComposerActionDock({ goal, todo, busy, onControl }) {
   const [selection, setSelection] = useState({ key: "", expanded: false });
   const id = useId();
+  const [resumingGoal, setResumingGoal] = useState(null);
   const items = [
-    goal && { key: "goal", Icon: Target, label: t("goalCardTitle"), summary: t(goalStatusKeys[goal.status] || "goalStatusStarting"),
-      content: <GoalMessageCard key={goal.id} goalState={goal} turnActive={busy} onControl={onControl} docked /> },
+    goal && { key: "goal", Icon: Target, label: t("goalCardTitle"), summary: t(goalStatusKey(goal, resumingGoal === goal)),
+      content: <GoalMessageCard key={goal.id} goalState={goal} turnActive={busy} onControl={onControl} onResumingChange={setResumingGoal} docked /> },
     todo && { key: "tasks", Icon: ListBullets, label: t("tasksTitle"), summary: `${todo.todos.filter(item => item.status === "completed").length}/${todo.todos.length}`,
       content: <TodoList todos={todo.todos} /> },
   ].filter(Boolean);

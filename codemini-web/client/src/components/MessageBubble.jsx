@@ -31,8 +31,7 @@ import {
   isTodoCard,
   layoutAnswerProcessWithPlans,
   PROCESS_PAGE_SIZE,
-  processPage,
-  processPages,
+  timelinePages,
   processRows,
   visibleProcessPageNumbers,
   splitProcessToolGroups,
@@ -2254,13 +2253,14 @@ function fillProcessText(key, values) {
 }
 
 function ProcessTimeline({ groups, pin }) {
-  const [pageEnd, setPageEnd] = useState(null);
+  const [selection, setSelection] = useState(null);
   const rows = useMemo(() => processRows(groups), [groups]);
-  const { start, end } = processPage(rows.length, pageEnd);
-  const pages = processPages(rows.length, pageEnd);
+  if (selection && rows.length < selection.total) setSelection(null);
+  const pages = timelinePages(rows.length, selection);
+  const { start, end, added } = pages;
   const numbers = visibleProcessPageNumbers(pages.page, pages.pageCount);
   const onFirst = pages.page === 1;
-  const onLast = pages.page === pages.pageCount;
+  const onLast = pages.page === pages.pageCount && !added;
   return (
     <div className="codemini-disclosure-tree process-timeline">
       {rows.slice(start, end).map((group, i) => renderGroupItem(group, start + i, pin))}
@@ -2268,7 +2268,7 @@ function ProcessTimeline({ groups, pin }) {
         <nav className="process-pages" aria-label={t("processed")}>
           <button type="button" disabled={onFirst}
             aria-label={t("processFirst")} title={t("processFirst")}
-            onClick={() => setPageEnd(pages.pages[0].pageEnd)}>
+            onClick={() => setSelection(pages.select(1))}>
             <SkipBack size={14} aria-hidden="true" />
           </button>
           {numbers.map((number, index) => number == null ? (
@@ -2277,13 +2277,13 @@ function ProcessTimeline({ groups, pin }) {
             <button key={number} type="button"
               aria-current={number === pages.page ? "page" : undefined}
               aria-label={fillProcessText("processPage", { page: number })}
-              onClick={() => setPageEnd(pages.pages[number - 1].pageEnd)}>
+              onClick={() => setSelection(pages.select(number))}>
               {number}
             </button>
           ))}
           <button type="button" disabled={onLast}
-            aria-label={t("processLatest")} title={t("processLatest")}
-            onClick={() => setPageEnd(null)}>
+            aria-label={t("processLatest")}
+            title={t("processLatest")} onClick={() => setSelection(null)}>
             <SkipForward size={14} aria-hidden="true" />
           </button>
           <span className="process-pages-count" aria-live="polite">

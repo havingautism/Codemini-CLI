@@ -24,6 +24,7 @@ import { ComposerActionDock } from "@/components/ComposerActionDock.jsx";
 import { UserInputCard } from "@/components/UserInputDialog.jsx";
 import { InputBar } from "@/components/InputBar.jsx";
 import { createComposerDraftStore } from "@/lib/composer-drafts.js";
+import { CollaborationMap } from "@/components/CollaborationMap.jsx";
 import { StatusBar } from "@/components/StatusBar.jsx";
 import { ReflectApprovalDialog } from "@/components/ReflectApprovalDialog.jsx";
 import { DreamDialog } from "@/components/DreamDialog.jsx";
@@ -32,6 +33,7 @@ import { RuntimeActivityStrip } from "@/components/RuntimeActivityStrip.jsx";
 import { CrewProgressDock } from "@/components/CrewProgressDock.jsx";
 import { cancelCrewWorker, closeTerminalSession, fetchAgentTerminals } from "@/hooks/use-api.js";
 import { SessionPanel } from "@/components/SessionPanel.jsx";
+import { findDockedGoal } from "@/lib/goal-display.js";
 import { findLiveTodoDock } from "@/lib/live-todo-dock.js";
 import { interactiveRequestForSession } from "@/lib/session-ui-state.js";
 import { scheduledAttentionKey } from "@/lib/scheduled-task-ui.js";
@@ -425,8 +427,7 @@ function Shell() {
     [state.busy, state.messages, state.runtimeState?.crewActive],
   );
   liveTodoDockRef.current = liveTodoDock;
-  const newestGoalMessage = state.messages.findLast(message => message.role === "you" && message.goalState);
-  const dockedGoalMessage = newestGoalMessage?.goalState.status === "cleared" ? null : newestGoalMessage;
+  const dockedGoalMessage = findDockedGoal(state.messages);
 
   const closeMobileSidebar = useCallback(() => {
     setMobileSidebarOpen(false);
@@ -911,12 +912,14 @@ function Shell() {
               {/* Meta row */}
               <div className="flex items-center gap-3 pt-1.5 px-1 sm:px-2 min-h-[24px] overflow-hidden">
                 {state.versionInfo?.current && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-(--text-muted) shrink-0">
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-(--text-muted) shrink-0">
                     <Terminal size={12} strokeWidth={2.5} className="shrink-0" />
                     Codemini CLI@{state.versionInfo.current}
                   </span>
                 )}
+                <CollaborationMap key={`map:${currentId || "new"}`} messages={state.messages} runtime={rs} />
                 <MemoStatusBar
+                  key={`status:${currentId || "new"}`}
                   runtimeState={state.runtimeState}
                   live={state.live}
                   stageLabel={state.stageLabel}

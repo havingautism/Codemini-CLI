@@ -3,7 +3,7 @@ import { getReadOnlyCommandTokens } from './read-only-command-tokens.js';
 import { shellToolName } from './shell-tool-name.js';
 import { resolveSandboxPolicy } from './sandbox-policy.js';
 import { describeWindowsSandboxPowerShell } from './sandbox-os.js';
-import { probeWindowsPowerShellVersion, resolveShell } from './shell.js';
+import { platformShellDefault, probeWindowsPowerShellVersion, resolveShell } from './shell.js';
 import { getWebToolGuidance } from './provider/search-tool-registry.js';
 
 const DEFAULT_SHELL = 'bash';
@@ -150,7 +150,7 @@ export function resolveShellContext(
 ) {
   const sandbox = resolveSandboxPolicy({ config, cwd, platform });
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
-  const shell = platform === 'win32' ? 'powershell' : normalizeShellName(config?.shell?.default);
+  const shell = normalizeShellName(platformShellDefault(config?.shell?.default, platform));
   return {
     sandbox,
     shell,
