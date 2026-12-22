@@ -63,7 +63,7 @@ function buildChatCompletionsUrl(baseUrl) {
 async function parseJsonResponse(response) {
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw new Error(`Gateway error ${response.status}: ${text || response.statusText}`);
+    throw gatewayHttpError('Gateway error', response, text);
   }
   return response.json();
 }

@@ -9,10 +9,15 @@ const STATUS = {
 };
 
 export function goalStatusKey(goal, resuming = false) {
-  if (resuming) return "goalResuming";
-  if (goal.recovering) return "goalRecovering";
+  if (resuming) return goal.retryAcceptance ? "goalChecking" : "goalResuming";
+  if (goal.recovering) return goal.checking ? "goalRetryingAcceptance" : "goalRecovering";
   if (goal.checking) return "goalChecking";
   return STATUS[goal.status] || "goalStatusStarting";
+}
+
+export function goalResumeKey(goal, resuming = false) {
+  if (resuming) return goalStatusKey(goal, true);
+  return goal.retryAcceptance ? "goalRetryAcceptance" : "goalResume";
 }
 
 export function findDockedGoal(messages) {

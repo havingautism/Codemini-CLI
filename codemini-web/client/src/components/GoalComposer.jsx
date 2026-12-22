@@ -8,7 +8,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { goalStatusKey } from "@/lib/goal-display.js";
+import { goalResumeKey, goalStatusKey } from "@/lib/goal-display.js";
 import { cn } from "@/lib/utils";
 import { DEFAULT_GOAL_ROUND_LIMIT, isGoalRoundLimit } from "../../../../src/core/goal-rounds.js";
 import { t } from "../../i18n/index.js";
@@ -326,7 +326,12 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children, do
           )}
         </div>
       )}
-      {reason && status !== "active" && <p className="mt-2 break-words text-xs leading-5 text-(--text-secondary)">{reason}</p>}
+      {reason && status !== "active" && !resuming && (
+        <p role={goalState.retryAcceptance ? "alert" : undefined} className="mt-2 break-words text-xs leading-5 text-(--text-secondary)">{reason}</p>
+      )}
+      {goalState.permissionBlock && (
+        <p className="mt-1 break-words text-xs leading-5 text-(--text-secondary)">{t("goalPreviousBlock")}{goalState.permissionBlock}</p>
+      )}
       {(iteration > 0 || showControls) && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-default) pt-2">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-(--text-secondary)">
@@ -345,7 +350,7 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children, do
               {canResume && <Button type="button" variant="tab" size="sm" disabled={Boolean(pendingAction)} onClick={() => void control("clear")}>{t("goalClear")}</Button>}
               <Button type="button" variant="outline" size="sm" disabled={Boolean(pendingAction) || (canResume && turnActive)}
                 onClick={() => void control(canResume ? "resume" : "pause")}>
-                {t(canResume ? resuming ? "goalResuming" : "goalResume" : "goalPause")}
+                {t(canResume ? goalResumeKey(goalState, resuming) : "goalPause")}
               </Button>
             </div>
           )}

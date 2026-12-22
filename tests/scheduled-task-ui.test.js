@@ -100,6 +100,7 @@ test('goal is opt-in, round trips all limits, and clears settings when unchecked
 test('goal attention messages point to the goal card instead of ordinary prompt controls', () => {
   assert.equal(scheduledAttentionKey('Goal round limit reached.', {}), 'scheduledGoalExhausted');
   assert.equal(scheduledAttentionKey('This task needs your input.', {}), 'scheduledGoalInputNeeded');
+  assert.equal(scheduledAttentionKey('This task needs your input.\n验收请求失败 (HTTP 503)。', {}), 'scheduledGoalInputNeeded');
   assert.equal(scheduledAttentionKey('This task needs your input.'), 'scheduledInputNeeded');
   assert.equal(scheduledAttentionKey('Missing test evidence', {}), 'scheduledGoalPaused');
 });

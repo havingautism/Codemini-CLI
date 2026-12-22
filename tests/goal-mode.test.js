@@ -84,8 +84,10 @@ test('a scheduled session allows interactive takeover and a successful fallback 
   const result = await runtime.submitMessage({ goalState: { objective: 'Inspect the fixture', roundLimit: 1 } });
   const saved = readGoalState(goalSession.id);
   assert.equal(result.goalState.status, 'paused');
-  assert.match(saved.reason, /Permission denied/);
-  assert.doesNotMatch(JSON.stringify([saved, loadSessionFromSqlite(goalSession.id)]), /FAKE_REVIEW_ARGUMENT/);
+  assert.match(saved.permissionBlock, /Permission denied/);
+  assert.equal(result.goalState.retryAcceptance, true);
+  assert.match(result.goalState.permissionBlock, /Permission denied/);
+  assert.doesNotMatch(JSON.stringify([saved, result.goalState, loadSessionFromSqlite(goalSession.id)]), /FAKE_REVIEW_ARGUMENT/);
 });
 
 test('a mistaken done verdict cannot use a previous success to clear a later permission block', async (t) => {
@@ -677,6 +679,129 @@ test('Goal continues independent authorized work after a shell structure denial 
   }
 });
 
+test('a policy block can retry tool-free acceptance, not the denied operation', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-review-after-denial-'));
+  const previousDir = process.env.CODEMINI_GLOBAL_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    closeSqliteDatabasesForTests();
+    if (previousDir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previousDir;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const reason = 'blocked by dangerous command pattern';
+  const config = { gateway: { base_url: 'http://127.0.0.1:9/v1' }, model: { name: 'fixture' } };
+  const reply = content => Response.json({ choices: [{ message: { content } }] });
+
+  for (const autoContinue of [true, false]) {
+    const session = await createSession(dir);
+    const { goalState } = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Verify the report', autoContinue }));
+    const states = [];
+    let work = 0;
+    const reviewPackets = [];
+    globalThis.fetch = async (_url, { body }) => {
+      const request = JSON.parse(body);
+      assert.equal(request.tools?.length ?? 0, 0);
+      const packet = JSON.parse(request.messages.at(-1).content);
+      assert.equal(packet.permissionReason, reason);
+      reviewPackets.push(packet);
+      return reply('invalid verdict');
+    };
+    const run = (state, execute) => runGoalState({ session, goalState: state, config, execute,
+      signal: new AbortController().signal, onState: state => states.push(state) });
+    const { goalState: paused } = await run(goalState, async () => {
+      work++;
+      return { type: 'assistant', text: 'Denied.', permissionReason: reason };
+    });
+    assert.equal(work, 1);
+    assert.equal(paused.status, 'paused');
+    assert.equal(paused.retryAcceptance, true);
+    assert.equal(paused.permissionBlock, reason);
+    assert.notEqual(paused.reason, reason);
+    assert.match(paused.reason, /no usable acceptance result|未返回有效的验收结果/);
+    assert.equal(reviewPackets.length, autoContinue ? 3 : 1);
+    assert.ok(reviewPackets.every(packet => JSON.stringify(packet) === JSON.stringify(reviewPackets[0])));
+    assert.equal(states.some(state => state.recovering && state.checking), autoContinue);
+
+    // A transport error must not multiply the number of review requests.
+    const retry = beginGoalState(session.id, { action: 'resume', id: paused.id }).goalState;
+    let requests = 0;
+    globalThis.fetch = async (_url, { body }) => {
+      const request = JSON.parse(body);
+      assert.equal(request.tools?.length ?? 0, 0);
+      assert.deepEqual(JSON.parse(request.messages.at(-1).content), reviewPackets[0]);
+      requests++;
+      return new Response('private gateway details', { status: 503 });
+    };
+    const { goalState: unavailable } = await run(retry, async () => assert.fail('must not replay execution'));
+    assert.equal(requests, autoContinue ? 3 : 2);
+    assert.equal(unavailable.iteration, paused.iteration);
+    assert.equal(unavailable.retryAcceptance, true);
+    assert.equal(unavailable.permissionBlock, reason);
+    assert.match(unavailable.reason, /HTTP 503/);
+    assert.doesNotMatch(unavailable.reason, /private gateway details/);
+
+    const { goalState: resumed } = beginGoalState(session.id, { action: 'resume', id: paused.id });
+    if (!autoContinue) {
+      // A genuine blocker still pauses, without scheduling more activity.
+      globalThis.fetch = async () => reply(JSON.stringify({ verdict: 'blocked', reason: 'Remaining work requires approval.' }));
+      const { goalState: blocked } = await run(resumed, async () => assert.fail('must not replay execution'));
+      assert.equal(blocked.iteration, paused.iteration);
+      assert.equal(blocked.status, 'paused');
+      assert.equal(blocked.retryAcceptance, undefined);
+      assert.equal(blocked.reason, reason);
+    } else {
+      let checks = 0;
+      globalThis.fetch = async () => ++checks === 1
+        ? reply(JSON.stringify({ verdict: 'continue', reason: 'Read the independent fixture report.' }))
+        : reply(JSON.stringify({ verdict: 'done', reason: 'Verified.', checks: [{ criterionId: 'c1', evidenceIds: ['r2-e1'] }] }));
+      const { goalState: completed } = await run(resumed, async (state, feedback) => {
+        assert.equal(state.iteration, 2, 'resume does not replay round 1');
+        assert.match(feedback, /independent fixture report/);
+        session.messages.push(
+          { role: 'assistant', tool_calls: [{ id: 'read-report', function: { name: 'read', arguments: '{}' } }] },
+          { role: 'tool', tool_call_id: 'read-report', tool_status: 'done', content: 'Verified.' },
+        );
+        return { type: 'assistant', text: 'Verified.' };
+      });
+      assert.equal(completed.status, 'completed');
+      assert.equal(checks, 2);
+    }
+  }
+});
+
+test('Goal pauses when the acceptance gateway asks to retry beyond the review budget', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-rate-limit-'));
+  const previous = { dir: process.env.CODEMINI_GLOBAL_DIR, fetch: globalThis.fetch };
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    globalThis.fetch = previous.fetch;
+    closeSqliteDatabasesForTests();
+    if (previous.dir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous.dir;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 6 });
+  });
+  for (const provider of ['openai-compatible', 'anthropic']) {
+    const session = await createSession(dir);
+    const { goalState } = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Verify', autoContinue: true }));
+    let requests = 0;
+    globalThis.fetch = async () => {
+      requests++;
+      return new Response('Rate limited', { status: 429, headers: { 'Retry-After': '120' } });
+    };
+    const { goalState: paused } = await runGoalState({
+      session, goalState, signal: new AbortController().signal,
+      config: { sdk: { provider }, gateway: { base_url: 'http://127.0.0.1:9/v1' }, model: { name: 'fixture' } },
+      execute: async () => ({ type: 'assistant', text: 'Ready for review.' }),
+    });
+    assert.equal(requests, 1, provider);
+    assert.equal(paused.retryAcceptance, true);
+    assert.match(paused.reason, /HTTP 429/);
+  }
+});
+
 test('resuming pending acceptance after a failed pwsh command can recover without replaying it', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-pwsh-'));
   const previous = process.env.CODEMINI_GLOBAL_DIR;
@@ -744,7 +869,7 @@ test('resuming pending acceptance after a failed pwsh command can recover withou
   const expired = await run(next, async () => ({ type: 'assistant', text: 'Check again' }));
   assert.equal(requests, 1);
   assert.equal(expired.goalState.status, 'paused');
-  assert.match(expired.goalState.reason, /Review expired/);
+  assert.match(expired.goalState.reason, /timed out|验收超时/);
   assert.equal(readGoalState(session.id).acceptancePending, true);
 });
 
