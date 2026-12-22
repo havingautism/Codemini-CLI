@@ -171,6 +171,11 @@ test('scheduled and manual runs start independent goals, record cards and requir
   const needsInput = listScheduledRuns(task.id).find(item => item.id === pending.id);
   assert.equal(needsInput.status, 'needs_attention');
   assert.match(needsInput.error, /needs your input/);
+  const pausedCard = loadUiTranscriptFromSqlite(needsInput.sessionId).find(message => message.goalState).goalState;
+  assert.equal(pausedCard.retryAcceptance, true);
+  assert.match(pausedCard.permissionBlock, /needs your input/);
+  assert.match(pausedCard.reason, /no usable acceptance result|未返回有效的验收结果/);
+  assert.equal(needsInput.error, [pausedCard.permissionBlock, pausedCard.reason].join('\n'));
   assert.ok(!sessions.has(needsInput.sessionId));
   assert.equal(readGoalState(needsInput.sessionId).status, 'paused');
   assert.equal(readGoalState(needsInput.sessionId).iteration, 1);

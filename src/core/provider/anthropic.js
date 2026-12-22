@@ -396,7 +396,7 @@ async function sendMessagesRequest({ baseUrl, apiKey, payload, signal, maxRetrie
 async function parseJsonResponse(response) {
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw new Error(`Anthropic gateway error ${response.status}: ${text || response.statusText}`);
+    throw gatewayHttpError('Anthropic gateway error', response, text);
   }
   return response.json();
 }

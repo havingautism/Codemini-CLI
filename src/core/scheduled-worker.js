@@ -76,7 +76,11 @@ export async function executeScheduledRun(run, { onRuntime = () => {}, isInterru
       else if (attention) finishScheduledRun(run.id, 'needs_attention', attention);
       else if (goalState?.status === 'completed') finishScheduledRun(run.id, 'completed');
       else if (goalState?.status === 'exhausted') finishScheduledRun(run.id, 'needs_attention', 'Goal round limit reached.');
-      else if (goalState?.status === 'paused') finishScheduledRun(run.id, 'needs_attention', goalState.reason || 'Goal paused.');
+      else if (goalState?.status === 'paused') {
+        // A pending check can coexist with a blocker that needs human input.
+        const detail = [goalState.permissionBlock, goalState.reason].filter(Boolean).join('\n');
+        finishScheduledRun(run.id, 'needs_attention', detail || 'Goal paused.');
+      }
       else finishScheduledRun(run.id, 'failed', goalState?.reason || result?.text || 'Goal execution failed.');
       return;
     }

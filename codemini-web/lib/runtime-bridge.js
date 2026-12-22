@@ -1,5 +1,5 @@
 import { ApprovalManager } from './approval-manager.js';
-import { normalizeGoalRequest } from '../../src/core/goal-mode.js';
+import { normalizeGoalRequest, publicGoalState, readGoalState } from '../../src/core/goal-mode.js';
 import { stripInternalTitleContext } from '../../src/core/session-title.js';
 import { UserInputManager } from './user-input-manager.js';
 import { summarizeToolResult } from '../../src/core/tool-result-store.js';
@@ -206,17 +206,34 @@ export function serializeSessionMessages(messages) {
     });
 }
 
+function restoreTranscriptCards(sessionId, messages) {
+  const repaired = repairCrewSessionMessages(messages);
+  // Older paused cards predate retryAcceptance. Both cold session switches
+  // and bridge reopens must use the saved Goal without exposing its evidence.
+  const card = repaired.findLast(message => message?.goalState?.status === 'paused');
+  if (!card) return repaired;
+  try {
+    const current = readGoalState(sessionId);
+    if (current?.id === card.goalState.id && current?.status === 'paused') {
+      return repaired.map(message => message === card ? { ...message, goalState: publicGoalState(current) } : message);
+    }
+  } catch {
+    // Keep the transcript readable if the Goal record is unavailable.
+  }
+  return repaired;
+}
+
 export function loadPersistedUiMessages(sessionId) {
   try {
     const messages = loadUiTranscriptFromSqlite(sessionId);
     if (Array.isArray(messages) && messages.length > 0) {
-      return repairCrewSessionMessages(messages);
+      return restoreTranscriptCards(sessionId, messages);
     }
   } catch {}
   try {
     const raw = readFileSync(webTranscriptPath(sessionId), 'utf8');
     const parsed = JSON.parse(raw);
-    return repairCrewSessionMessages(Array.isArray(parsed?.messages) ? parsed.messages : []);
+    return restoreTranscriptCards(sessionId, Array.isArray(parsed?.messages) ? parsed.messages : []);
   } catch {
     return [];
   }
