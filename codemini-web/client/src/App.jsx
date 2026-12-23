@@ -904,6 +904,9 @@ function Shell() {
                 projectCwd={state.projectCwd}
                 projectDirs={sidebarProjectDirs}
                 hasConversation={hasConversation}
+                runningPrompt={state.busy && state.pendingQueues?.[state.currentSessionId]?.length
+                  ? state.messages.findLast(message => ["you", "user"].includes(message.role))?.text
+                  : ""}
                 pendingQueueItems={state.pendingQueues?.[state.currentSessionId]}
                 pendingScrapbookContext={state.pendingScrapbookContext}
                 soulsRevision={state.soulsRevision}

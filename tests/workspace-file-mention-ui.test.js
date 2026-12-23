@@ -31,6 +31,7 @@ test('workspace file mentions expose responsive search and file-first result row
   assert.deepEqual(drafts.get('other').referencedFiles, [{ path: 'src/other.js' }]);
   assert.match(source, /removeReferencedFile/);
   assert.match(source, /referencedFiles\.length > 0/);
-  assert.match(source, /disabled=\{!hasComposerContent \|\| inputLocked\}/);
+  assert.match(source, /<ComposerSend[\s\S]*disabled=\{!busy && \(!hasComposerContent \|\| inputLocked\)\}/);
+  assert.match(source, /onClick=\{busy \? onAbort : \(\) => submitCurrent\(false\)\}/);
   assert.match(source, /setSelectionRange\(nextCursor, nextCursor\)/);
 });

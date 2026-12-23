@@ -12,6 +12,7 @@ import {
   splitFileChangePath,
   unifiedPatchToPreviewLines,
   fileChangePage,
+  fileTreeNodes,
 } from '../codemini-web/client/src/lib/file-change-preview.js';
 
 test('file change sequences collapse to their net action', () => {
@@ -269,4 +270,14 @@ test('hunk-only patches are recognized and use old/new line columns', () => {
       ['8', '8', ' '],
     ],
   );
+});
+
+test('file tree groups shared folders on the page and preserves original action paths', () => {
+  const files = ['src\\a.js', 'top.js', 'src/b.js', 'docs/guide.md'].map(path => ({ path }));
+  const nodes = fileTreeNodes(files);
+  assert.deepEqual(nodes.map(node => node.path), ['src/', 'src\\a.js', 'src/b.js', 'top.js', 'docs/guide.md']);
+  assert.equal(nodes[1].file, files[0]);
+  assert.equal(nodes[2].parent, 'src/');
+  assert.equal(nodes[4].depth, 0);
+  assert.equal(fileTreeNodes(files.slice(0, 1))[0].kind, 'file');
 });

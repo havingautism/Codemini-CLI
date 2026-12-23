@@ -1,8 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CaretDown, CaretUp, Check, X } from '@/lib/icons';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CaretDown, CaretUp, X } from '@/lib/icons';
+import { ElicitationForm } from '@/components/assistant-ui/elements/elicitation-form';
+import { OptionList } from '@/components/assistant-ui/elements/option-list';
+import { field, ghostButton, inkButton } from '@/components/assistant-ui/elements/surfaces';
 import {
   Select,
   SelectContent,
@@ -11,14 +11,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { FieldContent, FieldGroup } from '@/components/ui/field';
-import GlideMenu from '@/components/beautiful-ui/GlideMenu.jsx';
 import { parseMaybeJson } from '@/lib/tool-card-display.js';
 import { cn } from '@/lib/utils';
 import { t } from '../../i18n/index.js';
-import './beautiful-ui/ApprovalQuestion.css';
 
 function initialAnswers(questions = []) {
   return Object.fromEntries(questions.map((question) => [
@@ -38,106 +33,45 @@ function OptionLabel({ option }) {
   );
 }
 
-function ChoiceRow({ control, id, option, selected }) {
+function QuestionOptions({ question, value, other, onChange, onOtherChange, disabled }) {
+  const options = question.options || [];
+  const multiple = question.type === 'checkbox';
   return (
-    <label
-      htmlFor={id}
-      data-selected={selected}
-      data-menu-row
-      className="codemini-question-choice"
-    >
-      {control}
-      <OptionLabel option={option} />
-    </label>
-  );
-}
-
-function QuestionField({ question, value, other, onChange, onOtherChange, disabled = false, hideHeading = false }) {
-  const fieldId = useId();
-  const options = Array.isArray(question.options) ? question.options : [];
-
-  return (
-    <fieldset className="min-w-0">
-      <legend className={hideHeading ? "sr-only" : "codemini-question-heading"}>
-        {question.label}
-      </legend>
-      {question.type === 'checkbox' && <p className="mb-1 text-xs text-(--text-muted)">{t('userInputMultiple')}</p>}
-      {question.required && <span className="sr-only">{t('userInputRequired')}</span>}
-      <FieldContent>
-
-        {question.type === 'text' && (question.multiline ? (
-          <Textarea aria-label={question.label} disabled={disabled} value={value} placeholder={question.placeholder || ''} onChange={(event) => onChange(event.target.value)} />
-        ) : (
-          <Input aria-label={question.label} disabled={disabled} value={value} placeholder={question.placeholder || ''} onChange={(event) => onChange(event.target.value)} />
-        ))}
-
-        {question.type === 'select' && (
-          <Select value={value} onValueChange={onChange} disabled={disabled}>
-            <SelectTrigger aria-label={question.label} className="w-full [&_[data-option-description]]:hidden">
-              <SelectValue placeholder={question.placeholder || t('userInputSelectPlaceholder')} />
-            </SelectTrigger>
-            <SelectContent position="popper" className="max-w-[min(32rem,calc(100vw-2rem))]">
-              <SelectGroup>
-                {options.map((option) => (
-                  <SelectItem key={option.value} value={option.value}><OptionLabel option={option} /></SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        )}
-
-        {question.type === 'radio' && (
-          <RadioGroup value={value} onValueChange={onChange} disabled={disabled} aria-label={question.label}>
-            <GlideMenu className="flex flex-col gap-0.5">
+    <>
+      {question.type === 'select' ? (
+        <Select value={value} onValueChange={onChange} disabled={disabled}>
+          <SelectTrigger aria-label={question.label} className="w-full [&_[data-option-description]]:hidden">
+            <SelectValue placeholder={question.placeholder || t('userInputSelectPlaceholder')} />
+          </SelectTrigger>
+          <SelectContent position="popper" className="max-w-[min(32rem,calc(100vw-2rem))]">
+            <SelectGroup>
               {options.map((option) => (
-                <ChoiceRow
-                  key={option.value}
-                  id={`${fieldId}-${option.value}`}
-                  option={option}
-                  selected={value === option.value}
-                  control={<RadioGroupItem disabled={disabled} id={`${fieldId}-${option.value}`} value={option.value} className="mt-0.5 border-(--text-muted) text-(--accent-blue) data-[state=checked]:border-(--accent-blue) disabled:opacity-100" />}
-                />
+                <SelectItem key={option.value} value={option.value}><OptionLabel option={option} /></SelectItem>
               ))}
-            </GlideMenu>
-          </RadioGroup>
-        )}
-
-        {question.type === 'checkbox' && (
-          <FieldGroup className="gap-0.5">
-            {options.map((option) => (
-              <ChoiceRow
-                key={option.value}
-                id={`${fieldId}-${option.value}`}
-                option={option}
-                selected={value.includes(option.value)}
-                control={<Checkbox
-                  id={`${fieldId}-${option.value}`}
-                  disabled={disabled}
-                  checked={value.includes(option.value)}
-                  onCheckedChange={() => onChange(
-                    value.includes(option.value)
-                      ? value.filter((item) => item !== option.value)
-                      : [...value, option.value],
-                  )}
-                  className="mt-0.5 border-(--text-muted) data-[state=checked]:border-(--accent-blue) data-[state=checked]:bg-(--accent-blue) data-[state=checked]:text-white disabled:opacity-100"
-                />}
-              />
-            ))}
-          </FieldGroup>
-        )}
-
-        {question.allow_other && (
-          <Input
-            aria-label={`${question.label} — ${t('userInputOtherPlaceholder')}`}
-            className="codemini-question-other"
-            disabled={disabled}
-            value={other}
-            placeholder={t('userInputOtherPlaceholder')}
-            onChange={(event) => onOtherChange(event.target.value)}
-          />
-        )}
-      </FieldContent>
-    </fieldset>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      ) : (
+        <OptionList
+          aria-label={question.label}
+          className="max-w-none border-0 bg-transparent p-0 dark:bg-transparent"
+          options={options.map(option => ({ ...option, id: option.value, disabled }))}
+          selectionMode={multiple ? 'multiple' : 'single'}
+          value={multiple ? value : [value]}
+          onValueChange={ids => onChange?.(multiple ? ids : ids[0])}
+        />
+      )}
+      {question.allow_other && (
+        <input
+          aria-label={`${question.label} — ${t('userInputOtherPlaceholder')}`}
+          className={cn(field, 'w-full rounded-lg px-2.5 py-1.5 text-xs')}
+          disabled={disabled}
+          value={other}
+          placeholder={t('userInputOtherPlaceholder')}
+          onChange={event => onOtherChange(event.target.value)}
+        />
+      )}
+    </>
   );
 }
 
@@ -210,13 +144,11 @@ export function resultFromToolCard(card) {
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
 }
 
-// The one-question layout follows Beautiful UI's ApprovalCard. See beautiful-ui/LICENSE.
 export function UserInputCard({ request, result = null, disabled = false, onRespond }) {
   const questions = useMemo(() => normalizeQuestions(request?.questions), [request?.questions]);
   const [answers, setAnswers] = useState(() => initialAnswers(questions));
   const [otherAnswers, setOtherAnswers] = useState({});
   const [page, setPage] = useState(0);
-  const [direction, setDirection] = useState(1);
   const [customResponse, setCustomResponse] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -248,7 +180,11 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
   const missingRequired = questions.some((question) => question.required && !normalizedAnswers[question.id]);
   const pageIndex = Math.min(page, Math.max(questions.length - 1, 0));
   const question = questions[pageIndex];
-  const last = pageIndex >= questions.length - 1;
+  // Simple fields share one form. Keep pagination for long or rich questions.
+  const together = questions.length > 1 && questions.length <= 3 && questions.every(q =>
+    q.type === 'text' || (q.type === 'radio' && !q.allow_other && q.options?.length &&
+      q.options.every(option => !option.description && option.value === option.label)));
+  const last = together || pageIndex >= questions.length - 1;
   const title = String(request.title || '').trim();
   const customTitle = /^need your input$/i.test(title) || title === t('userInputTitle') ? '' : title;
   const label = customTitle || question?.label || t('userInputTitle');
@@ -260,7 +196,6 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
 
   function goTo(index) {
     if (index < 0 || index >= questions.length || index === pageIndex) return;
-    setDirection(index > pageIndex ? 1 : -1);
     setPage(index);
   }
 
@@ -284,113 +219,130 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
   }
 
   const navigationLocked = !result && locked;
-  const pager = questions.length > 1 && (
-    <div className="flex items-center gap-1 text-xs tabular-nums text-(--text-muted)">
-      <button type="button" className="codemini-question-icon" aria-label={t('userInputPreviousQuestion')} disabled={pageIndex === 0 || navigationLocked} onClick={() => goTo(pageIndex - 1)}><CaretUp size={14} aria-hidden="true" /></button>
+  const pager = !together && questions.length > 1 && (
+    <div className="me-auto flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
+      <button type="button" className={cn(ghostButton, "size-6 disabled:opacity-40")} aria-label={t('userInputPreviousQuestion')} disabled={pageIndex === 0 || navigationLocked} onClick={() => goTo(pageIndex - 1)}><CaretUp size={14} aria-hidden="true" /></button>
       <span aria-live="polite">{pageIndex + 1}/{questions.length}</span>
-      <button type="button" className="codemini-question-icon" aria-label={t('userInputNextQuestion')} disabled={last || navigationLocked} onClick={() => goTo(pageIndex + 1)}><CaretDown size={14} aria-hidden="true" /></button>
+      <button type="button" className={cn(ghostButton, "size-6 disabled:opacity-40")} aria-label={t('userInputNextQuestion')} disabled={last || navigationLocked} onClick={() => goTo(pageIndex + 1)}><CaretDown size={14} aria-hidden="true" /></button>
     </div>
   );
 
-  if (result) {
-    const skipped = result.status === 'skipped';
-    const status = t(skipped ? 'userInputSkipped' : 'userInputSubmitted');
-    const custom = String(result.custom_response || '').trim();
-    const heading = customTitle || question?.label || request.description || t('userInputCustom');
+  const skipped = result?.status === 'skipped';
+  const custom = String(result?.custom_response || '').trim();
+  const settled = result && question
+    ? settledQuestionValues(question, skipped ? undefined : result.answers?.[question.id])
+    : null;
+  const value = settled?.value ?? answers[question?.id] ?? '';
+  const status = result
+    ? t(skipped ? 'userInputSkipped' : 'userInputSubmitted')
+    : t(readOnly ? 'userInputUnavailable' : 'userInputWaiting');
+  const submit = () => {
+    if (!canContinue || locked || readOnly) return;
+    if (!question) respond('submitted', { custom_response: customResponse.trim() });
+    else if (last) respond('submitted');
+    else goTo(pageIndex + 1);
+  };
+  const skip = () => last ? respond('skipped') : goTo(pageIndex + 1);
+  const submitLabel = (last && request.submit_label) || t('userInputSubmit');
+  const skipAll = !last && !readOnly && (
+    <button type="button" className={cn(ghostButton, 'size-7 shrink-0')}
+      aria-label={t('userInputSkipRequest')} title={t('userInputSkipRequest')}
+      disabled={locked} onClick={() => respond('skipped')}>
+      <X size={15} aria-hidden="true" />
+    </button>
+  );
+  const notice = !readOnly && (
+    <>
+      {disabled && <p role="status" className="text-xs text-muted-foreground">{t('interactionReconnecting')}</p>}
+      {!disabled && failed && <p role="alert" className="text-xs text-red-500">{t('interactionSubmitFailed')}</p>}
+      {question && !canContinue && <span className="sr-only">{t('userInputRequiredHint')}</span>}
+    </>
+  );
+  const update = next => setAnswers(current => ({ ...current, [question.id]: next }));
+  const choices = question && question.type !== 'text' && (
+    <QuestionOptions
+      question={question}
+      disabled={locked || readOnly}
+      value={value}
+      other={settled?.other ?? otherAnswers[question.id] ?? ''}
+      onChange={update}
+      onOtherChange={text => setOtherAnswers(current => ({ ...current, [question.id]: text }))}
+    />
+  );
+
+  if (!together && !custom && (question?.type === 'radio' || question?.type === 'checkbox')) {
     return (
-      <section className="codemini-question-card" aria-label={label}>
-        <div className="flex items-start justify-between gap-3">
-          <h3 className="min-w-0 wrap-anywhere text-[14px] font-semibold">{heading}</h3>
-          <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs', skipped ? 'bg-(--bg-hover) text-(--text-secondary)' : 'bg-(--accent-green-bg) text-(--accent-green)')}>
-            {!skipped && <Check size={13} aria-hidden="true" />}
-            {status}
-          </span>
-        </div>
-        {request.description && request.description !== heading && <p className="mt-1 text-xs text-(--text-muted)">{request.description}</p>}
-        {custom ? (
-          <Textarea className="codemini-question-other mt-3" aria-label={t('userInputCustom')} value={custom} disabled />
-        ) : question ? (
-          <div key={question.id} className="codemini-question-review codemini-question-page mt-3" data-direction={direction}>
-            <QuestionField
-              question={question}
-              hideHeading={question.label === heading}
-              {...settledQuestionValues(question, skipped ? undefined : result.answers?.[question.id])}
-              disabled
-            />
+      <section aria-label={label} className="aui-options flex max-h-[min(44dvh,24rem)] w-full max-w-[350px] flex-col gap-2 rounded-2xl border border-border/60 bg-background p-2 dark:bg-popover">
+        <div key={question.id} className="min-h-0 overflow-y-auto overscroll-contain">
+          <div className="flex items-start gap-2 px-2 pt-1">
+            <div className="min-w-0 flex-1">
+              {customTitle && customTitle !== question.label && <p className="text-xs text-muted-foreground">{customTitle}</p>}
+              <h3 aria-live="polite" className="text-[13.5px] font-medium wrap-anywhere">{question.label}{question.required && ' *'}</h3>
+              {question.type === 'checkbox' && <span className="text-xs text-muted-foreground">{t('userInputMultiple')}</span>}
+              {request.description && <p className="text-xs text-muted-foreground wrap-anywhere">{request.description}</p>}
+            </div>
+            {skipAll}
           </div>
-        ) : null}
-        {!custom && pager && <div className="codemini-question-footer">{pager}</div>}
+          {choices}
+          {notice}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-2 pb-1">
+          {pager}
+          {readOnly ? <span className="text-xs text-muted-foreground">{status}</span> : (
+            <>
+              <button type="button" className={cn(ghostButton, 'h-8 px-3.5 text-xs')} disabled={locked} onClick={skip}>
+                {t('userInputSkip')}
+              </button>
+              <button type="button" className={cn(inkButton, 'h-8 rounded-full px-3.5 text-xs font-medium disabled:opacity-40')}
+                disabled={locked || !canContinue} onClick={submit}>{submitLabel}</button>
+            </>
+          )}
+        </div>
       </section>
     );
   }
 
+  const freeText = Boolean(custom) || !question;
+  const fields = freeText ? [{
+    name: 'custom', label: t('userInputCustom'), kind: 'text',
+    value: custom || customResponse, required: true, multiline: true,
+    placeholder: t('userInputCustomPlaceholder'),
+  }] : (together ? questions : [question]).filter(q => q.type !== 'select').map(q => ({
+    name: q.id,
+    label: q.label,
+    kind: q.type === 'radio' ? 'choice' : 'text',
+    options: q.options?.map(option => option.value),
+    value: result ? settledQuestionValues(q, result.answers?.[q.id]).value : answers[q.id] ?? '',
+    required: q.required,
+    multiline: q.multiline,
+    placeholder: q.placeholder,
+  }));
   return (
-    <section className="codemini-question-card relative" aria-label={label}>
-      {!readOnly && (
-        <button type="button" className="codemini-question-icon codemini-question-close" aria-label={t('userInputSkipRequest')} title={t('userInputSkipRequest')} disabled={locked} onClick={() => respond('skipped')}>
-          <X size={15} aria-hidden="true" />
-        </button>
+    <ElicitationForm
+      key={freeText ? 'custom' : question.id}
+      className="max-h-[min(46dvh,400px)] max-w-[350px]"
+      aria-label={label}
+      server={customTitle || 'Codemini'}
+      message={request.description}
+      fields={fields}
+      state={result ? (skipped ? 'declined' : 'accepted') : 'request'}
+      statusLabel={status}
+      disabled={locked || readOnly}
+      acceptDisabled={!canContinue}
+      acceptLabel={submitLabel}
+      declineLabel={t('userInputSkip')}
+      leading={<>{!custom && pager}{skipAll}</>}
+      onFieldChange={(id, text) => freeText ? setCustomResponse(text) : setAnswers(current => ({ ...current, [id]: text }))}
+      onAccept={submit}
+      onDecline={skip}
+    >
+      {!together && !freeText && choices && (
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">{question.label}{question.required && ' *'}</p>
+          {choices}
+        </div>
       )}
-      <span className="sr-only" aria-live="polite">
-        {question ? `${pageIndex + 1}/${questions.length} ${question.label}` : t('userInputCustom')}
-      </span>
-      <div key={question?.id ?? 'custom'} className="codemini-question-page max-h-[min(28dvh,15rem)] overflow-y-auto overscroll-contain" data-direction={direction}>
-        {!question ? (
-          <>
-            {request.description && <p className="mb-2 text-xs text-(--text-secondary)">{request.description}</p>}
-            <Textarea
-              aria-label={label}
-              disabled={readOnly || locked}
-              value={customResponse}
-              placeholder={t('userInputCustomPlaceholder')}
-              onChange={(event) => setCustomResponse(event.target.value)}
-              className="codemini-question-other min-h-16"
-            />
-          </>
-        ) : (
-          <>
-            <QuestionField
-              question={question}
-              disabled={readOnly || locked}
-              value={answers[question.id] ?? (question.type === 'checkbox' ? [] : '')}
-              other={otherAnswers[question.id] || ''}
-              onChange={(value) => setAnswers((current) => ({ ...current, [question.id]: value }))}
-              onOtherChange={(value) => setOtherAnswers((current) => ({ ...current, [question.id]: value }))}
-            />
-            {request.description && <p className="mt-2 text-xs text-(--text-muted)">{request.description}</p>}
-          </>
-        )}
-      </div>
-      <div className="codemini-question-footer">
-        {pager}
-        {readOnly ? (
-          <span className="text-xs text-(--text-muted)">{t('userInputUnavailable')}</span>
-        ) : (
-          <div className="ml-auto flex items-center gap-2">
-            <Button type="button" variant="secondary" size="sm" className="rounded-full" disabled={locked} onClick={() => last ? respond('skipped') : goTo(pageIndex + 1)}>
-              {t('userInputSkip')}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="rounded-full"
-              disabled={locked || !canContinue}
-              onClick={() => {
-                if (!question) respond('submitted', { custom_response: customResponse.trim() });
-                else if (last) respond('submitted');
-                else goTo(pageIndex + 1);
-              }}
-            >
-              {(last && request.submit_label) || t('userInputSubmit')}
-            </Button>
-          </div>
-        )}
-      </div>
-      {disabled && <p role="status" className="mt-2 text-xs text-(--text-secondary)">{t('interactionReconnecting')}</p>}
-      {!disabled && failed && <p role="alert" className="mt-2 text-xs text-(--accent-red)">{t('interactionSubmitFailed')}</p>}
-      {!readOnly && question && !canContinue && (
-        <p className="mt-1.5 text-xs text-(--text-muted)">{t('userInputRequiredHint')}</p>
-      )}
-    </section>
+      {notice}
+    </ElicitationForm>
   );
 }

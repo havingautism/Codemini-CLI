@@ -165,6 +165,25 @@ export function splitFileChangePath(pathText) {
   };
 }
 
+export function fileTreeNodes(files) {
+  const folders = new Map();
+  for (const file of files) {
+    const { directory } = splitFileChangePath(file.path);
+    if (!folders.has(directory)) folders.set(directory, []);
+    folders.get(directory).push(file);
+  }
+  return Array.from(folders, ([directory, entries]) => {
+    const grouped = Boolean(directory) && entries.length > 1;
+    return [
+      ...(grouped ? [{ kind: "folder", path: directory, name: directory.slice(0, -1) || directory }] : []),
+      ...entries.map(file => ({
+        kind: "file", path: file.path, parent: grouped ? directory : null,
+        depth: grouped ? 1 : 0, file,
+      })),
+    ];
+  }).flat();
+}
+
 export function fileChangeCountLabel(change) {
   const action = String(change?.action || "edit");
   if (action === "create") return { kind: "created" };

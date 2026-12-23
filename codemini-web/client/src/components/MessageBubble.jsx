@@ -1,3 +1,8 @@
+import { FileTree } from "@/components/assistant-ui/elements/file-tree";
+import { FileIcon } from "lucide-react";
+import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
+import { ToolGroup as AssistantToolGroup } from "@/components/assistant-ui/elements/tool-group";
+import { ReasoningRoot, ReasoningTrigger, ReasoningContent, ReasoningText } from "@/components/assistant-ui/elements/reasoning";
 import { memo, startTransition, useEffect, useId, useState, useMemo, useRef } from "react";
 import { PatchDiff } from "@pierre/diffs/react";
 import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
@@ -78,7 +83,7 @@ import {
 } from "@/lib/user-skill-prompt.js";
 import { formatTimestamp } from "../../utils/time.js";
 import { isVisualFeedbackUserMessage } from "@/lib/visual-feedback-message.js";
-import { getLocale, t } from "../../i18n/index.js";
+import { t } from "../../i18n/index.js";
 import {
   hookEventI18nKey,
   isHookSegment,
@@ -103,6 +108,7 @@ import {
   prepareFileChangeDiff,
   resolveFileChangeSequenceAction,
   splitFileChangePath,
+  fileTreeNodes,
   fileChangePage,
 } from "@/lib/file-change-preview.js";
 import { ROLE_BADGE_CLASS, ROLE_PILLS } from "./PlanProgress.jsx";
@@ -280,31 +286,28 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
   }, [pinnedOpen]);
 
   return (
-    <div className={cn("codemini-thinking-trace codemini-disclosure my-2", PROCESS_META_CLASS)}>
-      <DisclosureRowButton
-        className="codemini-process-trigger"
-        open={open}
-        onClick={() => setOpen((value) => !value)}
+    <ReasoningRoot
+      variant="ghost"
+      className={cn("codemini-thinking-trace codemini-disclosure my-2", PROCESS_META_CLASS)}
+      open={open}
+      onOpenChange={setOpen}
+      streaming={streaming}
+    >
+      <ReasoningTrigger
+        active={streaming}
+        aria-label={t("thought")}
         icon={streaming ? <SessionOrb state="thinking" /> : <Brain size={14} />}
-      >
-        <span className={cn(
-          streaming && "codemini-shimmer-label",
-          preview && "shrink-0",
-          preview && !streaming && "process-thought-label",
-        )}>
-          {streaming ? (
-            <RotatingStatusLabel phrases={thinkingPhrases} active />
-          ) : t("thought")}
-          {preview ? (getLocale() === "zh" ? "：" : ":") : null}
-        </span>
-        {preview ? (
-          <span className="msg-process-meta__detail min-w-0 truncate text-xs font-normal">
+        className="max-w-full self-start [&_[data-slot=reasoning-trigger-label]]:min-w-0"
+        label={streaming ? (
+          <RotatingStatusLabel phrases={thinkingPhrases} active />
+        ) : preview ? (
+          <span className="msg-process-meta__detail block truncate text-start text-xs font-normal">
             {renderInlineMarkdownPreview(preview)}
           </span>
         ) : null}
-      </DisclosureRowButton>
-      {open && (
-        <div className="codemini-disclosure-body codemini-thinking-body">
+      />
+      <ReasoningContent>
+        <ReasoningText>
           <StreamdownRenderer
             text={segment.text}
             streaming={streaming}
@@ -313,9 +316,9 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
             inlineEmbeds={false}
             showImages={false}
           />
-        </div>
-      )}
-    </div>
+        </ReasoningText>
+      </ReasoningContent>
+    </ReasoningRoot>
   );
 }
 
@@ -1105,24 +1108,11 @@ function summarizeFileChanges(changes = []) {
   };
 }
 
-function FileChangesOverviewBar({ changes, page, pageCount, onPageChange }) {
-  const stats = summarizeFileChanges(changes);
-  if (!stats.fileCount) return null;
+function FileChangesPagination({ page, pageCount, onPageChange }) {
   const pageButton = "inline-flex size-7 items-center justify-center rounded-md text-(--text-secondary) hover:bg-(--bg-hover) disabled:opacity-35 disabled:cursor-default";
 
   return (
-    <div className="flex flex-wrap items-center min-h-9 gap-x-2 gap-y-1 bg-(--bg-tertiary) px-3 py-1">
-      <span className="text-xs font-medium text-(--text-primary)">
-        {t("fileChangesOverview").replace("{{count}}", stats.fileCount)}
-      </span>
-      <span className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-        {stats.totalAdded > 0 && (
-          <span className="text-(--accent-green)">+{stats.totalAdded}</span>
-        )}
-        {stats.totalRemoved > 0 && (
-          <span className="text-(--accent-red)">−{stats.totalRemoved}</span>
-        )}
-      </span>
+    <div className="flex">
       {pageCount > 1 && (
         <div className="ml-auto flex items-center gap-1">
           <button type="button" className={pageButton} aria-label={t("fileChangesPrev")} title={t("fileChangesPrev")}
@@ -1204,17 +1194,17 @@ function FileChangesSummary({ changes }) {
   };
 
   if (!changes.length && !pendingUndo) return null;
+  const stats = summarizeFileChanges(changes);
 
   return (
     <>
-      <div className="codemini-message-surface mt-6 overflow-hidden">
-        <FileChangesOverviewBar
-          changes={changes}
-          page={page}
-          pageCount={pageCount}
-          onPageChange={setRequestedPage}
-        />
-        {files.map((c) => {
+      <FileTree
+        className="mt-5 max-w-none"
+        label={t("fileChangesOverview").replace("{{count}}", stats.fileCount)}
+        totalAdditions={stats.totalAdded}
+        totalDeletions={stats.totalRemoved}
+        nodes={fileTreeNodes(files)}
+        renderFile={({ file: c, parent: grouped }) => {
           const key = c.path;
           const fileOpen = openFiles.has(key);
           const hasPreview = changeHasExpandablePreview(c);
@@ -1224,11 +1214,11 @@ function FileChangesSummary({ changes }) {
             undoKey && (revertedUndoKeys.has(undoKey) || Boolean(c.revertedAt));
           const canOpenFile = Boolean(c.path) && c.action !== "delete";
           const { directory, filename } = splitFileChangePath(c.path);
-          const counts = fileChangeCountLabel(c);
+          const counts = { added: c.linesAdded, removed: c.linesRemoved, ...fileChangeCountLabel(c) };
           return (
             <div
               key={key}
-              className="codemini-disclosure border-t border-(--border-default) first:border-t-0"
+              className="codemini-disclosure aui-file-row"
             >
               <div
                 role={hasPreview ? "button" : undefined}
@@ -1249,21 +1239,16 @@ function FileChangesSummary({ changes }) {
                   });
                 }}
                 className={cn(
-                  "flex w-full items-center min-h-9 gap-2 border-0 bg-transparent px-3 py-1.5 text-left font-mono text-xs",
+                  "flex w-full items-center min-h-7 gap-2 rounded-lg border-0 bg-transparent px-1 py-0.5 text-left text-[13px]",
                   hasPreview
                     ? "cursor-pointer hover:bg-(--bg-hover)"
                     : "cursor-default",
                 )}
               >
-                <FileTypeIcon path={c.path} size="sm" />
-                <span className="flex min-w-0 flex-1 items-baseline font-mono text-xs">
-                  {directory ? (
-                    <span className="min-w-0 truncate text-(--text-muted)">
-                      {`\u202A${directory}\u202C`}
-                    </span>
-                  ) : null}
-                  <span className={cn("shrink-0 truncate text-(--text-primary)", hasPreview ? "max-w-[calc(100%-18px)]" : "max-w-full")} title={c.path}>
-                    {filename}
+                <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex min-w-0 flex-1 items-center">
+                  <span className="truncate text-foreground/85" title={c.path}>
+                    {grouped ? filename : directory + filename}
                   </span>
                   {hasPreview && (
                     <span className="ml-1 shrink-0 self-center text-(--text-muted)">
@@ -1281,7 +1266,7 @@ function FileChangesSummary({ changes }) {
                     {t("fileChangeDeleted")}
                   </span>
                 )}
-                {counts.kind === "counts" && (counts.added > 0 || counts.removed > 0) && (
+                {(counts.added > 0 || counts.removed > 0) && (
                   <span className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
                     {counts.added > 0 && (
                       <span className="text-(--accent-green)">+{counts.added}</span>
@@ -1400,8 +1385,9 @@ function FileChangesSummary({ changes }) {
               )}
             </div>
           );
-        })}
-      </div>
+        }}
+      />
+      <FileChangesPagination page={page} pageCount={pageCount} onPageChange={setRequestedPage} />
       <ConfirmDialog
         open={Boolean(pendingUndo)}
         title={t("undoChangeConfirm")}
@@ -1797,22 +1783,15 @@ function MessageActionButton({
   children,
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label={copied ? copiedLabel || label : label}
-          disabled={disabled}
-          onClick={onClick}
-          className="inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary) disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          {copied ? <Check size={17} /> : children}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>
-        {copied ? copiedLabel || label : label}
-      </TooltipContent>
-    </Tooltip>
+    <TooltipIconButton
+      type="button"
+      tooltip={copied ? copiedLabel || label : label}
+      disabled={disabled}
+      onClick={onClick}
+      className="size-7 rounded-full border-0 bg-transparent text-muted-foreground shadow-none hover:bg-foreground/[0.06] hover:text-foreground"
+    >
+      {copied ? <Check size={16} /> : children}
+    </TooltipIconButton>
   );
 }
 
@@ -2333,25 +2312,28 @@ function AnswerProcessFold({ groups, durationMs }) {
     ? t("processedFor").replace("{{duration}}", duration)
     : t("processed");
 
+  const files = mergeFileChanges(groups.flatMap(group => (group.cards || []).flatMap(card =>
+    card.fileChanges?.length ? card.fileChanges : card.fileChange ? [card.fileChange] : [])));
   return (
-    <div
-      className={cn(
-        "codemini-answer-fold codemini-disclosure my-2",
-        PROCESS_META_CLASS,
-      )}
+    <AssistantToolGroup
+      className="codemini-answer-fold codemini-disclosure my-2 max-w-none"
+      label={label}
+      open={expanded}
+      onOpenChange={setExpanded}
     >
-      <DisclosureRowButton
-        className="codemini-process-trigger"
-        open={expanded}
-        onClick={() => setExpanded((value) => !value)}
-        icon={
-          <span className="inline-block size-1.5 rounded-full bg-(--accent-blue)" />
-        }
-      >
-        <span>{label}</span>
-      </DisclosureRowButton>
-      {expanded && <ProcessTimeline groups={groups} />}
-    </div>
+      <ProcessTimeline groups={groups} />
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-2">
+          {files.map(file => (
+            <span key={file.path} title={file.path} className="max-w-full truncate rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground/70">
+              {basename(file.path)}
+              {file.linesAdded > 0 && <span className="text-emerald-500"> +{file.linesAdded}</span>}
+              {file.linesRemoved > 0 && <span className="text-red-500"> −{file.linesRemoved}</span>}
+            </span>
+          ))}
+        </div>
+      )}
+    </AssistantToolGroup>
   );
 }
 

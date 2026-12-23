@@ -1,25 +1,12 @@
+import { FileSearch, PencilLine, Terminal, Wrench } from "lucide-react";
 import { useState } from "react";
-import {
-  Archive,
-  ArrowSquareOut,
-  FileText,
-  Folder,
-  FolderOpen,
-  Globe,
-  ListChecks,
-  MagnifyingGlass,
-  PencilLine,
-  Terminal,
-  Trash,
-  Wrench,
-} from "@/lib/icons";
+import { Archive, ArrowSquareOut, FolderOpen } from "@/lib/icons";
+import { ToolCall } from "@/components/assistant-ui/elements/tool-call";
 import { LinearRing, Spinner } from "@/components/ui/spinner";
 import { FileTypeIcon } from "@/components/FileTypeIcon.jsx";
-import { CodeOutputPreview, CodePreviewFrame } from "@/components/beautiful-ui/CodeBlockFrame.jsx";
+import { CodeBlockCopyButton } from "streamdown";
+import { CodePreviewFrame } from "@/components/beautiful-ui/CodeBlockFrame.jsx";
 import ReadToolPreview from "@/components/ReadToolPreview.jsx";
-import {
-  DisclosureLeading,
-} from "@/components/DisclosureLeading.jsx";
 import { TodoCard } from "@/components/TodoList.jsx";
 import { HtmlArtifactCard } from "@/components/HtmlArtifactCard.jsx";
 import {
@@ -43,7 +30,6 @@ import {
 } from "@/lib/tool-card-display.js";
 import { shellIntent } from "@/lib/shell-intent.js";
 import { t } from "../../i18n/index.js";
-import { cn } from "@/lib/utils";
 import { PatchDiff } from "@pierre/diffs/react";
 import {
   fileChangeDiffOptions,
@@ -56,30 +42,6 @@ function ReadToolOutput({ output, path }) {
     <ReadToolPreview output={output} path={String(path || "").replace(/:\d+(?:-\d+)?$/, "")} />
   );
 }
-
-const TOOL_ICONS = {
-  read: FileText,
-  edit: PencilLine,
-  create: PencilLine,
-  write: PencilLine,
-  apply_patch: PencilLine,
-  create_plan: ListChecks,
-  run_subagent: ListChecks,
-  crew_status: ListChecks,
-  land_workers: ListChecks,
-  fork_task: ListChecks,
-  tasks: ListChecks,
-  delete: Trash,
-  run: Terminal,
-  Bash: Terminal,
-  Powershell: Terminal,
-  grep: MagnifyingGlass,
-  glob: Folder,
-  list: Folder,
-  web_fetch: Globe,
-  web_search: MagnifyingGlass,
-  default: Wrench,
-};
 
 function basename(pathText) {
   const value = String(pathText || "").replace(/\\/g, "/");
@@ -164,113 +126,15 @@ function UserInputToolCard({ card }) {
   return <UserInputCard request={requestFromToolCard(card)} result={result} />;
 }
 
-const TOOL_STATUS = {
-  done: ["bg-[var(--accent-green)]", "toolDone"],
-  error: ["bg-[var(--accent-red)]", "toolError"],
-  blocked: ["bg-[var(--accent-orange)]", "toolBlocked"],
-};
-
-function ToolStatus({ card }) {
-  const status = card.status === "failed" ? "error" : card.status;
-  const [color, label] = TOOL_STATUS[status] || ["bg-[var(--muted)]"];
-  return card.status === "running" ? (
-    <Spinner className="loading-dots--tool" aria-label={t("toolRunning")} />
-  ) : (
-    <span
-      className={cn("h-1.5 w-1.5 shrink-0 rounded-full", color)}
-      title={label && t(label)}
-    >
-      {label && <span className="sr-only">{t(label)}</span>}
-    </span>
-  );
-}
-
-const TOOL_ROW_CLASS =
-  "codemini-tool-row codemini-disclosure-row msg-process-row gap-1";
-const TOOL_ICON_CLASS =
-  "flex size-4 shrink-0 items-center justify-center text-(--text-process-detail)";
-
-function FilePathArgument({ path, wrapped = false }) {
-  const { dir, name } = splitPathForDisplay(path);
-  return (
-    <span
-      className="codemini-tool-chip msg-process-meta__detail ml-2 flex min-w-0 items-center font-mono text-xs font-normal leading-[18px]"
-      title={path}
-    >
-      {wrapped ? "(" : null}
-      {dir && <span className="min-w-0 truncate">{dir}</span>}
-      <span className="flex shrink-0 items-center gap-1.5">
-        <FileTypeIcon path={path} size="sm" />
-        <span>{name}</span>
-      </span>
-      {wrapped ? ")" : null}
-    </span>
-  );
-}
-
-function ToolCardIcon({ Icon }) {
-  return (
-    <span className={TOOL_ICON_CLASS}>
-      <Icon size={14} />
-    </span>
-  );
-}
-
-function ToolCardHeaderMeta({
-  toolName,
-  toolLabel,
-  toolArg,
-  shouldRenderFileArg,
-  fileMeta,
-  wrapArg,
-}) {
-  return (
-    <>
-      <span className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap leading-6">
-        <span className="shrink-0">{toolLabel}</span>
-        {toolArg ? (
-          shouldRenderFileArg ? (
-            <FilePathArgument
-              path={fileMeta?.path || toolArg}
-              wrapped={wrapArg || Boolean(fileMeta?.path)}
-            />
-          ) : wrapArg ? (
-            <span className="codemini-tool-chip process-tool-argument msg-process-meta__detail ml-2 block min-w-0 truncate font-mono text-xs font-normal">
-              ({toolArg})
-            </span>
-          ) : null
-        ) : null}
-      </span>
-      {fileMeta?.added > 0 && (
-        <span className="font-mono text-xs text-(--accent-green)">
-          +{fileMeta.added}
-        </span>
-      )}
-      {fileMeta?.removed > 0 && (
-        <span className="font-mono text-xs text-(--accent-red)">
-          -{fileMeta.removed}
-        </span>
-      )}
-      {fileMeta?.backupPath && (
-        <span className="inline-flex items-center gap-1 rounded bg-(--accent-blue-bg) px-1.5 py-0.5 text-[10px] font-medium text-(--accent-blue)">
-          <Archive size={11} />
-          {fileMeta.backupReused ? t("backupReusedShort") : t("backupShort")}
-        </span>
-      )}
-    </>
-  );
-}
-
-function FileToolHeaderMeta({ fileMeta, toolLabel }) {
+function FileToolHeaderMeta({ fileMeta }) {
   const { dir, name } = splitPathForDisplay(fileMeta?.path);
   return (
-    <>
-      <span className="shrink-0">{toolLabel}</span>
+    <span className="flex min-w-0 items-center gap-2">
       <span
-        className="codemini-tool-chip flex min-w-0 items-center gap-1.5 font-mono text-xs font-normal"
+        className="flex min-w-0 items-center gap-1.5"
         title={fileMeta?.path}
       >
-        <span className="flex min-w-0 items-center gap-1.5 text-(--text-process-hover)">
+        <span className="flex min-w-0 shrink-0 max-w-full items-center gap-1.5 text-(--text-process-hover)">
           <FileTypeIcon path={fileMeta?.path} size="sm" />
           <span className="truncate">{name || "file"}</span>
         </span>
@@ -290,7 +154,13 @@ function FileToolHeaderMeta({ fileMeta, toolLabel }) {
           -{fileMeta.removed}
         </span>
       )}
-    </>
+      {fileMeta.backupPath && (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <Archive size={11} />
+          {fileMeta.backupReused ? t("backupReusedShort") : t("backupShort")}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -309,7 +179,6 @@ export function ToolCard({
   const showDetails = !collapsible || open;
   const intent = showDetails ? null : shellIntent(card);
   const toolName = extractToolName(card.name);
-  const Icon = TOOL_ICONS[toolName] || TOOL_ICONS.default;
   const isTasksTool = isTodoToolCard(card);
   const todoItems = isTasksTool
     ? getTodoToolItems(card.arguments, card.result)
@@ -369,197 +238,100 @@ export function ToolCard({
 
   const hasFilePreview = Boolean(fileMeta);
   const conversationOutput = getConversationToolOutput(card, { hasFilePreview });
-  const showBody = showDetails && (hasFilePreview || Boolean(conversationOutput));
+  const showBody = hasFilePreview || Boolean(conversationOutput);
   const fileDisplayMeta = fileMeta || (
     toolName === "read" && filePath ? { path: filePath } : null
   );
 
-  if (fileDisplayMeta && collapsible) {
-    return (
-      <div className="codemini-disclosure codemini-file-tool msg-process-meta relative">
-        <div className={cn(TOOL_ROW_CLASS, "codemini-file-tool-row")}>
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 bg-transparent p-0 text-left"
-            onClick={() => setOpen((current) => !current)}
-            aria-expanded={open}
-          >
-            <DisclosureLeading open={open}>
-              <ToolCardIcon Icon={Icon} />
-            </DisclosureLeading>
-            <FileToolHeaderMeta
-              fileMeta={fileDisplayMeta}
-              toolLabel={toolLabel}
-            />
-            <ToolStatus card={card} />
-          </button>
-          {canOpenFile ? (
-            <div
-              className="flex h-6 shrink-0 items-center gap-0.5"
-              role="group"
-              aria-label={`${t("openFile")} / ${t("revealFile")}: ${basename(filePath)}`}
-            >
-              <button
-                type="button"
-                className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue)"
-                onClick={(event) => handleFileAction(event, "open")}
-                aria-label={`${t("openFile")}: ${basename(filePath)}`}
-                title={`${t("openFile")}: ${filePath}`}
-                disabled={Boolean(fileAction)}
-              >
-                {fileAction === "open" ? (
-                  <LinearRing size="sm" />
-                ) : (
-                  <ArrowSquareOut size={14} weight="bold" aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue)"
-                onClick={(event) => handleFileAction(event, "reveal")}
-                aria-label={`${t("revealFile")}: ${basename(filePath)}`}
-                title={`${t("revealFile")}: ${filePath}`}
-                disabled={Boolean(fileAction)}
-              >
-                {fileAction === "reveal" ? (
-                  <LinearRing size="sm" />
-                ) : (
-                  <FolderOpen size={14} weight="bold" aria-hidden="true" />
-                )}
-              </button>
-            </div>
-          ) : null}
-        </div>
+  const fileOutput = hasFilePreview || toolName === "read";
+  const running = card.status === "running";
+  const failed = card.status === "failed" || card.status === "error";
+  const blocked = card.status === "blocked";
+  const StepIcon = toolName === "read" ? FileSearch : fileDisplayMeta ? PencilLine
+    : /shell|bash|exec|command/.test(toolName) ? Terminal : Wrench;
+  const label = intent?.description || toolLabel;
+  const query = fileDisplayMeta
+    ? <FileToolHeaderMeta fileMeta={fileDisplayMeta} />
+    : intent?.name || toolArg;
+  const actions = canOpenFile && (
+    <div
+      className="flex h-6 shrink-0 items-center gap-0.5"
+      role="group"
+      aria-label={`${t("openFile")} / ${t("revealFile")}: ${basename(filePath)}`}
+    >
+      <button
+        type="button"
+        className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
+        onClick={(event) => handleFileAction(event, "open")}
+        aria-label={`${t("openFile")}: ${basename(filePath)}`}
+        title={`${t("openFile")}: ${filePath}`}
+        disabled={Boolean(fileAction)}
+      >
+        {fileAction === "open" ? (
+          <LinearRing size="sm" />
+        ) : (
+          <ArrowSquareOut size={14} weight="bold" aria-hidden="true" />
+        )}
+      </button>
+      <button
+        type="button"
+        className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
+        onClick={(event) => handleFileAction(event, "reveal")}
+        aria-label={`${t("revealFile")}: ${basename(filePath)}`}
+        title={`${t("revealFile")}: ${filePath}`}
+        disabled={Boolean(fileAction)}
+      >
+        {fileAction === "reveal" ? (
+          <LinearRing size="sm" />
+        ) : (
+          <FolderOpen size={14} weight="bold" aria-hidden="true" />
+        )}
+      </button>
+    </div>
+  );
 
-        {fileActionError ? (
-          <div
-            role="alert"
-            className="mx-8 mb-1 rounded-md bg-(--accent-red-bg) px-2.5 py-2 text-xs text-(--accent-red)"
-          >
-            {fileActionError}
-          </div>
-        ) : null}
-
-        {showBody ? (
+  return (
+    <div className="codemini-disclosure msg-process-meta relative">
+      <ToolCall
+        className="min-w-0 max-w-none"
+        label={label}
+        activeLabel={label}
+        query={query}
+        icon={<StepIcon className="size-3.5" />}
+        request={fileOutput ? undefined : toolArg}
+        requestLabel={t("approvalFieldArguments")}
+        resultLabel={t("toolOutput")}
+        result={fileOutput ? undefined : conversationOutput}
+        resultAction={conversationOutput && <CodeBlockCopyButton code={conversationOutput} title={t("copyCode")} />}
+        collapsible={collapsible && showBody}
+        open={showDetails}
+        onOpenChange={setOpen}
+        running={running}
+        failed={failed}
+        statusLabel={running ? undefined : t(blocked ? "toolBlocked" : failed ? "toolError" : "toolDone")}
+        status={card.status === "running" ? (
+          <Spinner className="loading-dots--tool" aria-label={t("toolRunning")} />
+        ) : blocked ? (
+          <span className="size-1.5 rounded-full bg-amber-400" title={t("toolBlocked")} />
+        ) : undefined}
+        actions={actions}
+      >
+        {showBody && fileOutput ? (
           <div className="codemini-tool-output-body">
             {hasFilePreview ? (
               <>
                 <BackupNotice meta={fileMeta} />
                 <FilePreview meta={fileMeta} />
               </>
-            ) : toolName === "read" ? (
-              <ReadToolOutput output={conversationOutput} path={filePath} />
             ) : (
-              <CodeOutputPreview content={conversationOutput} wrap />
+              <ReadToolOutput output={conversationOutput} path={filePath} />
             )}
           </div>
         ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <div className="codemini-disclosure msg-process-meta relative">
-      <div className={cn(TOOL_ROW_CLASS, !collapsible && "cursor-default hover:bg-transparent")}>
-        {collapsible ? (
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 bg-transparent p-0 text-left"
-            onClick={() => setOpen(!open)}
-            aria-expanded={open}
-          >
-            <DisclosureLeading open={open}>
-              <ToolCardIcon toolName={toolName} Icon={Icon} />
-            </DisclosureLeading>
-            {intent ? (
-              <>
-                <span className="min-w-0 truncate" title={intent.description}>{intent.description}</span>
-                <code className="codemini-tool-chip shrink-0 text-xs text-(--text-secondary)">{intent.name}</code>
-              </>
-            ) : <ToolCardHeaderMeta
-              toolName={toolName}
-              toolLabel={toolLabel}
-              toolArg={toolArg}
-              shouldRenderFileArg={shouldRenderFileArg}
-              fileMeta={fileMeta}
-              wrapArg={wrapArg}
-            />}
-          </button>
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <DisclosureLeading expandable={false}>
-              <ToolCardIcon toolName={toolName} Icon={Icon} />
-            </DisclosureLeading>
-            <ToolCardHeaderMeta
-              toolName={toolName}
-              toolLabel={toolLabel}
-              toolArg={toolArg}
-              shouldRenderFileArg={shouldRenderFileArg}
-              fileMeta={fileMeta}
-              wrapArg={wrapArg}
-            />
-          </div>
-        )}
-        {canOpenFile && (
-          <div
-            className="flex h-6 shrink-0 items-center gap-0.5"
-            role="group"
-            aria-label={`${t("openFile")} / ${t("revealFile")}: ${basename(filePath)}`}
-          >
-            <button
-              type="button"
-              className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
-              onClick={(event) => handleFileAction(event, "open")}
-              aria-label={`${t("openFile")}: ${basename(filePath)}`}
-              title={`${t("openFile")}: ${filePath}`}
-              disabled={Boolean(fileAction)}
-            >
-              {fileAction === "open" ? (
-                <LinearRing size="sm" />
-              ) : (
-                <ArrowSquareOut size={14} weight="bold" aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
-              onClick={(event) => handleFileAction(event, "reveal")}
-              aria-label={`${t("revealFile")}: ${basename(filePath)}`}
-              title={`${t("revealFile")}: ${filePath}`}
-              disabled={Boolean(fileAction)}
-            >
-              {fileAction === "reveal" ? (
-                <LinearRing size="sm" />
-              ) : (
-                <FolderOpen size={14} weight="bold" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        )}
-        <ToolStatus card={card} />
-      </div>
-
+      </ToolCall>
       {fileActionError && (
-        <div
-          role="alert"
-          className="mx-1 mb-1 rounded-md bg-(--accent-red-bg) px-2.5 py-2 text-xs text-(--accent-red)"
-        >
+        <div role="alert" className="mx-1 mb-1 rounded-md bg-(--accent-red-bg) px-2.5 py-2 text-xs text-(--accent-red)">
           {fileActionError}
-        </div>
-      )}
-
-      {showBody && (
-        <div className="codemini-tool-output-body">
-          {fileMeta ? (
-            <>
-              <BackupNotice meta={fileMeta} />
-              <FilePreview meta={fileMeta} />
-            </>
-          ) : toolName === "read" ? (
-            <ReadToolOutput output={conversationOutput} path={filePath} />
-          ) : (
-            <CodeOutputPreview content={conversationOutput} wrap />
-          )}
         </div>
       )}
     </div>

@@ -1,3 +1,8 @@
+import { MessageQueue } from "@/components/assistant-ui/elements/message-queue";
+import {
+  Composer, ComposerActions, ComposerAttachButton, ComposerAttachmentChip,
+  ComposerAttachments, ComposerBar, ComposerInput, ComposerMenu, ComposerCommandItem, ComposerMenuItem, ComposerSend, ComposerToolbar,
+} from "@/components/assistant-ui/elements/composer";
 import React, {
   useState,
   useRef,
@@ -17,18 +22,14 @@ import {
   Check,
   CircleNotch,
   DotsThree,
-  FileText,
   Folder,
   GitLogo,
   Hammer,
-  ImageSquare,
   MaskHappy,
   MagnifyingGlass,
-  Minus,
   Moon,
   Notebook,
   Paperclip,
-  Plus,
   Sparkle,
   TreeStructure,
   X,
@@ -853,6 +854,7 @@ function ActionSkillPalette({
   useEffect(() => {
     if (!visible || allItems.length === 0) return undefined;
     const handleKeyDown = (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (!["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -869,6 +871,7 @@ function ActionSkillPalette({
       const direction = event.key === "ArrowDown" ? 1 : -1;
       const next = (currentIndex + direction + allItems.length) % allItems.length;
       setHoveredItem(allItems[next].key);
+      containerRef.current?.querySelectorAll('[role="option"]')[next]?.scrollIntoView({ block: "nearest" });
     };
     document.addEventListener("keydown", handleKeyDown, true);
     return () => document.removeEventListener("keydown", handleKeyDown, true);
@@ -880,103 +883,30 @@ function ActionSkillPalette({
   const renderSection = (title, items) => {
     if (!items.length) return null;
     return (
-      <div className="py-1">
-        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.45px] text-(--text-muted)">
-          {title}
-        </div>
+      <div role="group" aria-label={title}>
         <div className="flex flex-col gap-0.5">
           {items.map((item) => {
-            const Icon = item.icon;
-            const isHovered = hoveredItem === item.key;
-            const isFile = item.kind === "file";
-            return (
-              <button
-                key={item.key}
-                type="button"
-                role="option"
-                aria-selected={isHovered}
-                disabled={item.disabled}
-                title={
-                  item.disabled ? t("actionRequiresConversation") : undefined
-                }
-                className={cn(
-                  "action-skill-palette-item w-full border-0 rounded-md px-2.5 py-2 text-left cursor-pointer grid items-center gap-2 text-[12px] transition-colors outline-none shadow-none focus:outline-none focus:shadow-none focus-visible:outline-none focus-visible:shadow-none",
-                  isFile
-                    ? "grid-cols-[22px_minmax(0,1fr)_auto]"
-                    : item.kind === "action"
-                      ? "grid-cols-[22px_minmax(80px,32%)_minmax(0,1fr)] items-start"
-                      : "grid-cols-[22px_minmax(96px,180px)_minmax(0,1fr)_auto] items-start",
-                  item.disabled
-                    ? "cursor-not-allowed bg-transparent text-(--text-muted) opacity-45"
-                    : isHovered
-                      ? "bg-(--bg-hover) text-(--text-primary)"
-                      : "bg-transparent text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)",
-                )}
-                onClick={() => onSelect(item)}
-                onMouseEnter={() => setHoveredItem(item.key)}
-                onMouseLeave={() => setHoveredItem(null)}
-              >
-                {isFile ? (
-                  <span className="inline-flex size-5 items-center justify-center">
-                    <WorkspaceReferenceIcon item={item} />
-                  </span>
-                ) : (
-                  <span
-                    className={cn(
-                      "mt-0.5 inline-flex size-5 items-center justify-center rounded-md transition-colors",
-                      item.kind === "action"
-                        ? "bg-(--accent-cyan-bg) text-(--accent-cyan)"
-                        : "bg-(--accent-purple-bg) text-(--accent-purple)",
-                      !isHovered && "opacity-80",
-                    )}
-                  >
-                    <Icon size={12} />
-                  </span>
-                )}
-                {isFile ? (
-                  <span
-                    className="flex min-w-0 items-center gap-1.5 font-mono leading-5"
-                    title={`@${item.path}`}
-                  >
-                    <span className="shrink-0 text-(--text-primary)">{item.name}</span>
-                    {item.dir ? (
-                      <span className="min-w-0 truncate text-[11px] text-(--text-muted)">
-                        ({item.dir})
-                      </span>
-                    ) : null}
-                  </span>
-                ) : (
-                  <span className="truncate font-medium leading-5 font-mono">
-                    /{item.name}
-                  </span>
-                )}
-                {!isFile ? (
-                  <span
-                    className="text-(--text-muted) text-[11px] leading-5 overflow-hidden"
-                    style={{
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                    }}
-                  >
-                    {item.description}
-                  </span>
-                ) : null}
-                {isFile ? (
-                  <kbd
-                    className={cn(
-                      "rounded border border-(--border-default) bg-(--bg-secondary) px-1.5 py-0.5 font-sans text-[9px] leading-none text-(--text-muted) transition-opacity",
-                      !isHovered && "opacity-0",
-                    )}
-                  >
-                    Enter
-                  </kbd>
-                ) : item.kind !== "action" ? (
-                  <span className="mt-0.5 rounded-full border border-(--accent-purple)/25 px-1.5 py-0.5 text-[10px] uppercase leading-none text-(--accent-purple)">
-                    {t(`composerKind_${item.kind}`)}
-                  </span>
-                ) : null}
-              </button>
+            const props = {
+              role: "option",
+              active: hoveredItem === item.key,
+              "aria-selected": hoveredItem === item.key,
+              disabled: item.disabled,
+              className: "min-w-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-45",
+              onClick: () => onSelect(item),
+              onMouseMove: () => setHoveredItem(item.key),
+            };
+            return item.kind === "file" ? (
+              <ComposerMenuItem key={item.key} {...props} title={"@" + item.path}>
+                <span className="bg-foreground/[0.06] flex size-5 shrink-0 items-center justify-center rounded-full">
+                  <WorkspaceReferenceIcon item={item} />
+                </span>
+                <span className="flex-1 truncate text-start">{item.name}</span>
+                {item.dir && <span className="max-w-[45%] truncate font-mono text-[11px] text-muted-foreground">({item.dir})</span>}
+              </ComposerMenuItem>
+            ) : (
+              <ComposerCommandItem key={item.key} {...props} command={item}
+                title={item.disabled ? t("actionRequiresConversation") : item.description}
+              />
             );
           })}
         </div>
@@ -985,14 +915,16 @@ function ActionSkillPalette({
   };
 
   return (
-    <div
+    <ComposerMenu
       ref={containerRef}
+      open
+      align="start"
       role="listbox"
       aria-label={mentionMode ? t("workspaceFiles") : t("searchActionsAndSkills")}
       aria-busy={mentionMode && workspaceFilesLoading}
-      className="absolute bottom-full left-0 right-0 z-50 mb-1.5 overflow-hidden rounded-lg border border-(--border-default) bg-(--bg-primary) shadow-[var(--shadow-default)] motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:slide-in-from-bottom-2"
+      className="z-50 max-w-full overflow-hidden motion-safe:animate-in motion-safe:zoom-in-95 motion-safe:slide-in-from-bottom-2"
     >
-      <div className="max-h-[360px] overflow-y-auto [scrollbar-width:thin]">
+      <div className="max-h-[min(360px,40dvh)] overflow-y-auto [scrollbar-width:thin]">
         {!slashMode && !mentionMode ? <div className="sticky top-0 z-10 border-b border-(--border-default) bg-(--bg-primary) px-2 pt-2 pb-1.5">
           <label className="action-skill-palette-search-shell flex items-center gap-2 rounded-md px-2">
             <MagnifyingGlass size={14} className="text-(--text-muted)" />
@@ -1015,10 +947,6 @@ function ActionSkillPalette({
             </div>
           ) : null}
         </div> : null}
-        {/* <div className="px-2.5 py-1.5 text-[11px] text-(--text-muted) font-medium flex items-center gap-1.5 uppercase tracking-[0.45px]">
-          Commands
-        </div>
-        <Separator className="my-2 bg-(--border-default)" /> */}
         {mentionMode && workspaceFilesLoading && !hasItems ? (
           <div className="flex items-center justify-center gap-2 px-2.5 py-5 text-[12px] text-(--text-muted)">
             <CircleNotch size={14} className="animate-spin" />
@@ -1039,23 +967,16 @@ function ActionSkillPalette({
           mentionMode ? t("workspaceFiles") : t("composerActions"),
           mentionMode ? fileItems : actionItems,
         )}
-        {!mentionMode &&
-          actionItems.length > 0 && (commandItems.length > 0 || skillItems.length > 0) && (
-          <Separator className=" my-1 bg-(--border-default)" />
-        )}
         {!mentionMode && renderSection(t("composerCommands"), commandItems)}
-        {!mentionMode && commandItems.length > 0 && skillItems.length > 0 && (
-          <Separator className=" my-1 bg-(--border-default)" />
-        )}
         {!mentionMode && renderSection(t("composerSkills"), skillItems)}
         {mentionMode && hasItems ? (
-          <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-(--border-default) bg-(--bg-primary)/95 px-2.5 py-1.5 text-[10px] text-(--text-muted) backdrop-blur-sm">
+          <div className={workspaceFilesTruncated ? "px-2 py-1 text-xs text-muted-foreground" : "sr-only"}>
             <span>{t("workspaceFilePickerHint")}</span>
             {workspaceFilesTruncated ? <span>{t("workspaceFileResultsLimited")}</span> : null}
           </div>
         ) : null}
       </div>
-    </div>
+    </ComposerMenu>
   );
 }
 
@@ -1076,6 +997,7 @@ export function InputBar({
   projectDirs = EMPTY_PROJECT_DIRS,
   hasConversation = false,
   pendingQueueItems = [],
+  runningPrompt = "",
   pendingScrapbookContext,
   soulsRevision,
 }) {
@@ -1818,7 +1740,7 @@ export function InputBar({
   );
 
   return (
-    <div className="w-full relative">
+    <Composer className="max-w-none">
       <ActionSkillPalette
         query={paletteQuery}
         error={paletteError}
@@ -1838,87 +1760,67 @@ export function InputBar({
           setPaletteMentionMode(false);
         }}
       />
-      <div
+      {!paletteOpen && pendingQueueItems.length > 0 && (
+        <MessageQueue
+          className="mb-2 max-w-none"
+          running={runningPrompt}
+          runningLabel={t("toolRunning")}
+          countLabel={t("queuedCount").replace("{{count}}", pendingQueueItems.length)}
+          hint={t("queuePendingHint")}
+          queued={pendingQueueItems.map((item, index) => ({
+            id: String(index),
+            text: typeof item === "string" ? item : String(item?.text || ""),
+          }))}
+          renderActions={(index) => (
+            <div className="codemini-input-queue-actions">
+              <button
+                type="button"
+                className="codemini-input-queue-action"
+                title={t("queueMoveUp")}
+                aria-label={t("queueMoveUp")}
+                disabled={index === 0}
+                onClick={() => actions.moveQueuedPrompt?.(index, -1)}
+              >
+                <CaretUp size={12} />
+              </button>
+              <button
+                type="button"
+                className="codemini-input-queue-action"
+                title={t("queueMoveDown")}
+                aria-label={t("queueMoveDown")}
+                disabled={index === pendingQueueItems.length - 1}
+                onClick={() => actions.moveQueuedPrompt?.(index, 1)}
+              >
+                <CaretDown size={12} />
+              </button>
+              <button
+                type="button"
+                className="codemini-input-queue-action"
+                title={t("queueJumpTitle")}
+                aria-label={t("queueJump")}
+                onClick={() => actions.jumpQueuedPrompt?.(index)}
+              >
+                <ArrowUp size={12} />
+              </button>
+              <button
+                type="button"
+                className="codemini-input-queue-action"
+                title={t("queueRemove")}
+                aria-label={t("queueRemove")}
+                onClick={() => actions.removeQueuedPrompt?.(index)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+        />
+      )}
+      <ComposerBar
         className={cn(
-          "codemini-input-shell flex flex-col gap-2 px-2 py-2 sm:px-2.5",
+          "codemini-input-shell",
           busy && "codemini-input-shell--busy",
         )}
       >
-        {pendingQueueItems.length > 0 && (
-          <div className="codemini-input-queue">
-            <div className="codemini-input-queue-meta">
-              <span>
-                {t("queuePendingHint")}
-                {pendingQueueItems.length > 1
-                  ? ` · ${t("queueMore").replace(
-                      "{{count}}",
-                      String(pendingQueueItems.length - 1),
-                    )}`
-                  : ""}
-              </span>
-            </div>
-            <div className="codemini-input-queue-list">
-              {pendingQueueItems.map((item, index) => {
-                const text =
-                  typeof item === "string" ? item : String(item?.text || "");
-                const isNext = index === 0;
-                return (
-                  <div
-                    key={`${index}-${text}`}
-                    className={cn(
-                      "codemini-input-queue-item",
-                      isNext && "codemini-input-queue-item--next",
-                    )}
-                    title={text}
-                  >
-                    <span className="codemini-input-queue-dot" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{text}</span>
-                    <div className="codemini-input-queue-actions">
-                      <button
-                        type="button"
-                        className="codemini-input-queue-action"
-                        title={t("queueMoveUp")}
-                        aria-label={t("queueMoveUp")}
-                        disabled={index === 0}
-                        onClick={() => actions.moveQueuedPrompt?.(index, -1)}
-                      >
-                        <CaretUp size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="codemini-input-queue-action"
-                        title={t("queueMoveDown")}
-                        aria-label={t("queueMoveDown")}
-                        disabled={index === pendingQueueItems.length - 1}
-                        onClick={() => actions.moveQueuedPrompt?.(index, 1)}
-                      >
-                        <CaretDown size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="codemini-input-queue-action"
-                        title={t("queueJumpTitle")}
-                        aria-label={t("queueJump")}
-                        onClick={() => actions.jumpQueuedPrompt?.(index)}
-                      >
-                        <ArrowUp size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="codemini-input-queue-action"
-                        title={t("queueRemove")}
-                        aria-label={t("queueRemove")}
-                        onClick={() => actions.removeQueuedPrompt?.(index)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
         {(referencedFiles.length > 0 ||
           selectedSkills.length > 0 ||
           visibleDefaultSkillNames.length > 0 ||
@@ -1926,7 +1828,7 @@ export function InputBar({
           scrapbookContext ||
           attachmentError ||
           uploadingAttachments) && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <ComposerAttachments className="items-center">
             {referencedFiles.map((item) => (
               <span
                 key={item.path}
@@ -1999,32 +1901,21 @@ export function InputBar({
                 </button>
               </span>
             ))}
-            {attachments.map((item) => {
-              const Icon = item.kind === "image" ? ImageSquare : FileText;
-              return (
-                <span
-                  key={item.id}
-                  className="codemini-input-chip inline-flex max-w-full items-center gap-1.5 px-2 py-1 text-[12px] text-(--text-secondary)"
-                  title={`${item.name} (${compactBytes(item.size)})`}
-                >
-                  <Icon size={14} className="shrink-0" />
-                  <span className="max-w-[180px] truncate">{item.name}</span>
-                  <span className="shrink-0 text-(--text-muted)">
-                    {compactBytes(item.size)}
-                  </span>
-                  <button
-                    type="button"
-                    className="ml-0.5 inline-flex size-4 items-center justify-center rounded hover:bg-(--bg-hover) hover:text-(--text-primary)"
-                    onClick={() => removeAttachment(item.id)}
-                    title={t("removeAttachment")}
-                    aria-label={`${t("removeAttachment")}: ${item.name}`}
-                    disabled={inputLocked}
-                  >
-                    <X size={11} />
-                  </button>
-                </span>
-              );
-            })}
+            {attachments.map((item) => (
+              <ComposerAttachmentChip
+                key={item.id}
+                attachment={{
+                  name: item.name,
+                  kind: item.kind === "image" ? "image" : "text",
+                  meta: compactBytes(item.size),
+                  state: "done",
+                }}
+                title={item.name}
+                className="max-w-full"
+                removeLabel={`${t("removeAttachment")}: ${item.name}`}
+                onRemove={inputLocked ? undefined : () => removeAttachment(item.id)}
+              />
+            ))}
             {scrapbookContext?.attachment ? (
               <span className="codemini-input-chip inline-flex max-w-full items-center gap-1.5 px-2 py-1 text-[12px] text-(--text-secondary)">
                 <button
@@ -2062,10 +1953,10 @@ export function InputBar({
                 {attachmentError}
               </span>
             )}
-          </div>
+          </ComposerAttachments>
         )}
-        <div className="flex min-h-[42px]">
-          <textarea
+        <div className="flex min-h-10">
+          <ComposerInput
             ref={textareaRef}
             value={
               actionParameter.activeAction
@@ -2106,15 +1997,13 @@ export function InputBar({
             disabled={composerLocked}
             aria-label={t(isGeneralChat ? "sendMessageToCodemini" : "projectMessagePlaceholder")}
             rows={1}
-            className="flex-1 min-w-0 resize-none border-0 outline-none bg-transparent text-(--text-primary) min-h-[38px] max-h-[150px] p-1 leading-[1.65] text-[15px] placeholder:text-(--text-muted) cursor-text disabled:opacity-50 disabled:cursor-not-allowed"
+            className="min-w-0 resize-none border-0 max-h-[150px] py-1 disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ height: "auto" }}
           />
         </div>
-        <div ref={toolbarRef} className="flex items-end gap-1.5 min-h-8 flex-wrap">
-          <div className="flex min-w-0 flex-1 basis-auto items-end gap-1.5 flex-wrap">
-            <button
-              type="button"
-              className="border-0 bg-transparent text-(--text-secondary) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-transparent hover:text-(--text-primary)"
+        <ComposerToolbar ref={toolbarRef} className="items-end gap-1.5">
+          <ComposerActions className="min-w-0 flex-1 flex-wrap">
+            <ComposerAttachButton
               title={t("addActionOrSkill")}
               aria-label={t("addActionOrSkill")}
               disabled={inputLocked}
@@ -2124,9 +2013,7 @@ export function InputBar({
                 setPaletteMentionMode(false);
                 setPaletteOpen((open) => !open);
               }}
-            >
-              <Plus size={14} />
-            </button>
+            />
             <button
               type="button"
               className="border-0 bg-transparent text-(--text-secondary) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-transparent hover:text-(--text-primary)"
@@ -2135,7 +2022,7 @@ export function InputBar({
               disabled={inputLocked}
               onClick={() => fileInputRef.current?.click()}
             >
-              <Paperclip size={14} />
+              <Paperclip size={16} />
             </button>
             {!compactTools && notePicker}
             <GoalComposer
@@ -2160,7 +2047,7 @@ export function InputBar({
               disabled={inputLocked}
             />
             {compactTools ? (
-              <Popover key={sessionId} onOpenChange={(open) => {
+              <Popover key={`more-${sessionId}`} onOpenChange={(open) => {
                 if (!open) setScrapbookPickerOpen(false);
               }}>
                 <PopoverTrigger asChild>
@@ -2174,42 +2061,18 @@ export function InputBar({
                 </PopoverContent>
               </Popover>
             ) : secondaryTools}
-          </div>
-          <div className="flex items-end gap-1.5 ml-auto shrink-0">
-            {/* <button type="button" className="border-0 bg-transparent text-(--text-muted) w-auto px-2 h-[30px] rounded-lg inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer text-[12px] whitespace-nowrap hover:bg-(--bg-hover) hover:text-(--text-primary)" title="模型">
-              <span className={cn('truncate', !rs.model && 'opacity-50')}>{rs.model || '加载中'}</span>
-              <CaretDown size={11} />
-            </button> */}
-            {busy ? (
-              <button
-                type="button"
-                className="border-0 text-(--accent-red) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer bg-(--accent-red-bg) transition-opacity hover:opacity-80"
-                onClick={onAbort}
-                title={t("abort")}
-                aria-label={t("abort")}
-              >
-                <Minus size={14} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={cn(
-                  "border-0 min-w-8 w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-all",
-                  hasComposerContent && !inputLocked
-                    ? "bg-(--text-primary) text-(--bg-primary) hover:opacity-85"
-                    : "bg-(--text-muted)/25 text-(--text-muted) cursor-not-allowed",
-                )}
-                onClick={() => submitCurrent(false)}
-                disabled={!hasComposerContent || inputLocked}
-                title={t("sending")}
-                aria-label={t("sending")}
-              >
-                <ArrowUp size={16} />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+          </ComposerActions>
+          <ComposerSend
+            className="shrink-0"
+            streaming={Boolean(busy)}
+            idle={!hasComposerContent || inputLocked}
+            disabled={!busy && (!hasComposerContent || inputLocked)}
+            onClick={busy ? onAbort : () => submitCurrent(false)}
+            title={t(busy ? "abort" : "sending")}
+            aria-label={t(busy ? "abort" : "sending")}
+          />
+        </ComposerToolbar>
+      </ComposerBar>
+    </Composer>
   );
 }

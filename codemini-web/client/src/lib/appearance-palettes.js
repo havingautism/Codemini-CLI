@@ -3,7 +3,7 @@ export const APPEARANCE_PALETTES = [
   {
     id: 'default', labelKey: 'themeDefault',
     light: {canvas:'#fafafa', surface:'#ffffff', text:'#242426', muted:'#6e6e73', accent:'#363639', sidebar:'#f1f1f3'},
-    dark: {canvas:'#202023', surface:'#29292e', text:'#eeeef0', muted:'#a5a5ad', accent:'#d0d0d6', sidebar:'#19191c'},
+    dark: {canvas:'#101010', surface:'#1a1a1a', text:'#ffffff', muted:'#a3a3a3', accent:'#e5e5e5', sidebar:'#171717'},
   },
   {
     id: 'warm', labelKey: 'themeWarm',
