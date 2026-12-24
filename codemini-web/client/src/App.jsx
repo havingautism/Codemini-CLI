@@ -852,7 +852,7 @@ function Shell() {
                 onControl={actions.controlGoal}
               />
               {userInputRequest && (
-                <div className="mb-2">
+                <div className="mb-[12px]">
                   <UserInputCard
                     key={userInputRequest.id}
                     request={userInputRequest}
@@ -862,7 +862,7 @@ function Shell() {
                 </div>
               )}
               {approvalRequest && (
-                <div className="codemini-composer-approval mb-2">
+                <div className="codemini-composer-approval mb-[12px]">
                   <ApprovalCard
                     key={`${approvalRequest.sessionId}:${approvalRequest.id}`}
                     request={approvalRequest}

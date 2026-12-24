@@ -5,7 +5,7 @@ import { ToolCall } from "@/components/assistant-ui/elements/tool-call";
 import { LinearRing, Spinner } from "@/components/ui/spinner";
 import { FileTypeIcon } from "@/components/FileTypeIcon.jsx";
 import { CodeBlockCopyButton } from "streamdown";
-import { CodePreviewFrame } from "@/components/beautiful-ui/CodeBlockFrame.jsx";
+import { DiffPreview } from "./DiffPreview.jsx";
 import ReadToolPreview from "@/components/ReadToolPreview.jsx";
 import { TodoCard } from "@/components/TodoList.jsx";
 import { HtmlArtifactCard } from "@/components/HtmlArtifactCard.jsx";
@@ -21,6 +21,7 @@ import {
   extractToolName,
   FILE_PATH_ARG_TOOLS,
   getConversationToolOutput,
+  getConversationToolRequest,
   getFileToolMeta,
   getTodoToolItems,
   isHtmlArtifactCard,
@@ -30,12 +31,6 @@ import {
 } from "@/lib/tool-card-display.js";
 import { shellIntent } from "@/lib/shell-intent.js";
 import { t } from "../../i18n/index.js";
-import { PatchDiff } from "@pierre/diffs/react";
-import {
-  fileChangeDiffOptions,
-  toolMetaToFileChangeDiff,
-} from "@/lib/file-change-preview.js";
-import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 
 function ReadToolOutput({ output, path }) {
   return (
@@ -60,34 +55,12 @@ function splitPathForDisplay(pathText) {
 }
 
 export function FilePreview({ meta }) {
-  const themeType = usePatchThemeType();
-  const prepared = toolMetaToFileChangeDiff({
-    ...meta,
-    diffPreview:
-      meta?.diffPreview ||
-      String(meta?.summary || "").split("\n").slice(1).join("\n"),
-  });
-  if (!prepared.patch) return null;
-  const label = basename(meta?.path) || "diff";
-  const stats = (
-    <span className="inline-flex shrink-0 gap-2 tabular-nums">
-      {meta?.added > 0 && <span className="text-(--accent-green)">+{meta.added}</span>}
-      {meta?.removed > 0 && <span className="text-(--accent-red)">-{meta.removed}</span>}
-    </span>
-  );
+  const summary = String(meta.summary || "").split("\n").slice(1).join("\n");
+  const preview = meta.diffPreview || (/^(?:diff --git |@@ |[+-]?\d+\|)/m.test(summary) ? summary : "");
   return (
-    <CodePreviewFrame label={label} actions={stats} className="mt-1.5">
-      <div className="max-h-[420px] overflow-auto text-xs">
-        <PatchDiff
-          className="block min-w-full"
-          patch={prepared.patch}
-          options={fileChangeDiffOptions(themeType, {
-            partial: prepared.partial,
-            patchLength: prepared.patch.length,
-          })}
-        />
-      </div>
-    </CodePreviewFrame>
+    <DiffPreview path={meta.path} action={meta.action} preview={preview}
+      before={meta.hasOriginal ? meta.oldText : undefined}
+      after={meta.hasReplacement ? meta.newText : undefined} />
   );
 }
 
@@ -236,7 +209,8 @@ export function ToolCard({
     }
   };
 
-  const hasFilePreview = Boolean(fileMeta);
+  const hasFilePreview = Boolean(fileMeta && (fileMeta.diffPreview || fileMeta.hasReplacement ||
+    fileMeta.backupPath || fileMeta.backupSkipped || fileMeta.backupError || fileMeta.summary.includes("\n")));
   const conversationOutput = getConversationToolOutput(card, { hasFilePreview });
   const showBody = hasFilePreview || Boolean(conversationOutput);
   const fileDisplayMeta = fileMeta || (
@@ -298,7 +272,7 @@ export function ToolCard({
         activeLabel={label}
         query={query}
         icon={<StepIcon className="size-3.5" />}
-        request={fileOutput ? undefined : toolArg}
+        request={fileOutput ? undefined : getConversationToolRequest(card, toolArg)}
         requestLabel={t("approvalFieldArguments")}
         resultLabel={t("toolOutput")}
         result={fileOutput ? undefined : conversationOutput}

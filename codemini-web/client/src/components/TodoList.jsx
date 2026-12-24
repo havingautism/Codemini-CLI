@@ -1,5 +1,6 @@
+import { AgentPlan } from "@/components/assistant-ui/elements/agent-plan";
 import { memo, useState } from "react";
-import { CaretDown, Check, ListBullets } from "@/lib/icons";
+import { CaretDown, ListBullets } from "@/lib/icons";
 import { DisclosureRowButton } from "@/components/DisclosureLeading.jsx";
 import { useVerticalScrollEdges } from "@/hooks/use-horizontal-scroll-edges.js";
 import { cn } from "@/lib/utils";
@@ -53,41 +54,18 @@ export function TodoList({ todos, active = true }) {
   if (!todos?.length) return null;
 
   return (
-    <div className="codemini-task-list flex flex-col" role="list">
-      {todos.map((todo, i) => {
-        const completed = todo.status === "completed";
-        const inProgress = active && todo.status === "in_progress";
-        return (
-          <div
-            key={`${todo.content || todo.activeForm || "todo"}-${i}`}
-            className="flex min-h-8 min-w-0 items-start gap-2.5 px-1 py-1.5 text-[13px] leading-5"
-            data-task-status={todo.status}
-            role="listitem"
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                "relative mt-0.5 flex size-[15px] shrink-0 items-center justify-center",
-                completed && "rounded-full bg-(--accent-green-bg) text-(--accent-green)",
-                !completed && !inProgress && "rounded-full border border-[color:color-mix(in_srgb,var(--text-primary)_22%,transparent)]",
-              )}
-            >
-              {completed ? <Check size={9} weight="bold" /> : null}
-              {inProgress ? <span className="codemini-task-spinner" /> : null}
-            </span>
-            <span
-              className={cn(
-                "min-w-0 flex-1 break-words font-normal tracking-[-0.006em] text-(--text-primary)",
-                completed && "text-(--text-muted) line-through decoration-[color:color-mix(in_srgb,var(--text-muted)_45%,transparent)]",
-                inProgress && "text-(--text-primary)",
-              )}
-            >
-              {todo.content || todo.activeForm}
-            </span>
-          </div>
-        );
+    <AgentPlan
+      className="max-w-none py-1"
+      title={t("tasksTitle")}
+      steps={todos.map(todo => {
+        const status = !active && todo.status === "in_progress" ? "pending" : todo.status;
+        return {
+          label: todo.content || todo.activeForm,
+          status,
+          statusLabel: formatTodoStatusSummary([{ status }]),
+        };
       })}
-    </div>
+    />
   );
 }
 

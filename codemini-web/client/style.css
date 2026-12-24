@@ -1679,29 +1679,6 @@ body {
   width: 3ch;
 }
 
-.codemini-task-spinner {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid color-mix(in srgb, var(--accent-blue) 24%, transparent);
-  border-top-color: var(--accent-blue);
-  border-radius: 50%;
-  animation: codemini-task-spinner-spin 0.85s linear infinite;
-}
-
-@keyframes codemini-task-spinner-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .codemini-task-spinner {
-    animation: none;
-    border-color: color-mix(in srgb, var(--accent-blue) 42%, transparent);
-    border-top-color: var(--accent-blue);
-  }
-}
-
 .codemini-status-chip {
   border: 0;
   border-radius: var(--radius-lg);
@@ -3706,22 +3683,6 @@ samp {
   box-shadow: none !important;
 }
 
-:root:not([data-theme="dark"]) .settings-segmented {
-  border-color: transparent;
-  background: var(--bg-subtle);
-  box-shadow: none;
-}
-
-:root:not([data-theme="dark"]) .settings-segmented-item:hover {
-  background: var(--bg-hover);
-}
-
-:root:not([data-theme="dark"]) .settings-segmented-item[data-state="on"] {
-  background: var(--selected-bg) !important;
-  color: var(--text-primary);
-  box-shadow: none !important;
-}
-
 /* Shiki dual-theme syntax highlighting */
 [data-theme="light"] .msg-body [data-streamdown="code-block-body"] span[style*="--shiki-light"],
 [data-theme="light"] .codemini-file-preview-source span[style*="--shiki-light"] {
@@ -4028,14 +3989,14 @@ samp {
   justify-content: center;
   flex-shrink: 0;
   border: 0;
-  border-radius: 0.375rem;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
 }
 
 .codemini-terminal-action:hover {
-  background: var(--bg-hover);
+  background: var(--control-hover);
   color: var(--text-primary);
 }
 

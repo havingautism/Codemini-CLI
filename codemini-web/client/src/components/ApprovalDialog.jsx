@@ -1,7 +1,7 @@
-import { HorizontalScrollViewport } from "@/components/HorizontalScrollStrip.jsx";
+import { DiffPreview } from "./DiffPreview.jsx";
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { EllipsisIcon, ShieldAlertIcon, Trash2Icon } from 'lucide-react';
+import { EllipsisIcon, FilePenLineIcon, ShieldAlertIcon, Trash2Icon } from 'lucide-react';
 import { CodeBlockCopyButton } from 'streamdown';
 import { ApprovalCard as AssistantApprovalCard } from '@/components/assistant-ui/elements/approval-card';
 import { field, ghostButton } from '@/components/assistant-ui/elements/surfaces';
@@ -56,8 +56,8 @@ function parseArgs(args) {
 
 function DetailRow({ label, value }) {
   return (
-    <div className="flex min-w-0 gap-3 py-1 text-xs leading-5">
-      <span className="w-20 shrink-0 text-(--text-muted)">{label}</span>
+    <div className="flex min-w-0 flex-col gap-1 text-xs leading-5">
+      <span className="font-medium text-muted-foreground">{label}</span>
       <span className="min-w-0 whitespace-pre-wrap wrap-anywhere text-(--text-primary)">{String(value)}</span>
     </div>
   );
@@ -75,11 +75,11 @@ function ApprovalRisk({ risk }) {
 function PreviewRow({ label, value }) {
   if (value == null || value === '') return null;
   return (
-    <div className="py-1.5 min-w-0">
-      <div className="mb-1 text-[11px] font-medium text-(--text-muted)">{label}</div>
-      <HorizontalScrollViewport as="pre" className={cn(field, 'max-h-40 overflow-auto rounded-xl px-3.5 py-2.5 font-mono text-xs text-foreground/80 whitespace-pre-wrap wrap-anywhere')}>
+    <div className="min-w-0">
+      <div className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</div>
+      <pre className={cn(field, 'm-0 rounded-xl px-3.5 py-2 font-mono text-[12.5px] leading-5 text-foreground/90 whitespace-pre-wrap wrap-anywhere')}>
         {String(value)}
-      </HorizontalScrollViewport>
+      </pre>
     </div>
   );
 }
@@ -104,11 +104,16 @@ function OutsideWorkspaceNotice({ details }) {
 
 function approvalDetails(variant, parsed, scope) {
   const rows = [];
-  const add = (key, value) => rows.push({ label: t(key), value: String(value) });
+  const add = (key, value) => rows.push({
+    label: t(key),
+    value: String(value),
+    path: key === 'approvalFieldFile',
+  });
   if (['delete', 'create', 'write', 'edit'].includes(variant)) {
-    add('approvalFieldFile', parsed.path || parsed.file_path || parsed.name || '-');
+    add('approvalFieldFile', parsed.path || parsed.file_path || parsed.file || parsed.name || '-');
     if (variant === 'delete') add('approvalFieldType', parsed.type || 'file');
-    if (variant === 'edit') add('approvalFieldAction', parsed.kind || parsed.mode || 'edit');
+    const operation = parsed.kind || parsed.mode;
+    if (variant === 'edit' && operation && operation !== variant) add('approvalFieldAction', operation);
     if (variant === 'write' && parsed.overwrite) add('approvalFieldAction', 'overwrite');
   }
   if (scope) add('approvalRememberScope', scope.join(' · '));
@@ -126,27 +131,16 @@ function ApprovalBody({ variant, parsed, details }) {
       ? <DetailRow label={t('approvalFieldPolicy')} value={details.policyBlock.reason} />
       : null;
   }
-  if (variant === 'edit') {
+  if (['edit', 'write', 'create', 'apply_patch'].includes(variant)) {
+    const before = parsed.old_string ?? parsed.old_text;
+    const after = parsed.new_string ?? parsed.new_text ?? parsed.new_content ?? parsed.content;
+    const path = parsed.path || parsed.file_path || parsed.file || parsed.name;
+    const preview = details?.diffPreview || details?.diff_preview ||
+      (variant === 'apply_patch' ? parsed.patch_text || parsed.input || parsed.patch : '');
     return (
-      <>
-        <PreviewRow label={t('approvalFieldOld')} value={parsed.old_string ?? parsed.old_text} />
-        <PreviewRow label={t('approvalFieldNew')} value={parsed.new_string ?? parsed.new_text ?? parsed.new_content ?? parsed.content} />
-      </>
-    );
-  }
-  if (variant === 'create' || variant === 'write') {
-    return <PreviewRow label={t('approvalFieldContent')} value={parsed.content} />;
-  }
-  if (variant === 'apply_patch') {
-    const patchText = String(parsed.patch_text || parsed.input || '');
-    const files = [...patchText.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)]
-      .map((match) => match[1])
-      .filter(Boolean);
-    return (
-      <>
-        {files.length > 0 && <DetailRow label={t('approvalFieldFile')} value={files.join(', ')} />}
-        <PreviewRow label={t('approvalFieldContent')} value={patchText} />
-      </>
+      <DiffPreview review path={path} action={variant} preview={preview}
+        before={before} after={after}
+        fallback={<PreviewRow label={t('approvalFieldArguments')} value={parsed._raw} />} />
     );
   }
   if (variant === 'plan') {
@@ -236,21 +230,23 @@ export function ApprovalCard({ request, disabled = false, onDecision }) {
   return (
     <AssistantApprovalCard
       state="request"
-      className={cn('codemini-approval-request group/approval max-h-[min(44dvh,24rem)] min-w-0',
-        variant === 'apply_patch' || variant === 'edit' ? 'max-w-lg' : 'max-w-[350px]')}
+      className="codemini-approval-request min-w-0 max-w-none"
       title={details?.outsideWorkspaceMutation
         ? t('outsideWorkspaceApprovalTitle')
         : (titles[variant] || t('approveTitle'))}
       subtitle={subtitle}
       statusInfo={details?.risk && <ApprovalRisk risk={details.risk} />}
-      icon={variant === 'delete' ? <Trash2Icon size={16} /> : command ? undefined : <ShieldAlertIcon size={16} />}
+      icon={variant === 'delete' ? <Trash2Icon size={17} />
+        : command ? undefined
+        : ['write', 'create', 'edit', 'apply_patch'].includes(variant) ? <FilePenLineIcon size={17} />
+        : <ShieldAlertIcon size={17} />}
       command={command}
       commandAction={command && <CodeBlockCopyButton code={command} title={t('copyCode')} />}
       details={approvalDetails(variant, parsed, showScope ? saves : null)}
       alwaysAllowTitle={canRemember ? `${t('approvalRememberScope')}: ${saves.join(' · ')}` : undefined}
       headerAction={!feedbackOpen && (
         <button type="button" aria-label={t('approvalFeedback')} title={t('approvalFeedback')}
-          className={cn(ghostButton, 'ms-auto size-7 shrink-0 pointer-fine:opacity-0 group-hover/approval:opacity-100 focus-visible:opacity-100')}
+          className={cn(ghostButton, 'ms-auto size-8 shrink-0')}
           disabled={locked} onClick={() => setFeedbackOpen(true)}>
           <EllipsisIcon size={16} />
         </button>
@@ -292,7 +288,6 @@ export function ApprovalCard({ request, disabled = false, onDecision }) {
           {variant !== 'run' && details?.justification && <DetailRow label={t('approvalFieldInfo')} value={details.justification} />}
         </div>
       )}
-      <ApprovalBody variant={variant} parsed={parsed} details={details} />
       {details?.evaluation?.failed ? (
         <DetailRow label={t('approvalFieldReview')} value={t('approvalEvaluationFailed')} />
       ) : details?.evaluation?.recommendation && (
@@ -300,6 +295,7 @@ export function ApprovalCard({ request, disabled = false, onDecision }) {
       )}
       {description && !shortDescription && <DetailRow label={t('approvalFieldInfo')} value={description} />}
       {details?.evaluation?.sideEffects && <DetailRow label={t('approvalFieldEffects')} value={details.evaluation.sideEffects} />}
+      <ApprovalBody variant={variant} parsed={parsed} details={details} />
       {feedbackOpen && (
         <div className="mt-2">
           <label htmlFor={feedbackId} className="mb-2 block text-[12px] font-medium text-(--text-secondary)">

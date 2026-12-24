@@ -295,7 +295,7 @@ function SkillEditor({ skill, onSave, onValidate, defaultContext = "global" }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-smooth px-4 pr-1 sm:px-6">
+      <div className="min-w-0">
         <SettingsSection description={t("skillEditorHint")} className="gap-4">
           {(isNew || !isBuiltin(skill)) && (
             <SettingsField id="skill-editor-context" label={t("skillContext")}>
@@ -426,11 +426,11 @@ function SkillEditorDialog({ skill, open, onSave, onOpenChange, defaultContext =
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[86vh] max-h-[86vh] flex-col overflow-hidden p-0 sm:max-w-[720px]">
+      <DialogContent className="library-dialog flex h-[86vh] max-h-[86vh] flex-col overflow-hidden p-0 sm:max-w-[720px]">
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>{skill ? t("editSkill") : t("newSkill")}</DialogTitle>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6">
+        <div className="library-dialog-body min-h-0 flex-1 overflow-y-auto">
           <SkillEditor
             skill={skill}
             defaultContext={defaultContext}
@@ -438,14 +438,14 @@ function SkillEditorDialog({ skill, open, onSave, onOpenChange, defaultContext =
             onValidate={handleValidate}
           />
         </div>
-        <div className="mx-4 flex shrink-0 justify-end gap-2 border-t border-(--border-default) py-4 sm:mx-6">
+        <DialogFooter>
           <Button
             onClick={() => saveRef.current?.()}
             disabled={!footerState.canSave}
           >
             {footerState.isNew ? t("create") : t("save")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -993,7 +993,7 @@ function InstallDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "flex flex-col gap-4 overflow-hidden p-0 sm:max-w-[480px]",
+          "library-dialog flex max-h-[90dvh] flex-col overflow-hidden p-0 sm:max-w-[480px]",
           dragOver && "ring-2 ring-(--text-primary)",
         )}
         onDragEnter={handleDragEnter}
@@ -1004,7 +1004,7 @@ function InstallDialog({
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>{t("installSkill")}</DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-4 px-4 pb-6 sm:px-6">
+        <div className="library-dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto">
           <SettingsSection
             description={t("skillInstallHint")}
             className="gap-4"
@@ -1078,16 +1078,16 @@ function InstallDialog({
               {visibleError}
             </div>
           )}
-          <div className="flex justify-end gap-2">
-            <Button
-              onClick={onContinue}
-              disabled={busy || !installSource.trim()}
-            >
-              <Download data-icon="inline-start" />
-              {installing ? t("skillDetecting") : t("skillDetectAndContinue")}
-            </Button>
-          </div>
         </div>
+        <DialogFooter>
+          <Button
+            onClick={onContinue}
+            disabled={busy || !installSource.trim()}
+          >
+            <Download data-icon="inline-start" />
+            {installing ? t("skillDetecting") : t("skillDetectAndContinue")}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -1123,13 +1123,13 @@ function SkillPackageSelectDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !confirming && onOpenChange?.(next)}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[520px]">
+      <DialogContent className="library-dialog flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[520px]">
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>
             {mode === "update" ? t("updateSkillPackage") : t("installSkill")}
           </DialogTitle>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-6 sm:px-6">
+        <div className="library-dialog-body flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           <p className="text-[12px] leading-5 text-(--text-muted)">
             {mode === "update"
               ? t("skillSelectUpdateHint").replace("{{package}}", packageName || t("skillPackage"))
@@ -1208,21 +1208,21 @@ function SkillPackageSelectDialog({
             </span>
           </label>
           {error ? <div className="text-[11px] text-(--accent-red)">{error}</div> : null}
-          <div className="flex justify-end gap-2">
-            <Button
-              disabled={confirming || loading || selectedCount === 0}
-              onClick={onConfirm}
-            >
-              {confirming
-                ? mode === "update"
-                  ? t("updatingSkillPackage")
-                  : t("installing")
-                : mode === "update"
-                  ? t("updateSkillPackage")
-                  : t("installSkill")}
-            </Button>
-          </div>
         </div>
+        <DialogFooter>
+          <Button
+            disabled={confirming || loading || selectedCount === 0}
+            onClick={onConfirm}
+          >
+            {confirming
+              ? mode === "update"
+                ? t("updatingSkillPackage")
+                : t("installing")
+              : mode === "update"
+                ? t("updateSkillPackage")
+                : t("installSkill")}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -1377,11 +1377,11 @@ function PackageBatchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex flex-col gap-4 overflow-hidden p-0 sm:max-w-[480px]">
+      <DialogContent className="library-dialog flex max-h-[90dvh] flex-col overflow-hidden p-0 sm:max-w-[480px]">
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>{t("skillPackageBatchEdit")}</DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-4 px-4 pb-6 sm:px-6">
+        <div className="library-dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto">
           <SettingsSection
             description={(isGroup
               ? t("skillGroupBatchEditHint")
@@ -1442,15 +1442,15 @@ function PackageBatchDialog({
               </Select>
             </SettingsField>
           </SettingsSection>
-          <div className="flex justify-end gap-2">
-            <Button
-              disabled={applying || !canApply}
-              onClick={() => onApply?.(packageGroup, changes)}
-            >
-              {applying ? t("loading") : t("skillPackageApplyAll")}
-            </Button>
-          </div>
         </div>
+        <DialogFooter>
+          <Button
+            disabled={applying || !canApply}
+            onClick={() => onApply?.(packageGroup, changes)}
+          >
+            {applying ? t("loading") : t("skillPackageApplyAll")}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -1509,7 +1509,7 @@ function SkillIndexPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[82vh] w-[calc(100vw-2rem)] max-w-[780px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[780px]">
+      <DialogContent className="library-dialog flex max-h-[82vh] w-[calc(100vw-2rem)] max-w-[780px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[780px]">
         <DialogHeader className="shrink-0 border-b border-(--border-default) px-6">
           <DialogTitle>{t("previewSkillIndex")}</DialogTitle>
           <DialogDescription>{t("previewSkillIndexHint")}</DialogDescription>

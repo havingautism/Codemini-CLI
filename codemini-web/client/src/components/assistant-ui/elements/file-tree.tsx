@@ -36,7 +36,7 @@ export function FileTree({
       data-slot="file-tree"
       className={cn(
         paper,
-        "flex w-full max-w-sm flex-col gap-2 rounded-2xl p-3.5",
+        "flex w-full max-w-sm flex-col gap-2 rounded-2xl px-3.5 pt-3.5 pb-2",
         className,
       )}
 
@@ -59,13 +59,13 @@ export function FileTree({
           node.kind === "folder" ? (
             <button key={node.path} type="button" aria-expanded={!collapsed.has(node.path)}
               onClick={() => toggle(node.path)}
-              className="hover:bg-foreground/[0.03] flex items-center gap-2 rounded-lg px-1 py-1 text-start text-[13px] transition-colors">
+              className="group/folder flex items-center gap-2 rounded-lg px-1 py-1 text-start text-[13px] transition-colors">
               <ChevronDownIcon className={cn("text-muted-foreground size-3 shrink-0", collapsed.has(node.path) && "-rotate-90")} />
               <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
-              <span title={node.name} className="text-foreground/60 min-w-0 flex-1 truncate">{node.name}</span>
+              <span title={node.name} className="text-foreground/60 min-w-0 flex-1 truncate transition-colors group-hover/folder:text-foreground group-focus-visible/folder:text-foreground">{node.name}</span>
             </button>
           ) : (
-            <div key={node.path} className={node.depth ? "ps-6" : "ps-3"}>{renderFile(node)}</div>
+            <div key={node.path} className={node.depth ? "ps-6" : undefined}>{renderFile(node)}</div>
           )
         ))}
       </div>

@@ -3,7 +3,7 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, PlugIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { field, inkButton, mono, paper } from "./surfaces";
+import { answerField, field, inkButton, mono, paper } from "./surfaces";
 import { useReceiptFocus } from "./receipt-focus";
 
 export type ElicitationState = "request" | "accepted" | "declined";
@@ -132,7 +132,7 @@ export function ElicitationForm({
             const labelId = `${fieldPrefix}-${index}`;
             const inputId = `${labelId}-input`;
             return (
-              <div key={item.name} className="flex flex-col gap-1">
+              <div key={item.name} className="flex flex-col gap-2">
                 {item.kind === "text" && interactive ? (
                   <label
                     id={labelId}
@@ -227,16 +227,16 @@ export function ElicitationForm({
                       onFieldChange(item.name, event.currentTarget.value)
                     }
                     className={cn(
-                      field,
+                      answerField,
                       item.multiline && "min-h-16 resize-y",
-                      "min-w-0 text-foreground/80 focus-visible:ring-foreground/20 rounded-lg px-2.5 py-1.5 text-xs outline-none focus-visible:ring-1",
+                      "focus-visible:ring-foreground/20 outline-none focus-visible:ring-1",
                     )}
                   />
                 ) : (
                   <span
                     className={cn(
-                      field,
-                      "text-foreground/80 rounded-lg px-2.5 py-1.5 text-xs whitespace-pre-wrap wrap-anywhere",
+                      answerField,
+                      "whitespace-pre-wrap wrap-anywhere",
                     )}
                   >
                     {item.value}

@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Textarea } from "@/components/ui/textarea";
 import { goalResumeKey, goalStatusKey } from "@/lib/goal-display.js";
 import { cn } from "@/lib/utils";
+import { composerIconButton } from "@/components/assistant-ui/elements/surfaces";
 import { DEFAULT_GOAL_ROUND_LIMIT, isGoalRoundLimit } from "../../../../src/core/goal-rounds.js";
 import { t } from "../../i18n/index.js";
 
@@ -98,7 +99,7 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
           title={t("goalTitle")}
           aria-label={t("goalTitle")}
           disabled={disabled || submitting}
-          className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-secondary) transition-colors hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent-blue) disabled:opacity-50"
+          className={composerIconButton}
         >
           <Target size={15} />
         </button>
@@ -213,15 +214,15 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
           </div>
           <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end border-(--separator) px-5 py-4 sm:px-7">
             {details ? (
-              <Button type="button" variant="tab" className="me-auto h-10 rounded-full" disabled={submitting} onClick={() => changeStep(false)}>
+              <Button type="button" variant="tab" className="me-auto rounded-full" disabled={submitting} onClick={() => changeStep(false)}>
                 <ArrowLeft data-icon="inline-start" />{t("goalBack")}
               </Button>
             ) : (
-              <Button type="button" variant="tab" className="h-10 rounded-full px-4" disabled={!objective || submitting || !validRounds} onClick={() => void start(false)}>
+              <Button type="button" variant="tab" className="rounded-full px-4" disabled={!objective || submitting || !validRounds} onClick={() => void start(false)}>
                 {t("goalSkip")}
               </Button>
             )}
-            <Button type="submit" size="lg" className="min-w-28 rounded-full" disabled={!objective || submitting || !validRounds}>
+            <Button type="submit" className="min-w-28 rounded-full" disabled={!objective || submitting || !validRounds}>
               {t(submitting ? "goalStartBusy" : details ? "goalStart" : "goalNext")}
               {submitting ? <CircleNotch data-icon="inline-end" className="motion-safe:animate-spin" /> : !details && <ArrowRight data-icon="inline-end" />}
             </Button>

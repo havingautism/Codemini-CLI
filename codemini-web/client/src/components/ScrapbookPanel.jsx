@@ -8,11 +8,8 @@ import {
   CircleNotch,
   DotsThreeVertical,
   FileText,
-  GridFour,
   Globe,
   LinkSimple,
-  ListBullets,
-  MagnifyingGlass,
   Notebook,
   Plus,
   Sparkle,
@@ -48,13 +45,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.jsx";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { LibraryToolbar } from "./LibraryToolbar";
+import { Button } from "@/components/ui/button";
 import {
   Popover,
   PopoverContent,
@@ -135,7 +127,7 @@ function ScrapbookLibraryCard({
 
   return (
     <article
-      className={`group relative isolate overflow-visible rounded-2xl border border-white/4 text-left shadow-[0_1px_0_rgba(255,255,255,0.03)_inset] transition duration-200 hover:-translate-y-0.5 hover:border-white/10 hover:shadow-[0_14px_36px_rgba(0,0,0,0.14)] ${
+      className={`group relative isolate overflow-visible rounded-(--radius-dialog) border border-(--line) text-left transition-colors hover:border-(--border-strong) hover:bg-(--control-hover) ${
         isList ? "min-h-24" : "min-h-52"
       }`}
       style={{
@@ -147,7 +139,7 @@ function ScrapbookLibraryCard({
       <button
         type="button"
         onClick={() => onOpen(entry.id)}
-        className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+        className="absolute inset-0 z-0 rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
         aria-label={`${t("scrapbookOpenNotebook")}: ${entryTitle(entry)}`}
       />
 
@@ -215,7 +207,7 @@ function ScrapbookLibraryCard({
               <DotsThreeVertical size={18} weight="bold" />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="end" sideOffset={4} className="w-40 rounded-md p-1">
+          <PopoverContent align="end" sideOffset={4} className="w-40 rounded-(--radius-card) p-1">
             <button
               type="button"
               onClick={() => onDelete(entry)}
@@ -244,7 +236,6 @@ export function ScrapbookPanel() {
   const [activeFilter, setActiveFilter] = useState("all");
   const [viewMode, setViewMode] = useState("grid");
   const [sortMode, setSortMode] = useState("recent");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [menuEntryId, setMenuEntryId] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -593,120 +584,38 @@ export function ScrapbookPanel() {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[1540px] px-4 pb-12 pt-5 sm:px-7 lg:px-10 lg:pt-8">
-        <header className="flex flex-col gap-5">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-            <nav
-              aria-label={t("scrapbookFilters")}
-              className="flex min-w-0 items-center gap-1 overflow-x-auto"
-            >
-              {[
-                ["all", t("scrapbookFilterAll")],
-                ["manual", t("scrapbookFilterNotes")],
-                ["url", t("scrapbookFilterWeb")],
-              ].map(([filter, label]) => (
-                <button
-                  key={filter}
-                  type="button"
-                  onClick={() => setActiveFilter(filter)}
-                  className={`shrink-0 rounded-(--radius-control) px-4 py-2 text-[12px] font-medium transition ${
-                    activeFilter === filter
-                      ? "bg-primary/16 text-(--text-primary)"
-                      : "text-(--text-secondary) hover:bg-(--bg-hover) hover:text-(--text-primary)"
-                  }`}
-                  aria-current={activeFilter === filter ? "page" : undefined}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
+        <LibraryToolbar
+          id="scrapbook-filters"
+          filters={[
+            { value: "all", label: t("scrapbookFilterAll") },
+            { value: "manual", label: t("scrapbookFilterNotes") },
+            { value: "url", label: t("scrapbookFilterWeb") },
+          ]}
+          activeFilter={activeFilter}
+          onFilter={setActiveFilter}
+          query={query}
+          onQueryChange={setQuery}
+          viewMode={viewMode}
+          onViewChange={setViewMode}
+          sortMode={sortMode}
+          onSortChange={setSortMode}
+          onCreate={() => {
+            setError("");
+            setComposerOpen(true);
+          }}
+          labels={{
+            filters: t("scrapbookFilters"),
+            search: t("scrapbookSearchPlaceholder"),
+            grid: t("scrapbookGridView"),
+            list: t("scrapbookListView"),
+            sort: t("scrapbookSortLabel"),
+            recent: t("scrapbookSortRecent"),
+            title: t("scrapbookSortTitle"),
+            create: t("scrapbookNewNotebook"),
+          }}
+        />
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                className={`panel-search-field flex h-10 items-center overflow-hidden rounded-(--radius-control) border border-(--border-strong) bg-(--bg-primary) transition-[width,border-color] ${
-                  searchOpen || query ? "w-full sm:w-56" : "w-10"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen((current) => !current)}
-                  className="flex size-10 shrink-0 items-center justify-center text-(--text-secondary) hover:text-(--text-primary)"
-                  aria-label={t("scrapbookSearchPlaceholder")}
-                  aria-expanded={searchOpen || !!query}
-                >
-                  <MagnifyingGlass size={17} weight="bold" />
-                </button>
-                {searchOpen || query ? (
-                  <input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder={t("scrapbookSearchPlaceholder")}
-                    className="min-w-0 flex-1 bg-transparent pr-3 text-[12px] text-(--text-primary) outline-none placeholder:text-(--text-muted)"
-                    autoFocus
-                  />
-                ) : null}
-              </div>
-
-              <div className="inline-flex h-10 overflow-hidden rounded-(--radius-control) border border-(--border-strong)">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("grid")}
-                  className={`flex w-10 items-center justify-center transition ${
-                    viewMode === "grid"
-                      ? "bg-primary/16 text-primary"
-                      : "text-(--text-secondary) hover:bg-(--bg-hover)"
-                  }`}
-                  aria-label={t("scrapbookGridView")}
-                  aria-pressed={viewMode === "grid"}
-                >
-                  <GridFour size={17} weight="bold" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("list")}
-                  className={`flex w-10 items-center justify-center border-l border-(--border-strong) transition ${
-                    viewMode === "list"
-                      ? "bg-primary/16 text-primary"
-                      : "text-(--text-secondary) hover:bg-(--bg-hover)"
-                  }`}
-                  aria-label={t("scrapbookListView")}
-                  aria-pressed={viewMode === "list"}
-                >
-                  <ListBullets size={17} weight="bold" />
-                </button>
-              </div>
-
-              <Select
-                value={sortMode}
-                onValueChange={setSortMode}
-              >
-                <SelectTrigger
-                  aria-label={t("scrapbookSortLabel")}
-                  className="h-10 rounded-(--radius-control) border border-(--border-strong) bg-(--bg-primary) pl-4 pr-3 text-[12px] font-medium text-(--text-secondary) hover:bg-(--bg-hover)"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  <SelectItem value="recent">{t("scrapbookSortRecent")}</SelectItem>
-                  <SelectItem value="title">{t("scrapbookSortTitle")}</SelectItem>
-                </SelectContent>
-              </Select>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setError("");
-                  setComposerOpen(true);
-                }}
-                className="inline-flex h-10 items-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) transition hover:opacity-90"
-              >
-                <Plus size={15} weight="bold" />
-                {t("scrapbookNewNotebook")}
-              </button>
-            </div>
-          </div>
-        </header>
-
-        <section className="mt-9">
+        <section className="mt-6">
           <div className="flex items-end justify-between gap-4">
             <div>
               <h1 className="text-[24px] font-medium tracking-[-0.025em] text-(--text-primary)">
@@ -730,7 +639,7 @@ export function ScrapbookPanel() {
           ) : null}
 
           {listEmpty ? (
-            <div className="mt-6 flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-(--border-default) px-6 text-center">
+            <div className="mt-6 flex min-h-64 flex-col items-center justify-center rounded-(--radius-dialog) border border-dashed border-(--border-default) px-6 text-center">
               <Notebook
                 size={32}
                 weight="duotone"
@@ -760,7 +669,7 @@ export function ScrapbookPanel() {
                 <button
                   type="button"
                   onClick={() => setComposerOpen(true)}
-                  className="group flex min-h-52 flex-col items-center justify-center rounded-2xl border border-(--border-strong) bg-transparent text-(--text-secondary) transition hover:border-[color-mix(in_srgb,var(--text-primary)_28%,transparent)] hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+                  className="group flex min-h-52 flex-col items-center justify-center rounded-(--radius-dialog) border border-(--border-strong) bg-transparent text-(--text-secondary) transition hover:border-(--text-muted) hover:bg-(--control-hover) hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
                 >
                   <span className="flex size-14 items-center justify-center rounded-full bg-primary/14 text-primary transition group-hover:scale-105">
                     <Plus size={23} weight="bold" />
@@ -796,9 +705,9 @@ export function ScrapbookPanel() {
           if (!open) actions.openScrapbookHome();
         }}
       >
-        <DialogContent className="grid h-[calc(100dvh-0.5rem)] max-h-[1040px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0 sm:h-[min(96vh,1040px)] sm:max-w-[calc(100vw-1rem)] lg:grid-rows-[auto_minmax(0,1fr)] xl:max-w-[1560px]">
+        <DialogContent className="library-dialog grid h-[calc(100dvh-1rem)] max-h-[1040px] grid-rows-[auto_auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0 sm:h-[min(96vh,1040px)] sm:max-w-[calc(100vw-1rem)] lg:grid-rows-[auto_minmax(0,1fr)] xl:max-w-[min(1560px,calc(100vw-2rem))]">
           <DialogHeader className="px-6">
-            <DialogTitle className="pr-2 text-[20px] leading-7">
+            <DialogTitle className="line-clamp-2 pr-2 text-[17px] leading-6">
               {selectedEntry
                 ? entryTitle(selectedEntry)
                 : t("scrapbookLoading")}
@@ -814,8 +723,8 @@ export function ScrapbookPanel() {
             ) : null}
           </DialogHeader>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pb-3 sm:px-6 lg:absolute lg:right-14 lg:top-4 lg:z-10 lg:p-0">
-            <div className="flex min-w-0 flex-1 rounded-(--radius-card) bg-(--bg-secondary) p-1 lg:hidden">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-3 lg:absolute lg:right-14 lg:top-4 lg:z-10 lg:p-0">
+            <div className="settings-segmented flex min-w-0 flex-1 lg:hidden">
               {[
                 ["sources", t("scrapbookSources")],
                 ["summary", t("scrapbookOverview")],
@@ -825,11 +734,9 @@ export function ScrapbookPanel() {
                   key={pane}
                   type="button"
                   onClick={() => setDetailPane(pane)}
-                  className={`min-w-0 flex-1 rounded-(--radius-control) px-2 py-1.5 text-[11px] font-medium transition ${
-                    detailPane === pane
-                      ? "bg-(--bg-primary) text-(--text-primary)"
-                      : "text-(--text-muted)"
-                  }`}
+                  aria-pressed={detailPane === pane}
+                  data-state={detailPane === pane ? "on" : "off"}
+                  className="settings-segmented-item min-w-0 flex-1 px-2 text-xs font-medium text-muted-foreground"
                 >
                   {label}
                 </button>
@@ -886,7 +793,7 @@ export function ScrapbookPanel() {
                     )}
                   </button>
                 </div>
-                <label className="mt-2 flex h-9 cursor-pointer items-center justify-center gap-2 rounded-(--radius-control) bg-(--bg-secondary) text-[12px] font-medium text-(--text-secondary) transition hover:bg-(--bg-hover) hover:text-(--text-primary)">
+                <label className="mt-2 flex h-9 cursor-pointer items-center justify-center gap-2 rounded-full bg-(--control-fill) text-[12px] font-medium text-(--text-secondary) transition hover:bg-(--bg-hover) hover:text-(--text-primary)">
                   <UploadSimple size={14} />
                   {t("scrapbookUploadDocuments")}
                   <input
@@ -959,7 +866,7 @@ export function ScrapbookPanel() {
                         <PopoverContent
                           align="end"
                           sideOffset={4}
-                          className="w-40 rounded-md p-1"
+                          className="w-40 rounded-(--radius-card) p-1"
                         >
                           {canOpenSource ? (
                             <button
@@ -1108,7 +1015,7 @@ export function ScrapbookPanel() {
                   <TreeStructure size={15} />
                   {t("scrapbookStudio")}
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="settings-segmented mt-3 grid grid-cols-2">
                   {[
                     ["mindmap", TreeStructure, t("scrapbookMindMap")],
                     ["report", Article, t("scrapbookReport")],
@@ -1117,11 +1024,9 @@ export function ScrapbookPanel() {
                       key={kind}
                       type="button"
                       onClick={() => setStudioKind(kind)}
-                      className={`flex items-center gap-2 rounded-(--radius-control) px-3 py-2.5 text-left text-[12px] font-medium transition ${
-                        studioKind === kind
-                          ? "bg-primary/12 text-primary ring-1 ring-primary/25"
-                          : "bg-(--bg-secondary) text-(--text-secondary) hover:bg-(--bg-hover)"
-                      }`}
+                      aria-pressed={studioKind === kind}
+                      data-state={studioKind === kind ? "on" : "off"}
+                      className="settings-segmented-item flex items-center justify-center gap-2 px-2 text-xs font-medium text-muted-foreground"
                     >
                       <Icon size={15} />
                       {label}
@@ -1180,11 +1085,11 @@ export function ScrapbookPanel() {
                 )}
               </div>
               <div className="shrink-0 p-4">
-                <button
+                <Button
                   type="button"
                   onClick={() => void handleGenerateStudio(studioKind)}
                   disabled={!selectedEntry || studioGenerating || summaryBusy}
-                  className="flex h-10 w-full items-center justify-center gap-2 rounded-(--radius-control) bg-(--text-primary) text-[12px] font-semibold text-(--bg-primary) transition hover:opacity-90 disabled:opacity-40"
+                  className="rounded-full w-full"
                 >
                   {studioGenerating ? (
                     <CircleNotch size={15} className="animate-spin" />
@@ -1196,7 +1101,7 @@ export function ScrapbookPanel() {
                   {studioGenerating
                     ? t("scrapbookStudioGenerating")
                     : t("scrapbookGenerateStudio")}
-                </button>
+                </Button>
               </div>
             </aside>
           </div>
@@ -1209,7 +1114,7 @@ export function ScrapbookPanel() {
           if (!open) setOpenSource(null);
         }}
       >
-        <DialogContent className="grid max-h-[88vh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-4xl">
+        <DialogContent className="library-dialog grid max-h-[88vh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[min(56rem,calc(100vw-2rem))]">
           <DialogHeader className="border-b border-(--border-default) px-6">
             <DialogTitle className="pr-8 text-[16px]">
               {openSource?.name || openSource?.url || t("scrapbookUntitled")}
@@ -1251,7 +1156,7 @@ export function ScrapbookPanel() {
       </Dialog>
 
       <Dialog open={mindmapExpanded} onOpenChange={setMindmapExpanded}>
-        <DialogContent className="grid h-[calc(100dvh-1rem)] max-h-[1100px] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0 sm:h-[min(96vh,1100px)] sm:max-w-[calc(100vw-1rem)] xl:max-w-[1700px]">
+        <DialogContent className="library-dialog grid h-[calc(100dvh-1rem)] max-h-[1100px] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0 sm:h-[min(96vh,1100px)] sm:max-w-[calc(100vw-1rem)] xl:max-w-[min(1700px,calc(100vw-2rem))]">
           <DialogHeader className="px-6">
             <DialogTitle className="flex items-center gap-2 pr-8 text-[16px]">
               <TreeStructure size={18} />
@@ -1285,7 +1190,7 @@ export function ScrapbookPanel() {
           }
         }}
       >
-        <DialogContent className="max-h-[86vh] overflow-y-auto sm:max-w-[620px]">
+        <DialogContent className="library-dialog flex max-h-[min(760px,calc(100dvh-1rem))] flex-col overflow-hidden p-0 sm:max-w-[660px]">
           <DialogHeader>
             <DialogTitle>{t("scrapbookNewNotebook")}</DialogTitle>
             <DialogDescription>
@@ -1294,140 +1199,141 @@ export function ScrapbookPanel() {
           </DialogHeader>
 
           <form
-            className="grid gap-4"
+            className="flex min-h-0 flex-col"
             onSubmit={(event) => {
               event.preventDefault();
               if (!createDisabled) void handleCreate();
             }}
           >
-            <label className="grid gap-2">
-              <span className="text-[12px] font-medium text-(--text-secondary)">
-                {t("scrapbookTitlePlaceholder")}
-              </span>
-              <input
-                value={form.title}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    title: event.target.value,
-                  }))
-                }
-                placeholder={t("scrapbookGeneratedTitleHint")}
-                className="h-11 w-full rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 text-[13px] text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
-                autoFocus
-              />
-            </label>
-
-            <label className="grid gap-2">
-              <span className="text-[12px] font-medium text-(--text-secondary)">
-                {t("scrapbookMultipleUrls")}
-              </span>
-              <textarea
-                value={form.url}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    url: event.target.value,
-                  }))
-                }
-                placeholder={
-                  "https://example.com/article\nhttps://example.com/report"
-                }
-                className="min-h-24 w-full resize-y rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 font-mono text-[12px] leading-5 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
-              />
-            </label>
-
-            <div className="grid gap-2">
-              <span className="text-[12px] font-medium text-(--text-secondary)">
-                {t("scrapbookDocuments")}
-              </span>
-              <label className="flex min-h-20 cursor-pointer flex-col items-center justify-center gap-2 rounded-(--radius-control) border border-dashed border-(--border-default) bg-(--bg-secondary) px-4 py-3 text-center text-[12px] text-(--text-muted) transition hover:border-(--border-strong) hover:bg-(--bg-hover) hover:text-(--text-secondary)">
-                <UploadSimple size={18} />
-                <span>{t("scrapbookChooseMultipleDocuments")}</span>
+            <div className="library-dialog-body grid min-h-0 gap-4 overflow-y-auto">
+              <label className="grid gap-2">
+                <span className="text-[12px] font-medium text-(--text-secondary)">
+                  {t("scrapbookTitlePlaceholder")}
+                </span>
                 <input
-                  type="file"
-                  accept={SCRAPBOOK_ACCEPT}
-                  multiple
-                  className="sr-only"
-                  onChange={(event) => {
-                    setComposerFiles(Array.from(event.target.files || []));
-                    event.target.value = "";
-                  }}
+                  value={form.title}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      title: event.target.value,
+                    }))
+                  }
+                  placeholder={t("scrapbookGeneratedTitleHint")}
+                  className="h-[36px] w-full rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 text-[13px] text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
+                  autoFocus
                 />
               </label>
-              {composerFiles.length ? (
-                <div className="grid gap-1">
-                  {composerFiles.map((file, index) => (
-                    <div
-                      key={`${file.name}-${file.size}-${index}`}
-                      className="flex items-center gap-2 rounded-lg bg-(--bg-secondary) px-3 py-2 text-[11px] text-(--text-secondary)"
-                    >
-                      <FileText
-                        size={13}
-                        className="shrink-0 text-(--text-muted)"
-                      />
-                      <span className="min-w-0 flex-1 truncate">
-                        {file.name}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setComposerFiles((current) =>
-                            current.filter(
-                              (_, fileIndex) => fileIndex !== index,
-                            ),
-                          )
-                        }
-                        aria-label={t("scrapbookRemoveSource")}
-                        className="inline-flex size-6 items-center justify-center rounded-(--radius-control) text-(--text-muted) hover:bg-(--accent-red-bg) hover:text-accent-red"
+
+              <label className="grid gap-2">
+                <span className="text-[12px] font-medium text-(--text-secondary)">
+                  {t("scrapbookMultipleUrls")}
+                </span>
+                <textarea
+                  value={form.url}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      url: event.target.value,
+                    }))
+                  }
+                  placeholder={
+                    "https://example.com/article\nhttps://example.com/report"
+                  }
+                  className="min-h-24 w-full resize-y rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 font-mono text-[12px] leading-5 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
+                />
+              </label>
+
+              <div className="grid gap-2">
+                <span className="text-[12px] font-medium text-(--text-secondary)">
+                  {t("scrapbookDocuments")}
+                </span>
+                <label className="flex min-h-20 cursor-pointer flex-col items-center justify-center gap-2 rounded-(--radius-control) border border-dashed border-(--border-default) bg-(--bg-secondary) px-4 py-3 text-center text-[12px] text-(--text-muted) transition hover:border-(--border-strong) hover:bg-(--bg-hover) hover:text-(--text-secondary)">
+                  <UploadSimple size={18} />
+                  <span>{t("scrapbookChooseMultipleDocuments")}</span>
+                  <input
+                    type="file"
+                    accept={SCRAPBOOK_ACCEPT}
+                    multiple
+                    className="sr-only"
+                    onChange={(event) => {
+                      setComposerFiles(Array.from(event.target.files || []));
+                      event.target.value = "";
+                    }}
+                  />
+                </label>
+                {composerFiles.length ? (
+                  <div className="grid gap-1">
+                    {composerFiles.map((file, index) => (
+                      <div
+                        key={`${file.name}-${file.size}-${index}`}
+                        className="flex items-center gap-2 rounded-lg bg-(--bg-secondary) px-3 py-2 text-[11px] text-(--text-secondary)"
                       >
-                        <Trash size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                        <FileText
+                          size={13}
+                          className="shrink-0 text-(--text-muted)"
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {file.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setComposerFiles((current) =>
+                              current.filter(
+                                (_, fileIndex) => fileIndex !== index,
+                              ),
+                            )
+                          }
+                          aria-label={t("scrapbookRemoveSource")}
+                          className="inline-flex size-6 items-center justify-center rounded-(--radius-control) text-(--text-muted) hover:bg-(--accent-red-bg) hover:text-accent-red"
+                        >
+                          <Trash size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              <label className="grid gap-2">
+                <span className="text-[12px] font-medium text-(--text-secondary)">
+                  {t("scrapbookOptionalNote")}
+                </span>
+                <textarea
+                  value={form.content}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      content: event.target.value,
+                    }))
+                  }
+                  placeholder={t("scrapbookOptionalNotePlaceholder")}
+                  className="min-h-24 w-full resize-y rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 text-[13px] leading-6 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
+                />
+              </label>
+
+              <div className="flex items-start gap-2.5 rounded-xl bg-primary/8 px-3.5 py-3 text-[12px] leading-5 text-(--text-secondary)">
+                <Sparkle
+                  size={16}
+                  weight="fill"
+                  className="mt-0.5 shrink-0 text-primary"
+                />
+                <span>{t("scrapbookAiTitleDescription")}</span>
+              </div>
+
+              {error ? (
+                <div className="text-[12px] text-accent-red">{error}</div>
               ) : null}
+
             </div>
-
-            <label className="grid gap-2">
-              <span className="text-[12px] font-medium text-(--text-secondary)">
-                {t("scrapbookOptionalNote")}
-              </span>
-              <textarea
-                value={form.content}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    content: event.target.value,
-                  }))
-                }
-                placeholder={t("scrapbookOptionalNotePlaceholder")}
-                className="min-h-24 w-full resize-y rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-3.5 py-3 text-[13px] leading-6 text-(--text-primary) outline-none transition focus:border-(--border-strong) focus:ring-2 focus:ring-primary/15"
-              />
-            </label>
-
-            <div className="flex items-start gap-2.5 rounded-xl bg-primary/8 px-3.5 py-3 text-[12px] leading-5 text-(--text-secondary)">
-              <Sparkle
-                size={16}
-                weight="fill"
-                className="mt-0.5 shrink-0 text-primary"
-              />
-              <span>{t("scrapbookAiTitleDescription")}</span>
-            </div>
-
-            {error ? (
-              <div className="text-[12px] text-accent-red">{error}</div>
-            ) : null}
-
             <DialogFooter>
-              <button
+              <Button
                 type="submit"
                 disabled={createDisabled}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-5 text-[12px] font-semibold text-(--bg-primary) disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus size={14} weight="bold" />
                 {saving ? t("scrapbookSaving") : t("scrapbookCreate")}
-              </button>
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

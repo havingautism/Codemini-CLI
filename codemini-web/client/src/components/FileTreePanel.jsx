@@ -237,11 +237,8 @@ function NodeRenderer({ node, style, dragHandle, onEnterDirectory, onAddReferenc
         onClick={(event) => {
           event.preventDefault();
           if (event.detail > 1) return;
-          if (isDirectory) {
-            node.toggle();
-            return;
-          }
-          node.activate();
+          // The parent react-arborist row already activates files on click.
+          if (isDirectory) node.toggle();
         }}
         onDoubleClick={(event) => {
           event.preventDefault();

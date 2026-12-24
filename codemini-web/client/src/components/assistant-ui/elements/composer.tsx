@@ -65,10 +65,9 @@ export interface ComposerModel {
 }
 
 export interface ComposerUsage {
-  system: number;
-  tools: number;
-  messages: number;
+  percent: number;
   total: number;
+  rows: { key: string; label: string; color: string; value: number }[];
 }
 
 const ATTACHMENT_ICONS: Record<
@@ -551,120 +550,75 @@ export function ComposerModelItem({
   );
 }
 
-export function ComposerContext({
-  usage,
-  className,
-  ...props
-}: Omit<ComponentProps<"div">, "children"> & { usage: ComposerUsage }) {
-  const used = usage.system + usage.tools + usage.messages;
-  const fraction = usage.total === 0 ? 0 : used / usage.total;
-  const warn = fraction > 0.85;
+export function ComposerContextRing({ percent }: { percent: number }) {
+  const fraction = percent / 100;
   const circumference = 2 * Math.PI * 6;
-  const segments = [
-    { label: "System", value: usage.system, className: "bg-foreground/25" },
-    { label: "Tools", value: usage.tools, className: "bg-foreground/45" },
-    { label: "Messages", value: usage.messages, className: "bg-foreground/80" },
-  ];
-
   return (
-    <div
-      data-slot="composer-context"
-      className={cn("group/ctx relative", className)}
-      {...props}
-    >
-      <div
-        className={cn(
-          floating,
-          "absolute end-0 bottom-full z-10 mb-2 flex w-60 origin-bottom-right flex-col gap-3.5 rounded-2xl p-4",
-          "transition-[opacity,scale] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
-          "pointer-events-none scale-[0.97] opacity-0",
-          "group-hover/ctx:pointer-events-auto group-hover/ctx:scale-100 group-hover/ctx:opacity-100",
-          "group-focus-within/ctx:pointer-events-auto group-focus-within/ctx:scale-100 group-focus-within/ctx:opacity-100",
-        )}
-      >
-        <div className="flex items-baseline justify-between">
-          <p className="text-[13.5px] font-medium">Context</p>
-          <p
-            className={cn(
-              mono,
-              "tabular-nums",
-              warn ? "text-red-500 dark:text-red-400" : "text-muted-foreground",
-            )}
-          >
-            {`${Math.round(fraction * 100)}%`}
-          </p>
-        </div>
-        <div className="bg-foreground/[0.06] inset-ring-border flex h-[5px] w-full gap-px overflow-hidden rounded-full inset-ring forced-colors:border">
-          {segments.map((segment) => (
-            <span
-              key={segment.label}
-              className={cn(
-                "h-full transition-[width] duration-700 forced-color-adjust-none motion-reduce:transition-none",
-                segment.className,
-              )}
-              style={{ width: `${pct(segment.value, usage.total)}%` }}
-            />
-          ))}
-        </div>
-        <div className="flex flex-col gap-2">
-          {segments.map((segment) => (
-            <div
-              key={segment.label}
-              className="text-muted-foreground flex items-center gap-2.5 text-[13px]"
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "size-1.5 rounded-full forced-color-adjust-none",
-                  segment.className,
-                )}
-              />
-              <span className="flex-1">{segment.label}</span>
-              <span className={cn(mono, "text-muted-foreground tabular-nums")}>
-                {`${segment.value}k`}
-              </span>
-            </div>
-          ))}
-        </div>
-        <div className="bg-foreground/[0.06] h-px" />
-        <div className="text-muted-foreground flex items-center justify-between text-[13px]">
-          <span>Total</span>
-          <span className={cn(mono, "text-muted-foreground tabular-nums")}>
-            {`${used}k / ${usage.total}k`}
-          </span>
-        </div>
+    <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden>
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        fill="none"
+        strokeWidth="2.5"
+        className="stroke-border"
+      />
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        fill="none"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        className="stroke-current transition-[stroke-dashoffset] duration-700 motion-reduce:transition-none"
+        strokeDasharray={circumference}
+        strokeDashoffset={circumference * (1 - clamp(fraction, 0, 1))}
+      />
+    </svg>
+  );
+}
+
+// Radix owns the portal so the same content works with touch and keyboard.
+export function ComposerContext({
+  usage, format, title, totalLabel, closeLabel, onClose, children,
+}: {
+  usage: ComposerUsage;
+  format: (value: number) => string;
+  title: string;
+  totalLabel: React.ReactNode;
+  closeLabel: string;
+  onClose: () => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div data-slot="composer-context" className="flex min-w-0 flex-col gap-3.5">
+      <div className="flex items-center gap-2">
+        <p className="flex-1 text-[13.5px] font-medium">{title}</p>
+        <span className={cn(mono, "tabular-nums", usage.percent > 85 ? "text-red-500" : "text-muted-foreground")}>
+          {usage.percent}%
+        </span>
+        <button type="button" className={cn(ghostButton, "size-6")} aria-label={closeLabel} onClick={onClose}>
+          <XIcon className="size-3.5" />
+        </button>
       </div>
-      <button
-        type="button"
-        aria-label="Context usage"
-        className={cn(
-          ghostButton,
-          "size-8",
-          warn && "text-red-500 dark:text-red-400",
+      <div aria-hidden className="bg-foreground/[0.06] flex h-[5px] w-full gap-px overflow-hidden rounded-full">
+        {usage.rows.filter(row => row.value > 0).map(row =>
+          <span key={row.key} style={{ flex: row.value, background: row.color }} />
         )}
-      >
-        <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden>
-          <circle
-            cx="8"
-            cy="8"
-            r="6"
-            fill="none"
-            strokeWidth="2.5"
-            className="stroke-border"
-          />
-          <circle
-            cx="8"
-            cy="8"
-            r="6"
-            fill="none"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            className="stroke-current transition-[stroke-dashoffset] duration-700 motion-reduce:transition-none"
-            strokeDasharray={circumference}
-            strokeDashoffset={circumference * (1 - clamp(fraction, 0, 1))}
-          />
-        </svg>
-      </button>
+      </div>
+      <div className="flex flex-col gap-2">
+        {usage.rows.map(row => (
+          <div key={row.key} className="text-muted-foreground flex items-center gap-2.5 text-[13px]">
+            <span aria-hidden className="size-1.5 rounded-full forced-color-adjust-none" style={{ background: row.color }} />
+            <span className="flex-1">{row.label}</span>
+            <span className={cn(mono, "tabular-nums")}>{format(row.value)}</span>
+            <span className={cn(mono, "w-10 text-end tabular-nums")}>{Math.round(pct(row.value, usage.total))}%</span>
+          </div>
+        ))}
+      </div>
+      <div className="bg-foreground/[0.06] h-px" />
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[13px]">{totalLabel}</div>
+      {children}
     </div>
   );
 }

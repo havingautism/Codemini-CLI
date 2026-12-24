@@ -20,13 +20,13 @@
 }
 .resource-footer, .resource-library .resource-caption { font-size: 13px; line-height: 20px; }
 .resource-footer [data-slot="button"]:not([data-size^="icon"]) {
-  min-height: 34px;
+  min-height: 32px;
+  border-radius: 999px;
   padding-inline: 14px;
   font-size: 14px;
 }
 @media (min-width: 640px) {
-  .codemini-settings.resource-library .settings-heading { padding-inline: var(--inset) 52px; margin-bottom: 14px; }
-  .codemini-settings.resource-library .settings-heading [data-slot="dialog-close"] { inset-inline-end: var(--inset); }
+  .codemini-settings.resource-library .settings-heading { padding-inline: var(--inset); margin-bottom: 14px; }
   .resource-library .settings-heading-row { min-height: 54px; }
   .resource-library .settings-sections { gap: 28px; }
 }
@@ -67,10 +67,11 @@
   font-size: 14px;
   cursor: pointer;
 }
-.resource-library .resource-link:hover { background: var(--bg-hover); }
-.resource-library .resource-link[aria-pressed=true] {
+.resource-library .resource-link:enabled:hover { background: var(--control-hover); color: var(--text-primary); }
+.resource-library .resource-link[aria-pressed=true],
+.resource-library .resource-link[aria-pressed=true]:hover {
   color: var(--text-primary);
-  background: var(--bg-active);
+  background: var(--control-selected);
   font-weight: 500;
 }
 .resource-scroll { min-height: 0; flex: 1; overflow: auto; overflow-wrap: anywhere; }
@@ -80,13 +81,14 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 10px var(--pane-gap) 10px var(--inset);
+  padding: 12px var(--inset);
   border-top: 1px solid var(--border-default);
 }
 @media (max-width: 639px) {
-  .resource-library .settings-heading-row { grid-template-columns: 1fr auto; }
+  .resource-library .settings-heading-row { grid-template-columns: 1fr auto; padding-bottom: 10px; row-gap: 6px; }
+  .resource-library .settings-heading .aui-modal-close { align-self: flex-start; margin-top: 7px; }
   .resource-library .settings-sections { grid-area: 2 / 1 / 3 / -1; margin: 0 -54px 0 0; border: 0; }
   .resource-body { flex-direction: column; padding: 0 var(--inset) 8px; gap: 8px; }
   .resource-nav {
@@ -111,7 +113,7 @@
   flex: none;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   box-shadow: none;
   color: var(--text-muted);
@@ -119,7 +121,7 @@
 }
 .resource-library .skill-more:is(:hover, :focus-visible, [data-state="open"]) {
   color: var(--text-primary);
-  background: var(--bg-hover);
+  background: var(--control-hover);
 }
 .skill-actions {
   z-index: 60;
@@ -131,7 +133,7 @@
   background: var(--bg-primary);
   color: var(--text-primary);
   border: 1px solid var(--border-default);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   box-shadow: 0 6px 24px rgb(0 0 0 / 12%), 0 1px 4px rgb(0 0 0 / 5%);
 }
 .skill-actions [role="menuitem"] {
@@ -139,14 +141,14 @@
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   font-size: 14px;
   line-height: 20px;
   cursor: pointer;
   outline: none;
 }
 .skill-actions [role="menuitem"] svg { width: 16px; height: 16px; }
-.skill-actions [data-highlighted] { background: var(--bg-hover); }
+.skill-actions [data-highlighted] { background: var(--control-hover); }
 .skill-actions [data-disabled] { opacity: 0.5; cursor: wait; }
 .skill-actions [role="separator"] { height: 1px; margin: 4px 6px; background: var(--border-default); }
 .skill-actions .skill-delete { color: var(--accent-red); }
@@ -157,15 +159,6 @@
   .codemini-settings.resource-library .settings-heading [data-slot="dialog-close"] { top: 23px; }
   .resource-library .skill-more { width: 34px; height: 34px; }
   .skill-actions [role="menuitem"] { min-height: 39px; }
-}
-
-.resource-library [data-variant="ghost"][data-size="icon-sm"] {
-  background: transparent;
-  box-shadow: none;
-  border: none;
-}
-.resource-library [data-variant="ghost"][data-size="icon-sm"]:is(:hover, :focus-visible) {
-  background: var(--bg-hover);
 }
 
 /* Leave more room for two-line skill descriptions. */
@@ -186,7 +179,7 @@
 @media (min-width: 640px) {
   .config-library .settings-nav-tabs { height: auto; align-self: stretch; }
 }
-.config-library .settings-nav-trigger[data-state="active"] { background: var(--bg-active); }
+.config-library .settings-nav-trigger[data-state="active"] { background: var(--control-selected); }
 @media (max-width: 639px) {
   .config-library .settings-heading-row { grid-template-rows: 46px; }
   .config-library .settings-nav-tabs { margin-bottom: 0; }
@@ -195,3 +188,29 @@
 @media (min-width: 640px) {
   .skill-library .resource-row { gap: 12px; }
 }
+
+/* Shared settings and resource sections follow the Elements segmented picker. */
+.codemini-settings.resource-library .settings-sections:has(button) {
+  align-self: center;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--control-fill);
+}
+.codemini-settings.resource-library .settings-sections button {
+  min-height: 32px;
+  height: auto;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.codemini-settings.resource-library .settings-sections button[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--foreground);
+}
+.codemini-settings.resource-library .settings-sections button::after { display: none; }

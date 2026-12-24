@@ -748,7 +748,7 @@ export function ConfigDialog({
           className="codemini-settings-layout resource-body"
         >
           <TabsList
-            variant="line"
+            variant="nav"
             className="settings-nav-tabs resource-nav group-data-[orientation=vertical]/tabs:h-auto shrink-0 items-stretch justify-start bg-transparent"
           >
             {groups.map(tab => {

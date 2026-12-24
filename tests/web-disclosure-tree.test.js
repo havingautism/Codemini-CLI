@@ -82,10 +82,16 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
     /function DelegatedWorkProcess[\s\S]*?if \(!running\) return <AnswerProcessFold[\s\S]*?return renderLiveGroups/,
     'delegated work shares the main live timeline and settled fold',
   );
-  assert.match(
-    bubble,
-    /codemini-answer-fold codemini-disclosure my-2"\s*,\s*PROCESS_META_CLASS/,
-  );
+  assert.match(bubble, /<AssistantToolGroup\s+className="codemini-answer-fold codemini-disclosure my-2 max-w-none"/);
+  assert.match(bubble, /<ProcessTimeline groups=\{groups\} \/>\s*<\/AssistantToolGroup>/,
+    'the process fold ends at the timeline without duplicate file chips');
+  assert.match(bubble, /<FileChangesSummary changes=\{mergedFileChanges\} \/>/);
+  const elements = 'codemini-web/client/src/components/assistant-ui/elements/';
+  const group = await fs.readFile(elements + 'tool-group.tsx', 'utf8');
+  const call = await fs.readFile(elements + 'tool-call.tsx', 'utf8');
+  assert.doesNotMatch(group, /paper|CheckIcon|XIcon|border-t/);
+  assert.match(call, /failed \? "bg-red-500" : "bg-emerald-500"/);
+  assert.match(toolCard, /bg-amber-400/);
   assert.doesNotMatch(
     bubble,
     /before:absolute before:left-0 before:top-0 before:bottom-1 before:w-px/,
@@ -104,16 +110,10 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
   assert.match(todo, /DisclosureRowButton/);
   assert.match(todo, /variant === "dock"/);
   assert.match(todo, /codemini-message-surface/);
-  assert.match(todo, /className="codemini-task-spinner"/);
-  assert.match(
-    css,
-    /@keyframes codemini-task-spinner-spin[\s\S]*?transform: rotate\(360deg\)/,
-    'in-progress task indicator must visibly rotate',
-  );
-  assert.match(
-    css,
-    /\.codemini-task-spinner \{[\s\S]*?animation: codemini-task-spinner-spin/,
-  );
+  assert.match(todo, /<AgentPlan/);
+  const planRows = await fs.readFile('codemini-web/client/src/components/assistant-ui/elements/agent-plan.tsx', 'utf8');
+  assert.match(planRows, /item.status === "in_progress"/);
+  assert.match(planRows, /<Loader2Icon[\s\S]*?animate-spin motion-reduce:animate-none/);
   assert.match(plan, /DisclosureRowButton/);
   assert.doesNotMatch(plan, /codemini-message-surface/);
   assert.doesNotMatch(

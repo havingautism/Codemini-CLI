@@ -241,9 +241,9 @@ export function OptionList({
             className={cn(
               row,
               isSelected
-                ? "bg-foreground/[0.06]"
-                : !unavailable && !locked && "hover:bg-foreground/[0.035]",
-              unavailable ? "text-muted-foreground" : "text-foreground/90",
+                ? "bg-(--control-selected)"
+                : !unavailable && !locked && "hover:bg-(--control-hover)",
+              unavailable && !isSelected ? "text-muted-foreground" : "text-foreground/90",
               (unavailable || locked) && "cursor-default",
             )}
           >
@@ -274,6 +274,9 @@ export function OptionList({
               </span>
             ) : null}
             <OptionText option={option} />
+            {!multiple && isSelected && !pending && (
+              <CheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-foreground" />
+            )}
           </button>
         );
       })}

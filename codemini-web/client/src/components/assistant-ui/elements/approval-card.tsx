@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useId, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, Loader2Icon, TerminalIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { field, ghostButton, inkButton, mono, paper } from "./surfaces";
+import { field, ghostButton, inkButton, paper } from "./surfaces";
 import { useReceiptFocus } from "./receipt-focus";
 
 export type ApprovalState = "request" | "running" | "done" | "denied";
@@ -72,7 +72,7 @@ export function ApprovalCard({
   title: string;
   subtitle?: ReactNode;
   description?: string | undefined;
-  details?: readonly { label: string; value: string }[] | undefined;
+  details?: readonly { label: string; value: string; path?: boolean }[] | undefined;
   variant?: "default" | "destructive" | undefined;
   icon?: ReactNode | undefined;
   onAllowOnce?: (() => void) | undefined;
@@ -114,8 +114,8 @@ export function ApprovalCard({
         >
           {icon ?? <TerminalIcon className="size-4" />}
         </span>
-        <div className="flex min-w-0 flex-col wrap-anywhere">
-          <p id={titleId} className="text-[13.5px] font-medium">
+        <div className="flex min-w-0 flex-1 flex-col wrap-anywhere">
+          <p id={titleId} className="text-sm font-medium">
             {title}
           </p>
           {subtitle && <div className="text-muted-foreground text-xs">{subtitle}</div>}
@@ -124,7 +124,7 @@ export function ApprovalCard({
         {headerAction}
       </div>
 
-      <div className="min-h-0 min-w-0 space-y-3.5 overflow-y-auto overscroll-contain empty:hidden">
+      <div data-slot="approval-body" className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain">
         {description ? (
           <p id={descriptionId} className="text-foreground/60 text-[13px]">
             {description}
@@ -149,18 +149,23 @@ export function ApprovalCard({
         ) : null}
 
         {details?.length ? (
-          <dl
-            className={cn(field, "flex flex-col gap-2 rounded-xl px-3.5 py-2.5")}
-          >
+          <dl className="space-y-2.5">
             {details.map((detail, index) => (
-              <div
-                key={`${detail.label}-${index}`}
-                className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 text-xs"
-              >
-                <dt className={cn(mono, "text-muted-foreground")}>
-                  {detail.label}
-                </dt>
-                <dd className="text-foreground/80 wrap-anywhere">{detail.value}</dd>
+              <div key={index} className="min-w-0 space-y-1.5 text-xs">
+                <dt className="font-medium text-muted-foreground">{detail.label}</dt>
+                <dd
+                  className={cn(
+                    field,
+                    "m-0 rounded-xl px-3.5 py-2 text-foreground/90 leading-5 whitespace-pre-wrap wrap-anywhere",
+                    detail.path && "font-mono text-[12.5px]",
+                  )}
+                >
+                  {detail.path
+                    ? detail.value.split(/(?<=[/\\])/).map((part, i) => (
+                        <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>
+                      ))
+                    : detail.value}
+                </dd>
               </div>
             ))}
           </dl>

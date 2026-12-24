@@ -91,14 +91,14 @@ export function ToolCall({
           >
             {query}
           </span>}
-          <span className="ms-auto flex w-4 shrink-0 items-center justify-end" title={statusLabel}>
-            {statusLabel && <span className="sr-only">{statusLabel}</span>}
-            {status ?? (!running && (
-              <span aria-hidden="true" className={cn("size-1.5 rounded-full", failed ? "bg-red-500" : "bg-emerald-500")} />
-            ))}
-          </span>
+          {statusLabel && <span className="sr-only">{statusLabel}</span>}
         </CollapsibleTrigger>
         {actions}
+        <span data-slot="tool-status" className="flex w-4 shrink-0 items-center justify-end" title={statusLabel}>
+          {status ?? (!running && (
+            <span aria-hidden="true" className={cn("size-1.5 rounded-full", failed ? "bg-red-500" : "bg-emerald-500")} />
+          ))}
+        </span>
       </div>
       {(children || request || result) && (
         <CollapsibleContent className={cn(collapsePanel, "outline-none")}>
@@ -108,7 +108,7 @@ export function ToolCall({
                 <>
                   <div className="px-3.5 pt-2.5 pb-2">
                     <p className={cn(mono, "text-muted-foreground mb-1")}>{requestLabel}</p>
-                    <p className="text-muted-foreground font-mono whitespace-pre-wrap wrap-anywhere">{request}</p>
+                    <pre className="text-foreground/90 max-h-80 overflow-auto font-mono whitespace-pre-wrap wrap-anywhere">{request}</pre>
                   </div>
                   <div className="bg-foreground/[0.06] mx-3.5 h-px" />
                 </>

@@ -21,7 +21,9 @@ test('file read and mutation tool cards share a compact file disclosure row', as
   assert.match(source, /\(\{dir\}\)/);
   assert.match(source, /handleFileAction\(event, "open"\)/);
   assert.match(source, /handleFileAction\(event, "reveal"\)/);
-  assert.match(source, /fileChangeDiffOptions\(themeType/);
+  const preview = await fs.readFile('codemini-web/client/src/components/DiffPreview.jsx', 'utf8');
+  assert.doesNotMatch(preview, /PatchDiff|diffDetailed|diffCompact/);
+  assert.match(preview, /<CodeDiff/);
   assert.match(source, /hasFilePreview \? \([\s\S]*?<FilePreview[\s\S]*?<ReadToolOutput/);
   assert.match(source, /result=\{fileOutput \? undefined : conversationOutput\}/);
   assert.match(tool, /<pre className="[^"]*whitespace-pre-wrap wrap-anywhere">\{result\}/);
@@ -31,5 +33,5 @@ test('file read and mutation tool cards share a compact file disclosure row', as
   const read = await fs.readFile('codemini-web/client/src/components/ReadToolPreview.jsx', 'utf8');
   assert.match(read, /<CodeOutputPreview\s[^>]*\bwrap\b/);
   assert.match(css, /\.codemini-file-preview-scroll:has\(\.codemini-file-preview-gutter\) \{\s*margin-inline-start: 6px;/);
-  assert.match(source, /<CodePreviewFrame label=\{label\} actions=\{stats\}/);
+  assert.match(source, /<DiffPreview path=\{meta.path\}/);
 });

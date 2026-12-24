@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CaretDown, CaretUp, X } from '@/lib/icons';
 import { ElicitationForm } from '@/components/assistant-ui/elements/elicitation-form';
 import { OptionList } from '@/components/assistant-ui/elements/option-list';
-import { field, ghostButton, inkButton } from '@/components/assistant-ui/elements/surfaces';
+import { answerField, ghostButton, inkButton } from '@/components/assistant-ui/elements/surfaces';
 import {
   Select,
   SelectContent,
@@ -33,11 +33,11 @@ function OptionLabel({ option }) {
   );
 }
 
-function QuestionOptions({ question, value, other, onChange, onOtherChange, disabled }) {
+function QuestionOptions({ question, value, other, onChange, onOtherChange, disabled, readOnly }) {
   const options = question.options || [];
   const multiple = question.type === 'checkbox';
   return (
-    <>
+    <div className="flex min-w-0 flex-col gap-3">
       {question.type === 'select' ? (
         <Select value={value} onValueChange={onChange} disabled={disabled}>
           <SelectTrigger aria-label={question.label} className="w-full [&_[data-option-description]]:hidden">
@@ -61,17 +61,20 @@ function QuestionOptions({ question, value, other, onChange, onOtherChange, disa
           onValueChange={ids => onChange?.(multiple ? ids : ids[0])}
         />
       )}
-      {question.allow_other && (
+      {question.allow_other && readOnly && other && (
+        <p className={cn(answerField, 'whitespace-pre-wrap wrap-anywhere')}>{other}</p>
+      )}
+      {question.allow_other && !readOnly && (
         <input
           aria-label={`${question.label} — ${t('userInputOtherPlaceholder')}`}
-          className={cn(field, 'w-full rounded-lg px-2.5 py-1.5 text-xs')}
+          className={answerField}
           disabled={disabled}
           value={other}
           placeholder={t('userInputOtherPlaceholder')}
           onChange={event => onOtherChange(event.target.value)}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -221,9 +224,9 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
   const navigationLocked = !result && locked;
   const pager = !together && questions.length > 1 && (
     <div className="me-auto flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
-      <button type="button" className={cn(ghostButton, "size-6 disabled:opacity-40")} aria-label={t('userInputPreviousQuestion')} disabled={pageIndex === 0 || navigationLocked} onClick={() => goTo(pageIndex - 1)}><CaretUp size={14} aria-hidden="true" /></button>
+      <button type="button" className={cn(ghostButton, "size-7 disabled:opacity-40")} aria-label={t('userInputPreviousQuestion')} disabled={pageIndex === 0 || navigationLocked} onClick={() => goTo(pageIndex - 1)}><CaretUp size={14} aria-hidden="true" /></button>
       <span aria-live="polite">{pageIndex + 1}/{questions.length}</span>
-      <button type="button" className={cn(ghostButton, "size-6 disabled:opacity-40")} aria-label={t('userInputNextQuestion')} disabled={last || navigationLocked} onClick={() => goTo(pageIndex + 1)}><CaretDown size={14} aria-hidden="true" /></button>
+      <button type="button" className={cn(ghostButton, "size-7 disabled:opacity-40")} aria-label={t('userInputNextQuestion')} disabled={last || navigationLocked} onClick={() => goTo(pageIndex + 1)}><CaretDown size={14} aria-hidden="true" /></button>
     </div>
   );
 
@@ -262,6 +265,7 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
   const choices = question && question.type !== 'text' && (
     <QuestionOptions
       question={question}
+      readOnly={readOnly}
       disabled={locked || readOnly}
       value={value}
       other={settled?.other ?? otherAnswers[question.id] ?? ''}
@@ -272,12 +276,12 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
 
   if (!together && !custom && (question?.type === 'radio' || question?.type === 'checkbox')) {
     return (
-      <section aria-label={label} className="aui-options flex max-h-[min(44dvh,24rem)] w-full max-w-[350px] flex-col gap-2 rounded-2xl border border-border/60 bg-background p-2 dark:bg-popover">
-        <div key={question.id} className="min-h-0 overflow-y-auto overscroll-contain">
-          <div className="flex items-start gap-2 px-2 pt-1">
+      <section aria-label={label} className="aui-options flex max-h-[min(46dvh,400px)] w-full min-w-0 flex-col gap-3 rounded-2xl border border-border/60 bg-background px-3 py-4 text-foreground dark:bg-popover">
+        <div key={question.id} className="min-h-0 space-y-2 overflow-y-auto overscroll-contain">
+          <div className="flex items-start gap-2 px-2">
             <div className="min-w-0 flex-1">
               {customTitle && customTitle !== question.label && <p className="text-xs text-muted-foreground">{customTitle}</p>}
-              <h3 aria-live="polite" className="text-[13.5px] font-medium wrap-anywhere">{question.label}{question.required && ' *'}</h3>
+              <h3 aria-live="polite" className="text-sm font-medium leading-6 wrap-anywhere">{question.label}{question.required && ' *'}</h3>
               {question.type === 'checkbox' && <span className="text-xs text-muted-foreground">{t('userInputMultiple')}</span>}
               {request.description && <p className="text-xs text-muted-foreground wrap-anywhere">{request.description}</p>}
             </div>
@@ -286,7 +290,7 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
           {choices}
           {notice}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-2 pb-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-1">
           {pager}
           {readOnly ? <span className="text-xs text-muted-foreground">{status}</span> : (
             <>
@@ -320,7 +324,7 @@ export function UserInputCard({ request, result = null, disabled = false, onResp
   return (
     <ElicitationForm
       key={freeText ? 'custom' : question.id}
-      className="max-h-[min(46dvh,400px)] max-w-[350px]"
+      className="max-h-[min(46dvh,400px)] min-w-0 max-w-none rounded-2xl text-foreground"
       aria-label={label}
       server={customTitle || 'Codemini'}
       message={request.description}

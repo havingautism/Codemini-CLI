@@ -21,7 +21,7 @@ export function SearchableSelect({ id, value, options, onChange, placeholder, se
           <Command.List className="max-h-64 scroll-py-1 overflow-y-auto overscroll-contain p-1">
             <Command.Empty className="px-3 py-6 text-center text-[12px] text-(--text-muted)">{emptyText}</Command.Empty>
             <Command.Group>
-              {options.map(option => <Command.Item key={option.value} value={option.value || '__general__'} keywords={[option.label, option.description || '', ...(option.keywords || [])]} onSelect={() => { onChange(option.value); setOpen(false); }} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-[13px] outline-none data-[selected=true]:bg-(--bg-hover)">
+              {options.map(option => <Command.Item key={option.value} value={option.value || '__general__'} keywords={[option.label, option.description || '', ...(option.keywords || [])]} onSelect={() => { onChange(option.value); setOpen(false); }} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-[13px] outline-none data-[selected=true]:bg-(--bg-hover)">
                 <div className="min-w-0 flex-1"><div className="truncate">{option.label}</div>{option.description && <div className="truncate text-[11px] text-(--text-muted)">{option.description}</div>}</div>
                 {value === option.value && <Check size={14} aria-hidden="true" />}
               </Command.Item>)}

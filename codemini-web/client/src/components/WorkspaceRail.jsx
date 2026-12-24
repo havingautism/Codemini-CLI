@@ -8,13 +8,13 @@ import {
   Terminal as TerminalIcon,
   X,
 } from "@/lib/icons";
+import { FileTreePanel } from "@/components/FileTreePanel.jsx";
 import { AgentTerminalPanel } from "@/components/AgentTerminalPanel.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "../../i18n/index.js";
 import { DEFAULT_RAIL_WIDTH, VISUAL_FEEDBACK_TAB_ID } from "@/lib/workspace-rail-state.js";
 
-const FileTreePanel = lazy(() => import("@/components/FileTreePanel.jsx").then(({ FileTreePanel }) => ({ default: FileTreePanel })));
 const GitChangesPanel = lazy(() => import("@/components/GitChangesPanel.jsx").then(({ GitChangesPanel }) => ({ default: GitChangesPanel })));
 const TerminalPanel = lazy(() => import("@/components/TerminalPanel.jsx").then(({ TerminalPanel }) => ({ default: TerminalPanel })));
 const VisualFeedbackPanel = lazy(() => import("@/components/VisualFeedbackPanel.jsx").then(({ VisualFeedbackPanel }) => ({ default: VisualFeedbackPanel })));
@@ -51,7 +51,7 @@ function ClosableWorkspaceTab({ tab, name, title, onClose, children }) {
       </TabsTrigger>
       <button
         type="button"
-        className="absolute right-1 inline-flex size-5 items-center justify-center rounded text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent-blue)"
+        className="absolute right-1 inline-flex size-5 items-center justify-center rounded-full text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent-blue)"
         title={closeLabel}
         aria-label={closeLabel}
         onClick={() => onClose(tab)}
@@ -215,7 +215,7 @@ export function WorkspaceRail({
 
       <Tabs value={activeTab} onValueChange={onTabChange} activationMode="manual" className="codemini-workspace-rail-body min-h-0 flex-1 gap-0 overflow-hidden">
         <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-(--border-default) px-2">
-          <TabsList ref={tabsRef} aria-label={t("workspaceRailTitle")} className="codemini-workspace-tabs w-auto min-w-0 flex-1 justify-start gap-1 overflow-x-scroll overflow-y-hidden bg-transparent">
+          <TabsList variant="nav" ref={tabsRef} aria-label={t("workspaceRailTitle")} className="codemini-workspace-tabs w-auto min-w-0 flex-1 justify-start gap-1 overflow-x-scroll overflow-y-hidden bg-transparent">
             {tabs.map((tab) => {
               const tool = WORKSPACE_TOOLS.find(({ type }) => tab.type === type);
               const Icon = tool?.icon || Plus;

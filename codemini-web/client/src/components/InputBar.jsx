@@ -35,6 +35,7 @@ import {
   X,
 } from "@/lib/icons";
 import { cn } from "@/lib/utils";
+import { composerIconButton, composerPill } from "@/components/assistant-ui/elements/surfaces";
 import { getLocale, t } from "../../i18n/index.js";
 import { DOCUMENT_ACCEPT } from "../../../shared/document-formats.js";
 import * as api from "@/hooks/use-api";
@@ -103,9 +104,6 @@ const ACTION_COMMANDS = [
     descriptionKey: "composerReflectDescription",
   },
 ];
-
-const INPUT_PILL_CLASS =
-  "codemini-input-pill border-0 bg-transparent text-(--text-secondary) h-7 rounded-md inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer text-[11px] sm:text-[12px] whitespace-nowrap transition-colors hover:bg-transparent hover:text-(--text-primary) data-[state=open]:bg-transparent data-[state=open]:text-(--text-primary)";
 
 const ATTACHMENT_ACCEPT =
   `image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif,${DOCUMENT_ACCEPT}`;
@@ -364,8 +362,7 @@ function ModeSelector({
         <button
           type="button"
           className={cn(
-            INPUT_PILL_CLASS,
-            "px-2.5",
+            composerPill,
             dirtyWarning && "text-amber-700 dark:text-amber-400",
             disabled && "opacity-50 pointer-events-none",
           )}
@@ -481,8 +478,7 @@ function AccessShuttle({
         <button
           type="button"
           className={cn(
-            INPUT_PILL_CLASS,
-            "px-2.5",
+            composerPill,
             (switching || disabled) && "opacity-50 pointer-events-none",
           )}
           disabled={disabled || switching}
@@ -596,8 +592,7 @@ function SoulQuickSwitch({ disabled = false, mode = "normal", soulsRevision }) {
         <button
           type="button"
           className={cn(
-            INPUT_PILL_CLASS,
-            "px-2.5",
+            composerPill,
             disabled && "opacity-50 pointer-events-none",
           )}
           disabled={disabled}
@@ -1571,7 +1566,7 @@ export function InputBar({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="border-0 bg-transparent text-(--text-secondary) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-transparent hover:text-(--text-primary) data-[state=open]:bg-transparent data-[state=open]:text-(--text-primary)"
+          className={composerIconButton}
           title={t("composerAddNote")}
           aria-label={t("composerAddNote")}
           disabled={inputLocked}
@@ -2016,7 +2011,7 @@ export function InputBar({
             />
             <button
               type="button"
-              className="border-0 bg-transparent text-(--text-secondary) min-w-8 h-8 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-transparent hover:text-(--text-primary)"
+              className={composerIconButton}
               title={t("addAttachment")}
               aria-label={t("addAttachment")}
               disabled={inputLocked}
@@ -2051,7 +2046,7 @@ export function InputBar({
                 if (!open) setScrapbookPickerOpen(false);
               }}>
                 <PopoverTrigger asChild>
-                  <button type="button" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-(--text-secondary) hover:text-(--text-primary)" disabled={inputLocked} aria-label={t("composerMore")}>
+                  <button type="button" className={composerIconButton} disabled={inputLocked} aria-label={t("composerMore")}>
                     <DotsThree size={16} />
                   </button>
                 </PopoverTrigger>

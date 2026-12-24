@@ -1,11 +1,14 @@
+import { MessagePair } from "@/components/assistant-ui/elements/message-pair";
+import { MessageActions as AssistantMessageActions } from "@/components/assistant-ui/elements/message-actions";
+import { ErrorState } from "@/components/assistant-ui/elements/error-state";
+import { MemoryChips } from "@/components/assistant-ui/elements/memory-chips";
+import { messageIconButton } from "@/components/assistant-ui/elements/surfaces";
 import { FileTree } from "@/components/assistant-ui/elements/file-tree";
-import { FileIcon } from "lucide-react";
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
 import { ToolGroup as AssistantToolGroup } from "@/components/assistant-ui/elements/tool-group";
 import { ReasoningRoot, ReasoningTrigger, ReasoningContent, ReasoningText } from "@/components/assistant-ui/elements/reasoning";
 import { memo, startTransition, useEffect, useId, useState, useMemo, useRef } from "react";
-import { PatchDiff } from "@pierre/diffs/react";
-import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
+import { DiffPreview } from "./DiffPreview.jsx";
 import { ToolCard } from "./ToolCard";
 import { PlanToolCardGroup } from "./PlanToolCard.jsx";
 import { CodeOutputPreview } from "@/components/beautiful-ui/CodeBlockFrame.jsx";
@@ -23,7 +26,7 @@ import {
 import { formatToolGroupSummaryLabel } from "@/lib/tool-group-summary.js";
 import { StreamdownRenderer } from "./StreamdownRenderer";
 import { EmbedBanner } from "./EmbedBanner.jsx";
-import { ReplyCopyIcon, ReplyRetryIcon } from "@/components/beautiful-ui/ReplyActionIcons.jsx";
+import { RefreshCwIcon } from "lucide-react";
 import {
   ImagePreviewDialog,
   MarkdownLightboxImage,
@@ -104,8 +107,6 @@ import {
   collectFileChangePatch,
   canShowFileChangeUndo,
   fileChangeCountLabel,
-  fileChangeDiffOptions,
-  prepareFileChangeDiff,
   resolveFileChangeSequenceAction,
   splitFileChangePath,
   fileTreeNodes,
@@ -128,7 +129,6 @@ import {
   CaretRight,
   Check,
   CheckCircle,
-  Copy,
   FileText,
   FolderOpen,
   GitBranch,
@@ -294,11 +294,11 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
       streaming={streaming}
     >
       <ReasoningTrigger
-        active={streaming}
+        active={streaming && !open}
         aria-label={t("thought")}
         icon={streaming ? <SessionOrb state="thinking" /> : <Brain size={14} />}
         className="max-w-full self-start [&_[data-slot=reasoning-trigger-label]]:min-w-0"
-        label={streaming ? (
+        label={open ? t("thought") : streaming ? (
           <RotatingStatusLabel phrases={thinkingPhrases} active />
         ) : preview ? (
           <span className="msg-process-meta__detail block truncate text-start text-xs font-normal">
@@ -1012,7 +1012,6 @@ function changeHasExpandablePreview(change) {
 }
 
 function FileChangePreview({ change }) {
-  const themeType = usePatchThemeType();
   const currentSessionId = useCurrentSessionId();
   const localPatch = collectFileChangePatch(change);
   const [loadedPatch, setLoadedPatch] = useState("");
@@ -1066,11 +1065,7 @@ function FileChangePreview({ change }) {
       </div>
     );
   }
-  const prepared = prepareFileChangeDiff(patch, {
-    path: change?.path,
-    action: change?.action,
-  });
-  if (!prepared.patch) {
+  if (!patch) {
     return (
       <div className="px-3 py-3 text-xs text-(--text-muted)">
         {loadError || t("noPreview")}
@@ -1079,16 +1074,7 @@ function FileChangePreview({ change }) {
   }
 
   return (
-    <div className="max-h-[420px] overflow-auto bg-(--bg-primary) text-xs">
-      <PatchDiff
-        className="block min-w-full"
-        patch={prepared.patch}
-        options={fileChangeDiffOptions(themeType, {
-          partial: prepared.partial,
-          patchLength: prepared.patch.length,
-        })}
-      />
-    </div>
+    <DiffPreview path={change.path} action={change.action} preview={patch} embedded />
   );
 }
 
@@ -1212,6 +1198,7 @@ function FileChangesSummary({ changes }) {
           const undoKey = changeSetIds.join("|");
           const isReverted =
             undoKey && (revertedUndoKeys.has(undoKey) || Boolean(c.revertedAt));
+          const canUndo = canShowFileChangeUndo(c);
           const canOpenFile = Boolean(c.path) && c.action !== "delete";
           const { directory, filename } = splitFileChangePath(c.path);
           const counts = { added: c.linesAdded, removed: c.linesRemoved, ...fileChangeCountLabel(c) };
@@ -1241,13 +1228,13 @@ function FileChangesSummary({ changes }) {
                 className={cn(
                   "flex w-full items-center min-h-7 gap-2 rounded-lg border-0 bg-transparent px-1 py-0.5 text-left text-[13px]",
                   hasPreview
-                    ? "cursor-pointer hover:bg-(--bg-hover)"
+                    ? "group/change cursor-pointer"
                     : "cursor-default",
                 )}
               >
-                <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <FileTypeIcon path={c.path} size="sm" />
                 <span className="flex min-w-0 flex-1 items-center">
-                  <span className="truncate text-foreground/85" title={c.path}>
+                  <span className="truncate text-foreground/85 transition-colors group-hover/change:text-foreground group-focus-visible/change:text-foreground" title={c.path}>
                     {grouped ? filename : directory + filename}
                   </span>
                   {hasPreview && (
@@ -1276,93 +1263,97 @@ function FileChangesSummary({ changes }) {
                     )}
                   </span>
                 )}
-                {canOpenFile && (
-                  <div
-                    className="flex h-6 shrink-0 items-center gap-0.5"
-                    role="group"
-                    aria-label={`${t("openFile")} / ${t("revealFile")}: ${basename(c.path)}`}
-                  >
-                    <button
-                      type="button"
-                      className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
-                      onClick={(event) =>
-                        handleFileAction(event, c.path, "open")
-                      }
-                      aria-label={`${t("openFile")}: ${basename(c.path)}`}
-                      title={`${t("openFile")}: ${c.path}`}
-                      disabled={Boolean(fileAction)}
-                    >
-                      {fileAction === `${c.path}:open` ? (
-                        <LinearRing size="sm" />
-                      ) : (
-                        <ArrowSquareOut
-                          size={13}
-                          weight="bold"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[background-color,color,opacity,transform] duration-100 hover:bg-(--bg-hover) hover:text-(--accent-blue) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
-                      onClick={(event) =>
-                        handleFileAction(event, c.path, "reveal")
-                      }
-                      aria-label={`${t("revealFile")}: ${basename(c.path)}`}
-                      title={`${t("revealFile")}: ${c.path}`}
-                      disabled={Boolean(fileAction)}
-                    >
-                      {fileAction === `${c.path}:reveal` ? (
-                        <LinearRing size="sm" />
-                      ) : (
-                        <FolderOpen
-                          size={13}
-                          weight="bold"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
+                {(canOpenFile || canUndo) && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {canOpenFile && (
+                      <div
+                        className="flex h-6 shrink-0 items-center gap-0.5"
+                        role="group"
+                        aria-label={`${t("openFile")} / ${t("revealFile")}: ${basename(c.path)}`}
+                      >
+                        <button
+                          type="button"
+                          className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[color,opacity,transform] duration-100 hover:text-(--text-primary) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
+                          onClick={(event) =>
+                            handleFileAction(event, c.path, "open")
+                          }
+                          aria-label={`${t("openFile")}: ${basename(c.path)}`}
+                          title={`${t("openFile")}: ${c.path}`}
+                          disabled={Boolean(fileAction)}
+                        >
+                          {fileAction === `${c.path}:open` ? (
+                            <LinearRing size="sm" />
+                          ) : (
+                            <ArrowSquareOut
+                              size={13}
+                              weight="bold"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex size-6 items-center justify-center rounded-md text-(--text-muted) opacity-80 transition-[color,opacity,transform] duration-100 hover:text-(--text-primary) hover:opacity-100 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:cursor-wait disabled:opacity-40 motion-reduce:transform-none motion-reduce:transition-none"
+                          onClick={(event) =>
+                            handleFileAction(event, c.path, "reveal")
+                          }
+                          aria-label={`${t("revealFile")}: ${basename(c.path)}`}
+                          title={`${t("revealFile")}: ${c.path}`}
+                          disabled={Boolean(fileAction)}
+                        >
+                          {fileAction === `${c.path}:reveal` ? (
+                            <LinearRing size="sm" />
+                          ) : (
+                            <FolderOpen
+                              size={13}
+                              weight="bold"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                    {canUndo && (
+                      <button
+                        type="button"
+                        disabled={undoing.has(undoKey) || Boolean(isReverted)}
+                        title={
+                          isReverted ? t("undoChangeReverted") : t("undoChange")
+                        }
+                        aria-label={
+                          isReverted ? t("undoChangeReverted") : t("undoChange")
+                        }
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (undoing.has(undoKey) || isReverted) return;
+                          setPendingUndo({
+                            path: c.path,
+                            undoKey,
+                            changeSetIds,
+                            count: Math.max(1, changeSetIds.length),
+                          });
+                        }}
+                        className={cn(
+                          "inline-flex h-6 shrink-0 items-center justify-center rounded-md text-(--text-muted) hover:text-(--text-primary)",
+                          isReverted
+                            ? "pointer-events-none gap-1 px-2 text-[11px] text-(--accent-green)"
+                            : "w-6",
+                          undoing.has(undoKey) && "pointer-events-none opacity-60",
+                        )}
+                      >
+                        {undoing.has(undoKey) ? (
+                          <LinearRing size="sm" />
+                        ) : isReverted ? (
+                          <>
+                            <Check size={13} />
+                            <span>{t("undoChangeReverted")}</span>
+                          </>
+                        ) : (
+                          <Undo size={13} />
+                        )}
+                      </button>
+                    )}
                   </div>
-                )}
-                {canShowFileChangeUndo(c) && (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    title={
-                      isReverted ? t("undoChangeReverted") : t("undoChange")
-                    }
-                    aria-label={
-                      isReverted ? t("undoChangeReverted") : t("undoChange")
-                    }
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (undoing.has(undoKey) || isReverted) return;
-                      setPendingUndo({
-                        path: c.path,
-                        undoKey,
-                        changeSetIds,
-                        count: Math.max(1, changeSetIds.length),
-                      });
-                    }}
-                    className={cn(
-                      "inline-flex h-6 shrink-0 items-center justify-center rounded-md text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)",
-                      isReverted
-                        ? "pointer-events-none gap-1 px-2 text-[11px] text-(--accent-green)"
-                        : "w-6",
-                      undoing.has(undoKey) && "pointer-events-none opacity-60",
-                    )}
-                  >
-                    {undoing.has(undoKey) ? (
-                      <LinearRing size="sm" />
-                    ) : isReverted ? (
-                      <>
-                        <Check size={13} />
-                        <span>{t("undoChangeReverted")}</span>
-                      </>
-                    ) : (
-                      <Undo size={13} />
-                    )}
-                  </span>
                 )}
               </div>
               {undoKey && undoErrors.has(undoKey) && (
@@ -1379,7 +1370,7 @@ function FileChangesSummary({ changes }) {
                 </div>
               )}
               {fileOpen && (
-                <div className="border-t border-(--border-default)">
+                <div className="mt-1.5 mb-2">
                   <FileChangePreview change={c} />
                 </div>
               )}
@@ -1788,7 +1779,7 @@ function MessageActionButton({
       tooltip={copied ? copiedLabel || label : label}
       disabled={disabled}
       onClick={onClick}
-      className="size-7 rounded-full border-0 bg-transparent text-muted-foreground shadow-none hover:bg-foreground/[0.06] hover:text-foreground"
+      className={messageIconButton}
     >
       {copied ? <Check size={16} /> : children}
     </TooltipIconButton>
@@ -1805,7 +1796,7 @@ function RetrievedMemoryButton({ memories = [] }) {
         <button
           type="button"
           aria-label={countLabel}
-          className="inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--border-strong)"
+          className={messageIconButton}
         >
           <Brain size={17} />
         </button>
@@ -1816,11 +1807,10 @@ function RetrievedMemoryButton({ memories = [] }) {
         sideOffset={6}
         className="w-80 max-w-[calc(100vw-2rem)] p-0 text-left text-pretty"
       >
-        <div className="border-b border-(--border-default) px-3 py-2 text-[11px] font-semibold text-(--text-secondary)">
-          {countLabel}
-        </div>
-        <div className="grid max-h-72 gap-0.5 overflow-y-auto p-1.5">
-          {memories.map((memory, index) => {
+        <MemoryChips
+          className="max-h-72 overflow-y-auto p-3"
+          label={countLabel}
+          chips={memories.map((memory, index) => {
             const score = Number(memory?.score);
             const meta = [
               memory?.scope,
@@ -1828,8 +1818,8 @@ function RetrievedMemoryButton({ memories = [] }) {
               memory?.family,
               Number.isFinite(score) ? score.toFixed(3) : "",
             ].filter(Boolean);
-            return (
-              <div key={memory?.id || index} className="rounded-md px-2 py-1.5">
+            return { id: memory?.id || String(index), text: (
+              <div className="min-w-0">
                 <div className="text-[12px] leading-5 text-(--text-primary)">
                   {memory?.summary || memory?.content || memory?.id}
                 </div>
@@ -1844,9 +1834,9 @@ function RetrievedMemoryButton({ memories = [] }) {
                   </div>
                 ) : null}
               </div>
-            );
+            ) };
           })}
-        </div>
+        />
       </TooltipContent>
     </Tooltip>
   );
@@ -2013,16 +2003,12 @@ function MessageActions({
   }
 
   const actionButtons = (
-    <>
-      <MessageActionButton
-        label={t("copyMessage")}
-        copiedLabel={t("copied")}
-        copied={copied}
-        disabled={!text}
-        onClick={handleCopy}
-      >
-        {align === "right" ? <Copy size={17} /> : <ReplyCopyIcon />}
-      </MessageActionButton>
+    <AssistantMessageActions
+      copyLabel={copied ? t("copied") : t("copyMessage")}
+      copied={copied}
+      disabled={!text}
+      onCopy={handleCopy}
+    >
       {showFork && (
         <MessageActionButton
           label={canFork ? t("forkSession") : t("forkSessionBusy")}
@@ -2054,10 +2040,10 @@ function MessageActions({
           disabled={!messageId}
           onClick={() => onRetry?.(messageId)}
         >
-          {align === "right" ? <ArrowCounterClockwise size={17} /> : <ReplyRetryIcon />}
+          {align === "right" ? <ArrowCounterClockwise size={17} /> : <RefreshCwIcon size={14} />}
         </MessageActionButton>
       )}
-    </>
+    </AssistantMessageActions>
   );
 
   return (
@@ -2312,8 +2298,6 @@ function AnswerProcessFold({ groups, durationMs }) {
     ? t("processedFor").replace("{{duration}}", duration)
     : t("processed");
 
-  const files = mergeFileChanges(groups.flatMap(group => (group.cards || []).flatMap(card =>
-    card.fileChanges?.length ? card.fileChanges : card.fileChange ? [card.fileChange] : [])));
   return (
     <AssistantToolGroup
       className="codemini-answer-fold codemini-disclosure my-2 max-w-none"
@@ -2322,17 +2306,6 @@ function AnswerProcessFold({ groups, durationMs }) {
       onOpenChange={setExpanded}
     >
       <ProcessTimeline groups={groups} />
-      {files.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 pt-2">
-          {files.map(file => (
-            <span key={file.path} title={file.path} className="max-w-full truncate rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground/70">
-              {basename(file.path)}
-              {file.linesAdded > 0 && <span className="text-emerald-500"> +{file.linesAdded}</span>}
-              {file.linesRemoved > 0 && <span className="text-red-500"> −{file.linesRemoved}</span>}
-            </span>
-          ))}
-        </div>
-      )}
     </AssistantToolGroup>
   );
 }
@@ -2630,7 +2603,6 @@ export const MessageBubble = memo(function MessageBubble({
     (responseStatus === "error" ||
       /^(Failed|Aborted):/i.test(messageText.trim()));
   const displayRole = statusLooksLikeError && role !== "you" ? "error" : role;
-  const style = ROLE_STYLES[displayRole] || ROLE_STYLES.general;
   const retryPrompt = String(
     message.retryPrompt || message.retry_prompt || "",
   ).trim();
@@ -2677,6 +2649,28 @@ export const MessageBubble = memo(function MessageBubble({
 
   if (dockGoal && goalState && !hasUserContext) return null;
 
+  const replyContent = role === "you" ? null : hasAnswerFold ? (
+    <>
+      {answerLayout.items.map((item, i) => {
+        if (item.type === "fold") {
+          return (
+            <AnswerProcessFold
+              key={`fold-${i}`}
+              groups={item.groups}
+              durationMs={i === 0 ? preAnswerDuration : 0}
+            />
+          );
+        }
+        return renderGroupItem(item.group, i, pinnedProcess);
+      })}
+    </>
+  ) : (
+    renderLiveGroups(
+      answerLayout.hasTodo ? answerLayout.items.map(item => item.group) : renderGroups,
+      pinnedProcess,
+    )
+  );
+
   return (
     <div
       data-message-id={message.id}
@@ -2697,7 +2691,7 @@ export const MessageBubble = memo(function MessageBubble({
           ) : specExecutionDetails ? (
             <SpecExecutionCard details={specExecutionDetails} />
           ) : (
-            <div className="codemini-message-surface codemini-user-bubble w-fit max-w-full rounded-2xl px-4 py-2">
+            <MessagePair role="user" className="codemini-user-bubble w-fit max-w-full">
               {userContext && (
                 <div
                   className={cn(
@@ -2720,7 +2714,7 @@ export const MessageBubble = memo(function MessageBubble({
                 )
               )}
               {startupTodos && <TodoList todos={startupTodos} />}
-            </div>
+            </MessagePair>
           )}
           <MessageActions
             text={messageText}
@@ -2741,16 +2735,8 @@ export const MessageBubble = memo(function MessageBubble({
           />
         </div>
       ) : (
-        <div>
+        <MessagePair role="assistant">
           <div className="codemini-reply-heading flex items-center gap-2 mb-3">
-            {/* <span
-              className={cn(
-                "inline-flex h-5 items-center rounded-md border px-1.5 py-0 text-[10px] font-medium uppercase tracking-[0.04em]",
-                style.badge,
-              )}
-            >
-              {style.label}
-            </span> */}
             {planStep?.title ? (
               <span className="min-w-0 truncate text-[12px] text-(--text-secondary)">
                 {planStep.title}
@@ -2772,27 +2758,16 @@ export const MessageBubble = memo(function MessageBubble({
           <div className="flex flex-col">
             <SkillActivityList badges={skillBadges || []} />
 
-            {hasAnswerFold ? (
-              <>
-                {answerLayout.items.map((item, i) => {
-                  if (item.type === "fold") {
-                    return (
-                      <AnswerProcessFold
-                        key={`fold-${i}`}
-                        groups={item.groups}
-                        durationMs={i === 0 ? preAnswerDuration : 0}
-                      />
-                    );
-                  }
-                  return renderGroupItem(item.group, i, pinnedProcess);
-                })}
-              </>
-            ) : (
-              renderLiveGroups(
-                answerLayout.hasTodo ? answerLayout.items.map(item => item.group) : renderGroups,
-                pinnedProcess,
-              )
-            )}
+            {displayRole === "error" ? (
+              <ErrorState
+                title={t("replyFailed")}
+                className="max-w-none"
+                retryLabel={t("retry")}
+                onRetry={canRetry && onRetry ? () => onRetry(message.id) : undefined}
+              >
+                {replyContent}
+              </ErrorState>
+            ) : replyContent}
 
             {turnActive &&
               renderGroups.length === 0 &&
@@ -2826,7 +2801,7 @@ export const MessageBubble = memo(function MessageBubble({
               sources={showRelatedLinks ? messageEmbeds : undefined}
               hideActions={!showActions}
               retryPrompt={retryPrompt}
-              canRetry={canRetry}
+              canRetry={canRetry && displayRole !== "error"}
               canSaveToScrapbook={canSaveToScrapbook}
               retrievedMemories={message.manualAborted ? [] : retrievedMemories}
               showFork
@@ -2842,7 +2817,7 @@ export const MessageBubble = memo(function MessageBubble({
               className={cn("mt-2 min-h-8", !showActions && !showRelatedLinks && "hidden")}
             />
           </div>
-        </div>
+        </MessagePair>
       )}
     </div>
   );

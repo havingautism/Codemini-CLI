@@ -50,7 +50,7 @@
 }
 
 /* Shared surfaces follow the selected palette, including existing overlays.
-   Radius and hairlines match Beautiful UI: chip 6, control 8, card 10, window 14. */
+   Neutral overlays layer over the current surface in every theme. */
 :root,
 :root[data-theme],
 :root[data-palette],
@@ -62,6 +62,11 @@
   --radius-chip: 6px;
   --radius-control: 8px;
   --radius-card: 10px;
+  --radius-dialog: 16px;
+  --control-fill: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --control-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --control-fill-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --control-selected: color-mix(in srgb, var(--foreground) 12%, transparent);
   --radius-window: 14px;
   --workspace-panel-radius: var(--radius-window);
   --line: color-mix(in srgb, var(--text-primary) 10%, transparent);
@@ -78,6 +83,7 @@
   --shadow-hairline: 0 0 0 1px var(--line);
   --shadow-card: 0 0 0 1px var(--line), 0 1px 2px color-mix(in srgb, black 6%, transparent);
   --shadow-overlay: 0 0 0 1px var(--line), 0 8px 28px color-mix(in srgb, black 12%, transparent);
+  --tooltip-arrow-stroke: var(--line);
 }
 
 :root[data-theme="dark"],
@@ -86,6 +92,7 @@
   --line-strong: color-mix(in srgb, var(--text-primary) 20%, transparent);
   --shadow-card: 0 0 0 1px color-mix(in srgb, white 11%, transparent), 0 1px 2px color-mix(in srgb, black 20%, transparent), 0 2px 6px color-mix(in srgb, black 20%, transparent);
   --shadow-overlay: 0 0 0 1px color-mix(in srgb, white 14%, transparent), 0 8px 28px color-mix(in srgb, black 34%, transparent);
+  --tooltip-arrow-stroke: color-mix(in srgb, white 14%, transparent);
 }
 
 :root {
@@ -249,7 +256,7 @@ textarea, input {
     opacity 150ms ease;
 }
 
-.codemini-sidebar [data-menu-row] {
+.codemini-sidebar [data-menu-row]:not([data-slot="thread-row"]) {
   position: relative;
   border-radius: var(--sidebar-row-radius);
 }
@@ -321,8 +328,7 @@ textarea, input {
   transition: opacity 140ms ease;
 }
 
-.codemini-sidebar-search-trigger,
-.codemini-sidebar-search-close {
+.codemini-sidebar-search-trigger {
   display: grid;
   width: var(--sidebar-search-size);
   height: var(--sidebar-search-size);
@@ -331,60 +337,9 @@ textarea, input {
   border-radius: var(--sidebar-row-radius);
 }
 
-.codemini-sidebar-search-trigger:hover,
-.codemini-sidebar-search-close:hover {
+.codemini-sidebar-search-trigger:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
-}
-
-.codemini-sidebar-search-field {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
-  display: flex;
-  width: var(--sidebar-search-size);
-  height: var(--sidebar-search-size);
-  align-items: center;
-  gap: 7px;
-  overflow: hidden;
-  padding-inline-start: 8px;
-  border-radius: var(--sidebar-row-radius);
-  background: var(--bg-hover);
-  opacity: 0;
-  transition: width 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease;
-}
-
-.codemini-sidebar-search[data-open="true"] .codemini-sidebar-search-field {
-  width: 100%;
-  opacity: 1;
-}
-
-.codemini-sidebar-search[data-open="true"] :is(.codemini-sidebar-search-label, .codemini-sidebar-search-trigger) {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.codemini-sidebar-search-field input {
-  min-width: 0;
-  flex: 1;
-  appearance: none;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 13px;
-  outline: none;
-  box-shadow: none;
-}
-
-:root[data-theme] .codemini-sidebar .codemini-sidebar-search-field input[type="search"]:focus {
-  background: transparent;
-  box-shadow: none;
-}
-
-.codemini-sidebar-search-field input::-webkit-search-cancel-button {
-  display: none;
 }
 
 @media (pointer: coarse) {
@@ -392,8 +347,7 @@ textarea, input {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .codemini-sidebar-search-label,
-  .codemini-sidebar-search-field { transition: none; }
+  .codemini-sidebar-search-label { transition: none; }
 }
 
 /* Code Block: keep Streamdown's renderer and controls inside an editor frame. */
@@ -736,6 +690,17 @@ textarea, input {
   backdrop-filter: blur(6px);
 }
 
+:is(.aui-modal-content, [data-slot="popover-content"], [data-slot="select-content"],
+    [data-slot="tabs-list"], .codemini-workspace-panel) {
+  --bg-hover: var(--control-hover);
+  --bg-active: var(--control-selected);
+  --selected-bg: var(--control-selected);
+  --radius-md: var(--radius-chip);
+  --radius-lg: var(--radius-control);
+  --radius-xl: 12px;
+  --radius-2xl: var(--radius-dialog);
+}
+
 [data-slot="popover-content"],
 [data-slot="select-content"],
 [data-slot="tooltip-content"] {
@@ -747,11 +712,30 @@ textarea, input {
 
 [data-slot="popover-content"],
 [data-slot="select-content"] {
-  border-radius: var(--radius-card);
+  border-radius: 12px;
 }
 
 [data-slot="tooltip-content"] {
   border-radius: var(--radius-control);
+}
+
+.codemini-tooltip-arrow {
+  display: block;
+  overflow: visible;
+  fill: var(--bg-primary);
+}
+
+.codemini-tooltip-arrow polygon {
+  fill: var(--bg-primary);
+}
+
+.codemini-tooltip-arrow polyline {
+  fill: none;
+  stroke: var(--tooltip-arrow-stroke);
+  stroke-width: 1px;
+  stroke-linejoin: miter;
+  stroke-linecap: butt;
+  vector-effect: non-scaling-stroke;
 }
 
 [data-slot="sheet-content"] {
@@ -768,7 +752,7 @@ textarea, input {
 }
 
 [data-slot="dialog-close"] {
-  border-radius: var(--radius-control);
+  border-radius: 999px;
   box-shadow: none;
 }
 
@@ -795,16 +779,95 @@ textarea, input {
   border-color: var(--line);
 }
 
-[data-slot="button"]:where(:not(.rounded-full)),
+[data-slot="button"]:where(:not(.rounded-full, [data-size^="icon"])),
 [data-slot="input"],
 [data-slot="textarea"],
 [data-slot="select-trigger"],
-[data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-trigger"] {
+[data-slot="toggle-group-item"]:not(.rounded-full),
+[data-slot="select-item"],
+[data-slot="tabs-trigger"] {
   border-radius: var(--radius-control);
 }
 
-[data-slot="tabs-list"][data-variant="default"] {
-  border-radius: var(--radius-card);
+/* Single-choice controls use a pill track. Navigation keeps flat rows. */
+:is([data-slot="tabs-list"][data-variant="default"], .settings-segmented) {
+  --spacing: 4px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--control-fill);
+}
+[data-slot="tabs-list"][data-variant="default"] [data-slot="tabs-trigger"],
+.settings-segmented-item {
+  min-height: 32px;
+  border-radius: 999px;
+}
+[data-slot="tabs-list"][data-variant="default"] [data-state="active"],
+.settings-segmented-item[data-state="on"] {
+  color: var(--foreground);
+  background: var(--background);
+}
+[data-slot="tabs-trigger"][data-state="inactive"]:enabled:hover,
+.settings-segmented-item[data-state="off"]:enabled:hover,
+.codemini-settings .settings-sections button[aria-pressed="false"]:enabled:hover,
+.codemini-settings .settings-search-trigger:is(:enabled:hover, [data-state="open"]),
+[data-slot="dialog-close"]:enabled:hover,
+[data-slot="select-item"][data-highlighted]:not([data-state="checked"], [data-disabled]) {
+  background: var(--control-hover);
+  color: var(--foreground);
+}
+:is(.settings-segmented-item, .settings-sections button, .resource-link, .settings-search-trigger, [data-slot="dialog-close"]) {
+  transition: color 150ms, background-color 150ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.settings-segmented-item, .settings-sections button, .resource-link, .settings-search-trigger, [data-slot="dialog-close"], [data-slot="tabs-trigger"]) {
+    transition: none;
+  }
+}
+
+.aui-modal-content[data-slot="dialog-content"]:not(.rounded-none) {
+  border-radius: var(--radius-dialog);
+}
+
+.library-toolbar {
+  --spacing: 4px;
+}
+
+.library-toolbar [data-slot="select-trigger"] {
+  height: 36px;
+  border-radius: 999px;
+}
+
+.aui-modal-content.library-dialog {
+  --library-inset: clamp(14px, 4vw, 20px);
+  gap: 0;
+}
+
+.library-dialog > [data-slot="dialog-header"],
+.library-dialog [data-slot="dialog-footer"] {
+  flex-shrink: 0;
+  padding: 12px var(--library-inset);
+  background: transparent;
+  border-color: var(--line);
+}
+
+.library-dialog > [data-slot="dialog-header"] {
+  min-height: 56px;
+  border-bottom-width: 1px;
+}
+
+.library-dialog-body {
+  padding: 16px var(--library-inset);
+  overscroll-behavior: contain;
+}
+
+.aui-modal-content [data-slot="dialog-footer"] {
+  gap: 8px;
+}
+
+.aui-modal-header .aui-modal-close {
+  width: 32px;
+  height: 32px;
 }
 
 .aui-modal-content [data-slot="dialog-footer"] [data-slot="button"]:is([data-size="default"], [data-size="sm"]) {
@@ -819,8 +882,8 @@ textarea, input {
   box-shadow: none;
 }
 
-.aui-modal-content [data-slot="dialog-footer"] [data-variant="ghost"]:hover {
-  background: var(--bg-secondary);
+.aui-modal-content [data-slot="dialog-footer"] [data-variant="ghost"]:enabled:hover {
+  background: var(--control-hover);
 }
 
 .codemini-approval-card [data-slot="dialog-title"] {
@@ -914,10 +977,10 @@ textarea, input {
 :root[data-theme] .codemini-home-empty-title {
   margin: 0;
   font-family: var(--font-chat);
-  font-size: 2rem;
-  font-weight: 650;
-  line-height: 1.25;
-  letter-spacing: -0.035em;
+  font-size: clamp(22px, 2vw, 26px);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -1012,12 +1075,6 @@ textarea, input {
   line-height: inherit;
   white-space: break-spaces;
   overflow-wrap: anywhere;
-}
-
-:root[data-theme] .codemini-user-bubble {
-  padding: 12px 16px;
-  border: 0;
-  border-radius: 18px;
 }
 
 :root[data-theme] .codemini-conversation-message:not([data-message-role="error"]) .codemini-reply-heading > span:first-child {
@@ -1140,7 +1197,7 @@ textarea, input {
 }
 
 :root[data-theme] .settings-nav-trigger[data-state="active"] {
-  background: var(--selected-bg);
+  background: var(--control-selected);
   color: var(--text-primary);
 }
 
@@ -1208,14 +1265,9 @@ textarea, input {
 }
 
 .codemini-settings .settings-search-trigger {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-control);
-}
-
-.codemini-settings .settings-search-trigger:is(:hover, [data-state="open"]) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
 }
 
 .codemini-settings .settings-nav-trigger { gap: 9px; }
@@ -1395,11 +1447,15 @@ textarea, input {
   overflow: auto;
 }
 /* The standalone elements use 16px rem sizing. Keep the rest of the app at 14px. */
-:is(.aui-options, [data-slot="approval-card"], [data-slot="elicitation-form"], [data-slot="option-list"],
+:is([data-slot="code-diff"], [data-slot="composer-context"], [data-slot="sources"], [data-slot="agent-status"], [data-slot="message-pair"], [data-slot="thread-row"], [data-slot="thread-search"],
+    [data-slot="artifact-card"], [data-slot="agent-plan"], [data-slot="error-state"],
+    [data-slot="message-actions"], [data-slot="memory-chips"], [data-slot="thinking-indicator"],
+    .aui-options, [data-slot="approval-card"], [data-slot="elicitation-form"], [data-slot="option-list"],
     [data-slot="file-tree"], [data-slot="message-queue"], [data-slot="composer"], [data-slot="tool-call"], [data-slot="tool-group"], [data-slot="reasoning-root"]) {
   --spacing: 4px;
   --text-xs: 12px;
   --text-sm: 14px;
+  --radius-md: 6px;
   --radius-lg: 8px;
   --radius-xl: 12px;
   --radius-2xl: 16px;
@@ -1409,6 +1465,27 @@ textarea, input {
   margin: 4px 0;
   padding: 0;
   border: 0;
+}
+
+.codemini-approval-request {
+  width: min(560px, 100%);
+  height: min(344px, 48dvh);
+  padding: 16px;
+  gap: 12px;
+}
+
+.codemini-approval-request [data-slot="approval-body"] {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.codemini-approval-request [data-slot="approval-body"] :is(dd, [data-slot="code-diff"], [data-slot="approval-command"]) {
+  border-radius: 12px;
+}
+
+.codemini-approval-request [data-slot="approval-actions"] {
+  border-top: 1px solid var(--border-default);
+  padding-top: 10px;
 }
 
 .codemini-approval-request [data-slot="approval-actions"] button:disabled {
@@ -1425,17 +1502,17 @@ textarea, input {
 .codemini-composer:has(> .codemini-composer-approval) .codemini-action-dock-panel {
   max-height: min(14rem, 24dvh);
 }
-@media (max-height: 650px) {
-  .codemini-composer-approval > .codemini-approval-request {
-    max-height: min(44dvh, 22rem);
-    overflow-y: auto;
+@media (max-width: 480px), (max-height: 650px) {
+  .codemini-approval-request {
+    padding: 12px;
+    gap: 8px;
   }
-
-  .codemini-approval-request > .overflow-y-auto {
-    flex-shrink: 0;
-    overflow: visible;
+  .codemini-approval-request [data-slot="approval-actions"] {
+    padding-top: 8px;
+    gap: 4px;
   }
 }
+
 .codemini-action-dock-panel[data-dock-panel="tasks"]:not([hidden]) {
   border: 1px solid var(--border-default);
   border-radius: 12px;
@@ -1461,7 +1538,7 @@ textarea, input {
 
 [data-slot="tool-group"] .aui-step-icon { display: inline-flex; }
 [data-slot="tool-group"] .aui-step-chevron { display: none; }
-[data-slot="tool-group"] .process-timeline > .codemini-disclosure { margin-block: 2px; }
+[data-slot="tool-group"] .process-timeline > .codemini-disclosure { margin-block: 0; }
 [data-slot="tool-group"] .process-file-directory { display: none; }
 
 .codemini-composer:has(.codemini-composer-approval) [data-slot="message-queue"] {

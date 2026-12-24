@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Brain } from "@/lib/icons";
 import { cn } from "@/lib/utils";
+import { composerPill } from "@/components/assistant-ui/elements/surfaces";
 import { Switch } from "@/components/ui/switch";
 import {
   Popover,
@@ -26,9 +27,6 @@ import {
 } from "@/lib/reasoning-controls.js";
 import * as api from "@/hooks/use-api";
 import { useAppActions } from "@/context/app-context.jsx";
-
-const INPUT_PILL_CLASS =
-  "codemini-input-pill border-0 bg-transparent text-(--text-secondary) h-7 rounded-md inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer text-[11px] sm:text-[12px] whitespace-nowrap transition-colors hover:bg-transparent hover:text-(--text-primary) data-[state=open]:bg-transparent data-[state=open]:text-(--text-primary)";
 
 export function ReasoningEffortStepper({
   value,
@@ -482,8 +480,7 @@ export function ReasoningQuickControl({
         <button
           type="button"
           className={cn(
-            INPUT_PILL_CLASS,
-            "px-2.5",
+            composerPill,
             disabled && "opacity-50 pointer-events-none",
           )}
           disabled={disabled}

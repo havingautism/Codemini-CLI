@@ -1,14 +1,9 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { PatchDiff } from "@pierre/diffs/react";
+import { DiffPreview } from "./DiffPreview.jsx";
 import { fetchGitDiff } from "@/hooks/use-api";
 import { FileTypeIcon } from "@/components/FileTypeIcon.jsx";
 import { cn } from "@/lib/utils";
 import { t } from "../../i18n/index.js";
-import {
-  fileChangeDiffOptions,
-  prepareFileChangeDiff,
-} from "@/lib/file-change-preview.js";
-import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 
 const statusColors = {
   M: "text-(--accent-orange)",
@@ -42,7 +37,6 @@ export function GitChangesPanel({
     if (onSelectedFileChange) onSelectedFileChange(next);
     else setSelectedFileInternal(next);
   };
-  const themeType = usePatchThemeType();
 
   const getPatchForFile = useCallback(
     (filePath) => {
@@ -111,7 +105,7 @@ export function GitChangesPanel({
   }, [filesWithDiff, loading, selectedFile]);
 
   const patchForFile = useMemo(
-    () => prepareFileChangeDiff(getPatchForFile(selectedFile), { path: selectedFile }),
+    () => getPatchForFile(selectedFile),
     [getPatchForFile, selectedFile],
   );
 
@@ -124,9 +118,9 @@ export function GitChangesPanel({
       {t("gitDiffNoChanges")}
     </div>
   ) : (
-    <div className="flex-1 flex min-h-0 gap-2 border-t border-(--border-default) p-2">
+    <div className="flex-1 flex min-h-0 flex-col sm:flex-row gap-2 border-t border-(--border-default) p-2">
       {/* File list sidebar */}
-      <div className="w-[200px] shrink-0 overflow-y-auto rounded-md border border-(--border-default) bg-(--bg-primary) py-1">
+      <div className="max-h-32 sm:max-h-none sm:w-[200px] shrink-0 overflow-y-auto rounded-md border border-(--border-default) bg-(--bg-primary) py-1">
         {filesWithDiff.map((f) => {
           const displayPath = formatDiffPath(f.path);
           return (
@@ -158,16 +152,9 @@ export function GitChangesPanel({
       </div>
 
       {/* Diff content */}
-      <div className="min-w-0 flex-1 overflow-auto rounded-md border border-(--border-default) bg-(--bg-secondary) text-xs">
-        {patchForFile.patch ? (
-          <PatchDiff
-            className="block min-w-full"
-            patch={patchForFile.patch}
-            options={fileChangeDiffOptions(themeType, {
-              partial: patchForFile.partial,
-              patchLength: patchForFile.patch.length,
-            })}
-          />
+      <div className="min-w-0 flex-1 overflow-auto text-xs">
+        {patchForFile ? (
+          <DiffPreview key={selectedFile} path={selectedFile} preview={patchForFile} />
         ) : (
           <div className="flex items-center justify-center h-full text-(--text-muted) text-[12px]">
             {t("gitDiffNoDiffAvailable")}
