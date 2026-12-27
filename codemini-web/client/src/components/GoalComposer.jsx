@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CaretDown, CircleNotch, Target } from "@/lib/icons";
+import { DisclosureChevron } from "@/components/assistant-ui/elements/tool-group";
 import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
@@ -216,8 +217,9 @@ export function GoalComposer({ disabled, initialObjective, onSubmit }) {
 
 function GoalDisclosure({ label, children }) {
   return (
-    <details className="mt-1 min-w-0 text-xs text-(--text-secondary)">
-      <summary className="w-fit cursor-pointer rounded-sm px-1 py-1 font-medium hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent-blue)">
+    <details className="group/goal-detail mt-1 min-w-0 text-xs text-(--text-secondary)">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-1 font-medium hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--accent-blue) [&::-webkit-details-marker]:hidden">
+        <DisclosureChevron className="group-open/goal-detail:rotate-90" />
         {label}
       </summary>
       <div className="codemini-goal-detail mt-1 min-w-0 rounded-lg border border-(--border-default) bg-(--bg-subtle) px-3 py-2.5">
@@ -234,7 +236,7 @@ function GoalMarkdown({ children }) {
       streaming={false}
       inlineEmbeds={false}
       showImages={false}
-      className="codemini-goal-md"
+      className="codemini-compact-md"
     />
   );
 }
@@ -271,19 +273,24 @@ export function GoalMessageCard({ goalState, turnActive, onControl, children, do
   }
 
   return (
-    <article aria-label={t("goalCardTitle")} className={cn(docked ? "w-full" : "w-[29rem]", "max-w-full rounded-2xl border border-(--border-default) bg-(--bg-primary) px-4 py-3 text-(--text-primary)")}>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h3 className="flex items-center gap-1.5 text-xs font-semibold">
-          <Target size={14} />{t("goalCardTitle")}
-        </h3>
-        <span role="status" className={cn(
-          "text-xs font-medium",
-          status === "active" ? "text-(--accent-blue)" : "text-(--text-secondary)",
-        )}>
-          {t(goalStatusKey(goalState, resuming))}
-        </span>
-      </div>
-      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">{goalState.objective}</p>
+    <article aria-label={t("goalCardTitle")} className={cn(
+      "max-w-full px-4 py-3 text-(--text-primary)",
+      docked ? "w-full" : "w-[29rem] rounded-2xl border border-(--border-default) bg-(--bg-primary)",
+    )}>
+      {!docked && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold">
+            <Target size={14} />{t("goalCardTitle")}
+          </h3>
+          <span role="status" className={cn(
+            "text-xs font-medium",
+            status === "active" ? "text-(--accent-blue)" : "text-(--text-secondary)",
+          )}>
+            {t(goalStatusKey(goalState, resuming))}
+          </span>
+        </div>
+      )}
+      <p className="whitespace-pre-wrap break-words text-sm leading-6">{goalState.objective}</p>
       {children && <div className="mt-2 flex flex-col gap-2">{children}</div>}
       {(goalState.criteria || goalState.constraints || goalState.progressMarkdown) && (
         <div className="mt-2 min-w-0">

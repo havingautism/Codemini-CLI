@@ -9,6 +9,12 @@
   border-radius: 5px;
 }
 
+[data-slot="sources"] .codemini-source-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
 .codemini-source-avatar img {
   position: absolute;
   inset: 0;

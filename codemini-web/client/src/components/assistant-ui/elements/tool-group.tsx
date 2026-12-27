@@ -3,6 +3,20 @@
 import type { ComponentProps, ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+export function DisclosureChevron({ open, className }: { open?: boolean; className?: string }) {
+  return (
+    <ChevronRightIcon
+      aria-hidden="true"
+      className={cn(
+        "text-muted-foreground size-[12px] shrink-0 transition-transform duration-200 motion-reduce:transition-none",
+        open && "rotate-90",
+        className,
+      )}
+    />
+  );
+}
+
 export function ToolGroup({
   label,
   children,
@@ -25,12 +39,7 @@ export function ToolGroup({
   );
   const header = (
     <>
-      <ChevronRightIcon
-        className={cn(
-          "text-muted-foreground size-3 shrink-0 transition-transform duration-200 motion-reduce:transition-none",
-          open && "rotate-90",
-        )}
-      />
+      <DisclosureChevron open={open} />
       <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
     </>
   );

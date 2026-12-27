@@ -166,7 +166,7 @@ export function SettingsModelProfiles({ value, onChange, disabled, dirty, onTest
   const profileId = (field) => `settings-profile-${field}`;
   const optionalNumber = (key, label, multiplier = 1) => (
     <SettingsField key={key} id={profileId(key)} label={t(label)}>
-      <Input id={profileId(key)} type="number" min="1" step="1" disabled={disabled}
+      <Input id={profileId(key)} type="number" min={key === "max_retries" ? 0 : 1} max={key === "max_retries" ? 10 : undefined} step="1" disabled={disabled}
         value={profile[key] == null || profile[key] === "" ? "" : Number(profile[key]) / multiplier}
         placeholder={t("profileUseDefault")}
         onChange={(event) => editProfile({ [key]: event.target.value === "" ? null : Number(event.target.value) * multiplier })} />

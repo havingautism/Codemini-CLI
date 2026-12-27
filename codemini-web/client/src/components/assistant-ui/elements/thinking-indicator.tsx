@@ -2,7 +2,7 @@
 
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
-import { mono, ShimmerLabel } from "./surfaces";
+import { mono } from "./surfaces";
 
 export function ThinkingIndicator({
   label,
@@ -17,21 +17,17 @@ export function ThinkingIndicator({
     <div
       data-slot="thinking-indicator"
       className={cn(
-        "text-muted-foreground flex items-center gap-2.5 text-sm",
+        "text-muted-foreground flex items-center gap-2.5 text-[13.5px]",
         className,
       )}
       {...props}
     >
-      <span
-        aria-hidden
-        className="size-1.5 shrink-0 animate-pulse rounded-full bg-blue-500 motion-reduce:animate-none dark:bg-blue-400"
-      />
-      <ShimmerLabel
-        key={label}
-        className="fade-in slide-in-from-bottom-1 animate-in relative inline-block min-w-0 truncate leading-tight duration-300"
-      >
-        {label}
-      </ShimmerLabel>
+      <span aria-hidden className="inline-flex shrink-0 motion-safe:[&>span]:animate-[linear-dot-pulse_1.35s_ease-in-out_infinite]">
+        <span>.</span>
+        <span style={{ animationDelay: "180ms" }}>.</span>
+        <span style={{ animationDelay: "360ms" }}>.</span>
+      </span>
+      <span className="min-w-0 truncate text-[13.5px] leading-tight">{label.replace(/(?:…+|\.{3,})\s*$/, "")}</span>
       {elapsed !== undefined && (
         <span
           className={cn(mono, "text-muted-foreground shrink-0 tabular-nums")}

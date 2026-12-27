@@ -75,7 +75,7 @@ test('waiting-response uses the shared response loader and disappears once Gener
   const start = source.indexOf('transientKey === "waiting-response"');
   assert.ok(start >= 0, 'waiting-response branch must exist');
   const slice = source.slice(start, start + 800);
-  assert.match(slice, /<ResponseLoader/);
+  assert.match(slice, /<ReplyHeading ts=\{ts\} \/>\s*<ResponseLoader/);
   assert.doesNotMatch(
     slice,
     /ROLE_STYLES\.general/,

@@ -1,7 +1,7 @@
 import { AgentPlan } from "@/components/assistant-ui/elements/agent-plan";
 import { memo, useState } from "react";
 import { CaretDown, ListBullets } from "@/lib/icons";
-import { DisclosureRowButton } from "@/components/DisclosureLeading.jsx";
+import { ToolGroup } from "@/components/assistant-ui/elements/tool-group";
 import { useVerticalScrollEdges } from "@/hooks/use-horizontal-scroll-edges.js";
 import { cn } from "@/lib/utils";
 import { t } from "../../i18n/index.js";
@@ -50,13 +50,14 @@ function todoItemsEqual(left = [], right = []) {
   return true;
 }
 
-export function TodoList({ todos, active = true }) {
+export function TodoList({ todos, active = true, showProgress = true }) {
   if (!todos?.length) return null;
 
   return (
     <AgentPlan
       className="max-w-none py-1"
       title={t("tasksTitle")}
+      showProgress={showProgress}
       steps={todos.map(todo => {
         const status = !active && todo.status === "in_progress" ? "pending" : todo.status;
         return {
@@ -86,12 +87,9 @@ export const TodoCard = memo(function TodoCard({
   );
   const scrollEdges = useVerticalScrollEdges(open && todos.length > 0);
   const summary = formatTodoStatusSummary(displayTodos);
-  const toggleOpen = () => {
-    setOpen((value) => {
-      const next = !value;
-      if (persistKey) todoOpenByKey.set(persistKey, next);
-      return next;
-    });
+  const setExpanded = (next) => {
+    if (persistKey) todoOpenByKey.set(persistKey, next);
+    setOpen(next);
   };
 
   if (isDock) {
@@ -103,7 +101,7 @@ export const TodoCard = memo(function TodoCard({
         <button
           type="button"
           className="msg-process-row flex min-h-11 w-full min-w-0 cursor-pointer select-none items-center gap-2.5 px-3 py-2.5 text-left text-[13px] transition-colors duration-150 hover:bg-[var(--bg-hover)] focus-visible:relative focus-visible:z-10"
-          onClick={toggleOpen}
+          onClick={() => setExpanded(!open)}
           aria-expanded={open}
         >
           <ListBullets size={14} className="shrink-0 text-(--text-secondary)" aria-hidden="true" />
@@ -127,7 +125,7 @@ export const TodoCard = memo(function TodoCard({
         {open ? (
           todos.length > 0 ? (
             <div {...scrollEdges} className="codemini-fold-body codemini-tasks-list max-h-[min(14rem,35dvh)] overflow-y-auto px-3 py-2">
-              <TodoList todos={displayTodos} />
+              <TodoList todos={displayTodos} showProgress={false} />
             </div>
           ) : (
             <div className="px-3 pt-2 pb-3 text-[13px] text-(--text-muted)">
@@ -140,40 +138,20 @@ export const TodoCard = memo(function TodoCard({
   }
 
   return (
-    <section
-      className="codemini-disclosure msg-process-meta relative w-full"
-      aria-label={t("tasksTitle")}
+    <ToolGroup
+      className="codemini-answer-fold codemini-disclosure max-w-none"
+      label={[t("tasksTitle"), summary].filter(Boolean).join(" · ")}
+      open={open}
+      onOpenChange={setExpanded}
     >
-      <DisclosureRowButton
-        open={open}
-        onClick={toggleOpen}
-        className="codemini-process-trigger"
-        icon={<ListBullets size={14} aria-hidden="true" />}
-      >
-        <span className="shrink-0">{t("tasksTitle")}</span>
-        {summary ? (
-          <>
-            <span className="codemini-disclosure-sep" aria-hidden="true" />
-            <span className="msg-process-meta__detail min-w-0 truncate tabular-nums">
-              {summary}
-            </span>
-          </>
-        ) : null}
-      </DisclosureRowButton>
-      {open ? (
-        todos.length > 0 ? (
-          <div className="codemini-disclosure-tree">
-            <div {...scrollEdges} className="codemini-tasks-list max-h-[min(20rem,55dvh)] overflow-y-auto">
-              <TodoList todos={displayTodos} />
-            </div>
-          </div>
-        ) : (
-          <div className="codemini-disclosure-body text-[13px] text-(--text-muted)">
-            {t("todosEmpty")}
-          </div>
-        )
-      ) : null}
-    </section>
+      {todos.length > 0 ? (
+        <div {...scrollEdges} className="codemini-tasks-list max-h-[min(20rem,55dvh)] overflow-y-auto">
+          <TodoList todos={displayTodos} showProgress={false} />
+        </div>
+      ) : (
+        <div className="text-[13px] text-(--text-muted)">{t("todosEmpty")}</div>
+      )}
+    </ToolGroup>
   );
 }, (prev, next) =>
   prev.persistKey === next.persistKey &&

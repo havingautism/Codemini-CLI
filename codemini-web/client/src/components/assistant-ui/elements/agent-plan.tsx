@@ -15,11 +15,13 @@ export type AgentPlanStep = {
 export function AgentPlan({
   steps,
   title = "Plan",
+  showProgress = true,
   className,
   ...props
 }: Omit<ComponentProps<"div">, "children" | "steps"> & {
   steps: readonly AgentPlanStep[];
   title?: string | undefined;
+  showProgress?: boolean;
 }) {
   const total = steps.length;
   const completed = steps.filter(item => item.status === "completed").length;
@@ -38,7 +40,7 @@ export function AgentPlan({
         aria-valuemax={100}
         aria-valuenow={announced(progress)}
         aria-valuetext={completed + " / " + total}
-        className="bg-foreground/[0.06] inset-ring-border h-[3px] w-full overflow-hidden rounded-full inset-ring forced-colors:outline"
+        className={showProgress ? "bg-foreground/[0.06] inset-ring-border h-[3px] w-full overflow-hidden rounded-full inset-ring forced-colors:outline" : "sr-only"}
       >
         <span
           aria-hidden

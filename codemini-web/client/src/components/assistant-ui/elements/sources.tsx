@@ -12,6 +12,7 @@ import { hostOf, safeHref } from "../utils/href";
 
 export interface Source {
   domain?: string | undefined;
+  icon?: ReactNode;
   title: string;
   url?: string | undefined;
   snippet?: string | undefined;
@@ -32,13 +33,19 @@ export interface SourcesProps {
   className?: string | undefined;
 }
 
-export function SourceGlyph({ domain }: { domain: string }) {
+export function SourceGlyph({ domain, icon, badge = false }: { domain: string; icon?: ReactNode; badge?: boolean }) {
   return (
     <span
       aria-hidden
-      className="bg-foreground/[0.06] text-muted-foreground flex size-4 shrink-0 items-center justify-center rounded text-[9px] font-medium"
+      data-slot={badge ? "sources-badge" : "source-glyph"}
+      className={cn(
+        "text-muted-foreground flex size-4 shrink-0 items-center justify-center font-medium",
+        badge
+          ? "bg-foreground/[0.08] ring-background dark:ring-popover rounded-full text-[8px] ring-1"
+          : "bg-foreground/[0.06] rounded text-[9px]",
+      )}
     >
-      {domain.charAt(0).toUpperCase()}
+      {icon ?? domain.charAt(0).toUpperCase()}
     </span>
   );
 }
@@ -73,9 +80,11 @@ export function Sources({
   locale = "en-US",
   className,
 }: SourcesProps) {
-  const badgeDomains = sources
-    .map(displayDomain)
-    .filter((domain): domain is string => domain !== undefined)
+  const badges = sources
+    .flatMap(source => {
+      const domain = displayDomain(source);
+      return domain ? [{ domain, icon: source.icon }] : [];
+    })
     .slice(0, 3);
 
   return (
@@ -93,16 +102,10 @@ export function Sources({
             "group/trigger text-foreground/60 hover:text-foreground/90 inline-flex w-fit items-center gap-1.5 rounded-full px-3.5 py-2 text-xs outline-none",
           )}
         >
-          {badgeDomains.length > 0 ? (
+          {badges.length > 0 ? (
             <span aria-hidden className="flex -space-x-1">
-              {badgeDomains.map((domain, index) => (
-                <span
-                  key={`${domain}-${index}`}
-                  data-slot="sources-badge"
-                  className="bg-foreground/[0.08] text-muted-foreground ring-background dark:ring-popover flex size-4 items-center justify-center rounded-full text-[8px] font-medium ring-1"
-                >
-                  {domain.charAt(0).toUpperCase()}
-                </span>
+              {badges.map(({ domain, icon }, index) => (
+                <SourceGlyph key={`${domain}-${index}`} domain={domain} icon={icon} badge />
               ))}
             </span>
           ) : null}
@@ -114,7 +117,7 @@ export function Sources({
         <div
           className={
             layout === "list"
-              ? "flex flex-col pt-2.5"
+              ? "mt-2 flex flex-col rounded-2xl border border-(--border-default) bg-(--bg-secondary) p-1.5"
               : "grid grid-cols-2 gap-2 pt-2.5"
           }
         >
@@ -134,11 +137,11 @@ export function Sources({
                     paper,
                     "focus-visible:ring-foreground/20 flex flex-col gap-1.5 rounded-2xl p-3 transition-transform duration-150 outline-none hover:-translate-y-px focus-visible:ring-1 focus-visible:ring-inset motion-reduce:transition-none",
                   );
-            const glyph = domain ? <SourceGlyph domain={domain} /> : null;
+            const glyph = domain ? <SourceGlyph domain={domain} icon={source.icon} /> : null;
             const details = (
               <>
                 {source.snippet ? (
-                  <span className="text-muted-foreground line-clamp-2 text-xs leading-relaxed">
+                  <span className="text-muted-foreground truncate text-xs leading-relaxed">
                     {source.snippet}
                   </span>
                 ) : null}

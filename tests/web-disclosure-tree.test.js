@@ -107,7 +107,9 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
   assert.match(trajectory, /sourceCard\?\.name/);
   assert.match(trajectory, /codemini-inspect-pane/);
 
-  assert.match(todo, /DisclosureRowButton/);
+  assert.match(todo, /<ToolGroup\s+className="codemini-answer-fold codemini-disclosure max-w-none"/);
+  assert.match(todo, /<TodoList todos=\{displayTodos\} showProgress=\{false\}/);
+  assert.doesNotMatch(todo, /codemini-disclosure-tree/);
   assert.match(todo, /variant === "dock"/);
   assert.match(todo, /codemini-message-surface/);
   assert.match(todo, /<AgentPlan/);
@@ -136,7 +138,7 @@ test('conversation folds use a disclosure tree instead of nested surface cards',
   );
   assert.match(
     plan,
-    /function StepAnswer[\s\S]*?<section[^>]*aria-label=\{t\("subagentHandoff"\)\}>[\s\S]*?<StreamdownRenderer text=\{text\} streaming=\{false\} inlineEmbeds=\{false\} \/>[\s\S]*?function StepBody/,
+    /function StepAnswer[\s\S]*?<section[^>]*aria-label=\{t\("subagentHandoff"\)\}>[\s\S]*?<StreamdownRenderer text=\{text\} streaming=\{false\} inlineEmbeds=\{false\} className="codemini-compact-md" \/>[\s\S]*?function StepBody/,
     'handoffs should render as a static title and payload like task details',
   );
   assert.match(

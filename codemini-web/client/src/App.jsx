@@ -24,7 +24,6 @@ import { ComposerActionDock } from "@/components/ComposerActionDock.jsx";
 import { UserInputCard } from "@/components/UserInputDialog.jsx";
 import { InputBar } from "@/components/InputBar.jsx";
 import { createComposerDraftStore } from "@/lib/composer-drafts.js";
-import { CollaborationMap } from "@/components/CollaborationMap.jsx";
 import { StatusBar } from "@/components/StatusBar.jsx";
 import { ReflectApprovalDialog } from "@/components/ReflectApprovalDialog.jsx";
 import { DreamDialog } from "@/components/DreamDialog.jsx";
@@ -920,7 +919,6 @@ function Shell() {
                     Codemini CLI@{state.versionInfo.current}
                   </span>
                 )}
-                <CollaborationMap key={`map:${currentId || "new"}`} messages={state.messages} runtime={rs} />
                 <MemoStatusBar
                   key={`status:${currentId || "new"}`}
                   runtimeState={state.runtimeState}

@@ -110,6 +110,7 @@ export function GitChangesPanel({
           );
         })}
       </div>
+      <div aria-hidden="true" className="-mx-2 shrink-0 border-t border-(--border-default) @min-[640px]:hidden" />
       <div key={selectedFile} className="min-h-0 min-w-0 flex-1 overflow-auto">
         {patchForFile ? (
           <DiffPreview path={selectedFile} preview={patchForFile} fillPanel />

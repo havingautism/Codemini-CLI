@@ -1534,41 +1534,64 @@ button.rail-file-row {
   }
 }
 
-.codemini-action-dock { margin-bottom: 0.5rem; min-width: 0; }
-.codemini-action-dock-tabs {
-  display: grid;
-  grid-template-columns: repeat(var(--visible-actions), minmax(0, 1fr)) 36px;
-  gap: 4px;
-  padding: 3px;
+.codemini-action-dock {
+  margin-bottom: 0.5rem;
+  min-width: 0;
   border: 1px solid var(--border-default);
   border-radius: 12px;
   background: var(--bg-secondary);
+  overflow: hidden;
+}
+.codemini-action-dock-tabs {
+  display: grid;
+  grid-template-columns: repeat(var(--visible-actions), minmax(0, 1fr));
+}
+.codemini-action-dock-tabs:has([aria-expanded="true"])::after {
+  content: "";
+  grid-column: 1 / -1;
+  margin-inline: 1rem;
+  border-bottom: 1px solid var(--border-default);
 }
 .codemini-action-dock-tabs > button {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  padding-inline: 4px;
+  padding-inline: 24px;
   min-width: 0;
-  min-height: 36px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  min-height: 42px;
+  border: 0;
+  border-radius: 0;
+  outline-offset: -3px;
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
   font-size: 13px;
 }
 .codemini-action-dock-tabs > button > svg { flex-shrink: 0; }
-.codemini-action-dock-tabs > button:hover { background: var(--bg-hover); }
-.codemini-action-dock-tabs > button[data-dock-tab][aria-expanded="true"] {
-  background: var(--selected-bg);
+.codemini-action-dock-tabs > button[aria-expanded="true"] {
   color: var(--text-primary);
-  border-color: var(--border-default);
 }
-.codemini-action-dock-tabs > .codemini-action-dock-toggle {
-  border-inline-start-color: var(--border-default);
-  color: var(--text-primary);
+.codemini-action-dock-tabs > button:not(:only-child)[aria-expanded="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 32px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text-secondary);
+}
+.dock-tab-chevron {
+  position: absolute;
+  inset-inline-end: 7px;
+  display: flex;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .codemini-action-dock-tabs > button:not(:hover, :focus-visible) .dock-tab-chevron {
+    opacity: 0;
+  }
 }
 .dock-tab-label { font-weight: 600; white-space: nowrap; }
 .dock-tab-summary {
@@ -1583,7 +1606,6 @@ button.rail-file-row {
   font-variant-numeric: tabular-nums;
 }
 .codemini-action-dock-panel {
-  margin-top: 6px;
   min-width: 0;
   max-height: min(21rem, 37dvh);
   overflow: auto;
@@ -1656,9 +1678,6 @@ button.rail-file-row {
 }
 
 .codemini-action-dock-panel[data-dock-panel="tasks"]:not([hidden]) {
-  border: 1px solid var(--border-default);
-  border-radius: 12px;
-  background: var(--bg-secondary);
   padding: 0.4rem 0.65rem;
 }
 @media (max-width: 420px) {

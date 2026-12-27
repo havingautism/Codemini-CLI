@@ -297,7 +297,9 @@ function ThoughtBlock({ segment, pinnedOpen = false }) {
         aria-label={t("thought")}
         icon={streaming ? <SessionOrb state="thinking" /> : <Brain size={14} />}
         className="max-w-full self-start [&_[data-slot=reasoning-trigger-label]]:min-w-0"
-        label={open ? t("thought") : streaming ? (
+        label={open ? (
+          <span className="text-[13.5px]">{t("thought")}</span>
+        ) : streaming ? (
           <RotatingStatusLabel phrases={thinkingPhrases} active />
         ) : preview ? (
           <span className="msg-process-meta__detail block truncate text-start text-xs font-normal">
@@ -398,7 +400,7 @@ function HandoffBlock({ segment }) {
           <StreamdownRenderer
             text={text}
             streaming={false}
-            className="text-[13px] leading-5 text-(--text-secondary)"
+            className="codemini-compact-md text-(--text-secondary)"
           />
         </div>
       )}
@@ -2302,6 +2304,29 @@ function DelegatedWorkProcess({ segments, running }) {
   return renderLiveGroups(groups, findLatestPinnedProcess(groups));
 }
 
+function ReplyHeading({ ts, planStep }) {
+  return (
+    <div className="codemini-reply-heading flex items-center gap-2 mb-3">
+      {planStep?.title ? (
+        <span className="min-w-0 truncate text-[12px] text-(--text-secondary)">
+          {planStep.title}
+        </span>
+      ) : null}
+      {planStep?.model ? (
+        <span
+          className="shrink-0 font-mono text-[10px] text-(--text-muted)"
+          title={planStep.model}
+        >
+          {planStep.model}
+        </span>
+      ) : null}
+      {ts && (
+        <span className="text-[11px] text-(--text-muted)">{ts}</span>
+      )}
+    </div>
+  );
+}
+
 export const MessageBubble = memo(function MessageBubble({
   message,
   retrievedMemories = [],
@@ -2479,11 +2504,14 @@ export const MessageBubble = memo(function MessageBubble({
 
     if (message.transientKey === "waiting-response") {
       return (
-        <div data-message-id={message.id} className="py-2 group/message">
-          <ResponseLoader
-            className="min-h-5"
-            label={legacyText || t("waitingResponse")}
-          />
+        <div data-message-id={message.id} className="codemini-conversation-message py-2 group/message">
+          <MessagePair role="assistant">
+            <ReplyHeading ts={ts} />
+            <ResponseLoader
+              className="min-h-5"
+              label={legacyText || t("waitingResponse")}
+            />
+          </MessagePair>
         </div>
       );
     }
@@ -2721,24 +2749,7 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
       ) : (
         <MessagePair role="assistant">
-          <div className="codemini-reply-heading flex items-center gap-2 mb-3">
-            {planStep?.title ? (
-              <span className="min-w-0 truncate text-[12px] text-(--text-secondary)">
-                {planStep.title}
-              </span>
-            ) : null}
-            {planStep?.model ? (
-              <span
-                className="shrink-0 font-mono text-[10px] text-(--text-muted)"
-                title={planStep.model}
-              >
-                {planStep.model}
-              </span>
-            ) : null}
-            {ts && (
-              <span className="text-[11px] text-(--text-muted)">{ts}</span>
-            )}
-          </div>
+          <ReplyHeading ts={ts} planStep={planStep} />
 
           <div className="flex flex-col">
             <SkillActivityList badges={skillBadges || []} />
@@ -2759,7 +2770,7 @@ export const MessageBubble = memo(function MessageBubble({
               !messageComplete &&
               !message.manualAborted && (
                 <ResponseLoader
-                  className="msg-body"
+                  className="min-h-5"
                   label={t("waitingResponse")}
                 />
               )}

@@ -53,7 +53,7 @@ test('split Goal prose is rendered once live and in the saved transcript, across
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(init.body);
     if (!body.stream) {
-      const judge = body.messages.some(m => typeof m.content === 'string' && m.content.includes('Independently assess a coding objective'));
+      const judge = body.messages[0].content.startsWith('Independently assess');
       const content = judge ? JSON.stringify({ verdict: judged++ ? 'done' : 'continue', reason: 'Confirm both checks.',
         checks: [{ criterionId: 'c1', evidenceIds: JSON.parse(body.messages.at(-1).content).machineEvidence
           .filter(item => item.tool === 'read' && item.status === 'done').map(item => item.evidenceId) }],

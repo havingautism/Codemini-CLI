@@ -1283,10 +1283,7 @@ body {
 .codemini-disclosure-row:focus-visible .msg-process-meta__detail,
 .codemini-disclosure-row:hover .codemini-disclosure-leading,
 .codemini-disclosure-row:active .codemini-disclosure-leading,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-leading,
-.codemini-disclosure-row:hover .codemini-disclosure-chevron,
-.codemini-disclosure-row:active .codemini-disclosure-chevron,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-chevron {
+.codemini-disclosure-row:focus-visible .codemini-disclosure-leading {
   color: var(--text-process-detail-hover);
 }
 
@@ -1315,44 +1312,6 @@ body {
   width: 16px;
   height: 16px;
   color: var(--text-process-detail);
-}
-
-.codemini-disclosure-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 1;
-  transition: opacity 100ms var(--ease-out, ease);
-}
-
-.codemini-disclosure-chevron {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  opacity: 0;
-  color: var(--text-process-detail);
-  transition:
-    opacity 100ms var(--ease-out, ease),
-    transform 100ms var(--ease-out, ease);
-}
-
-.codemini-disclosure-row:hover .codemini-disclosure-icon,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-icon,
-.codemini-disclosure-row[aria-expanded="true"] .codemini-disclosure-icon,
-.codemini-disclosure-leading[data-open="true"] .codemini-disclosure-icon {
-  opacity: 0;
-}
-
-.codemini-disclosure-row:hover .codemini-disclosure-chevron,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-chevron,
-.codemini-disclosure-row[aria-expanded="true"] .codemini-disclosure-chevron,
-.codemini-disclosure-leading[data-open="true"] .codemini-disclosure-chevron {
-  opacity: 1;
-}
-
-.codemini-disclosure-row[aria-expanded="true"] .codemini-disclosure-chevron,
-.codemini-disclosure-leading[data-open="true"] .codemini-disclosure-chevron {
-  transform: rotate(90deg);
 }
 
 .codemini-disclosure-row .msg-process-meta__detail {
@@ -1413,39 +1372,39 @@ body {
   margin-bottom: 0;
 }
 
-.codemini-chat-session .msg-body.codemini-goal-md {
-  font-size: 12px;
-  line-height: 1.55;
+.msg-body.codemini-compact-md,
+:root[data-theme] .codemini-chat-session .msg-body.codemini-compact-md {
+  font-size: 13px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.codemini-goal-md :is(h1, h2, h3, h4, h5, h6) {
-  margin: 0.75em 0 0.3em;
+.codemini-compact-md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 8px 0 3px;
   font-size: 1em;
   line-height: 1.4;
 }
 
-.codemini-goal-md :is(h1, h2) {
-  font-size: 1.1em;
+.codemini-compact-md :is(h1, h2) {
+  font-size: 14px;
 }
 
-.codemini-goal-md :is(p, ul, ol) {
-  margin-block: 0.3em;
+.codemini-compact-md :is(p, ul, ol) {
+  margin-block: 3px;
 }
 
-.codemini-goal-md p {
+.codemini-compact-md p {
   white-space: pre-line;
 }
 
-.codemini-goal-md li {
-  margin-block: 0.15em;
+.codemini-compact-md :is(ul, ol) {
+  padding-inline-start: 1.4em;
+  list-style-position: outside;
 }
 
-/* A compact task brief, not a second full-size chat message. */
-.codemini-chat-session .codemini-delegation-brief-content .msg-body {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+.codemini-compact-md li {
+  margin-block: 2px;
+  padding: 0;
 }
 
 .codemini-disclosure-tree .codemini-disclosure,
@@ -1623,9 +1582,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .codemini-disclosure-row,
-  .codemini-disclosure-icon,
-  .codemini-disclosure-chevron {
+  .codemini-disclosure-row {
     transition: none;
   }
 }
