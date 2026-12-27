@@ -4,11 +4,34 @@ import assert from 'node:assert/strict';
 import {
   FILE_PATH_ARG_TOOLS,
   getConversationToolOutput,
+  getConversationToolRequest,
   getFileToolMeta,
   getTodoToolItems,
   getToolInspectSections,
   isConversationVisualToolCard,
 } from '../codemini-web/client/src/lib/tool-card-display.js';
+
+test('expanded requests use full arguments even when the header is abbreviated', () => {
+  const command = 'node -e "' + 'x'.repeat(500) + '\nend"';
+  const card = { name: 'powershell', arguments: JSON.stringify({ command }) };
+  assert.equal(getConversationToolRequest(card, 'node ...'), command);
+  const args = { command, timeout: 30, cwd: 'test' };
+  assert.deepEqual(JSON.parse(getConversationToolRequest({ ...card, arguments: args })), args);
+  assert.equal(getConversationToolRequest({ arguments: {} }, 'legacy'), 'legacy');
+});
+
+test('blocked results display identical feedback once without changing the original', () => {
+  for (const key of ['review_feedback', 'user_feedback']) {
+    const result = Object.freeze({ blocked: true, reason: 'denied', [key]: 'denied', guidance: 'stop' });
+    const expected = { blocked: true, [key]: 'denied', guidance: 'stop' };
+    assert.deepEqual(JSON.parse(getConversationToolOutput({ result })), expected);
+    const sections = getToolInspectSections({ result: JSON.stringify(result) });
+    assert.deepEqual(JSON.parse(sections[0].value), expected);
+    assert.equal(result.reason, 'denied');
+  }
+  const result = { cancelled: true, reason: 'denied', user_feedback: 'different' };
+  assert.deepEqual(JSON.parse(getConversationToolOutput({ result })), result);
+});
 
 test('file-path argument tools stay defined for conversation tool rows', () => {
   assert.equal(FILE_PATH_ARG_TOOLS.has('read'), true);

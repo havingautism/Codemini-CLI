@@ -238,7 +238,7 @@ function TrajectoryEventDetail({ event }) {
   const showIo = event.kind === "skill" || event.kind === "hook" || event.kind === "user";
   const meta = inspectMetaLine(event);
   return (
-    <div className="min-h-0 min-w-0 overflow-y-auto pt-2">
+    <div className="library-dialog-body min-h-0 min-w-0 overflow-y-auto">
       {meta ? (
         <div className="mb-2 font-mono text-[11px] leading-5 text-(--text-muted)">
           {meta}
@@ -662,7 +662,7 @@ export function TrajectoryPanel({
           <DialogContent
             closeOnOutsideClick
             className={cn(
-              "flex max-h-[85dvh] min-w-0 flex-col overflow-hidden",
+              "library-dialog flex max-h-[85dvh] min-w-0 flex-col overflow-hidden p-0",
               inspectEvent.kind === "tool" || inspectEvent.kind === "system" ? "sm:max-w-[880px]" : "sm:max-w-[640px]",
             )}
             onCloseAutoFocus={(event) => {
@@ -670,7 +670,7 @@ export function TrajectoryPanel({
               inspectTriggerRef.current?.focus({ preventScroll: true });
             }}
           >
-            <DialogHeader className="pb-3">
+            <DialogHeader>
               <DialogTitle>{kindLabel(inspectEvent)}</DialogTitle>
             </DialogHeader>
             <TrajectoryEventDetail event={inspectEvent} />

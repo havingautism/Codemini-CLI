@@ -1,3 +1,4 @@
+import { ThreadRow } from "@/components/assistant-ui/elements/thread-list";
 import { useState, useEffect, useMemo, useRef } from "react";
 import GlideMenu from "@/components/beautiful-ui/GlideMenu.jsx";
 import { SidebarSessionSearch } from "@/components/SidebarSessionSearch.jsx";
@@ -7,7 +8,6 @@ import {
   Brain,
   CaretDown,
   CaretRight,
-  CheckCircle,
   Compass,
   Clock,
   Alarm,
@@ -160,8 +160,8 @@ function getProjectOpenPath(projectKey, projectSessions = []) {
 
 function SidebarEmptyPlaceholder({ children, className }) {
   return (
-    <Empty className={cn("rounded-md px-2.5 py-3", className)}>
-      <EmptyDescription className="text-[11px]">{children}</EmptyDescription>
+    <Empty className={cn("items-start px-5 py-1.5 text-left", className)}>
+      <EmptyDescription className="text-[12px] text-(--text-muted)">{children}</EmptyDescription>
     </Empty>
   );
 }
@@ -481,7 +481,7 @@ function ProjectSessionRow({
     : "";
 
   return (
-    <div
+    <ThreadRow active={isSelected}
       data-menu-row
       aria-disabled={session.scheduledStatus === "running"}
       title={
@@ -497,36 +497,22 @@ function ProjectSessionRow({
           onSwitchView?.("chat");
         }
       }}
-      className={cn(
-        "group relative flex h-[28px] w-full cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-1.5 text-left text-[12.5px] transition-colors",
-        isSelected
-          ? "bg-(--bg-active) text-(--text-primary)"
-          : "text-(--text-secondary) hover:text-(--text-primary)",
-      )}
     >
-      <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
-        {interactionStatus ? (
-          <SessionInteractionIcon status={interactionStatus} />
-        ) : isRunning ? (
-          <OrcaSpinner size={11} />
-        ) : session.scheduledTask && session.needsAttention ? (
-          <Alarm
-            size={12}
-            className="text-(--accent-orange)"
-            aria-label={t("scheduledTasks")}
-          />
-        ) : (
-          <CheckCircle
-            size={12}
-            className={cn(
-              "transition-opacity",
-              isSelected
-                ? "text-(--accent-green)"
-                : "text-(--accent-green)/75",
-            )}
-          />
-        )}
-      </span>
+      {(interactionStatus || isRunning || (session.scheduledTask && session.needsAttention)) && (
+        <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
+          {interactionStatus ? (
+            <SessionInteractionIcon status={interactionStatus} />
+          ) : isRunning ? (
+            <OrcaSpinner size={11} />
+          ) : session.scheduledTask && session.needsAttention ? (
+            <Alarm
+              size={12}
+              className="text-(--accent-orange)"
+              aria-label={t("scheduledTasks")}
+            />
+          ) : null}
+        </span>
+      )}
       <span className="flex min-w-0 flex-1 items-center gap-1">
         <SessionTitle
           session={session}
@@ -556,7 +542,7 @@ function ProjectSessionRow({
       )}
       <div className="relative flex shrink-0 items-center">
         {compactTime ? (
-          <span className="shrink-0 text-[10.5px] tabular-nums text-(--text-muted) opacity-80 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[data-state=open]]:opacity-0">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-(--text-muted) opacity-80 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[data-state=open]]:opacity-0">
             {compactTime}
           </span>
         ) : null}
@@ -569,7 +555,7 @@ function ProjectSessionRow({
           triggerClassName="absolute right-0 top-1/2 -translate-y-1/2"
         />
       </div>
-    </div>
+    </ThreadRow>
   );
 }
 
@@ -1263,22 +1249,29 @@ export function Sidebar({
               {t("projects")}
             </span>
           </button>
-          <button
-            type="button"
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) cursor-pointer hover:text-(--text-primary)"
-            title={t("openProjectDialog")}
-            aria-label={t("openProjectDialog")}
-            onClick={() => onOpenProjectSelector?.()}
-          >
-            <Plus size={14} strokeWidth={2.1} />
-          </button>
+          {!(projectsSectionOpen && showActiveProjectsEmpty) && (
+            <button
+              type="button"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) cursor-pointer hover:text-(--text-primary)"
+              title={t("openProjectDialog")}
+              aria-label={t("openProjectDialog")}
+              onClick={() => onOpenProjectSelector?.()}
+            >
+              <Plus size={14} strokeWidth={2.1} />
+            </button>
+          )}
         </div>
         {projectsSectionOpen ? (
         <nav className="flex flex-col px-2.5 pb-1 gap-0.5">
           {showActiveProjectsEmpty && (
-            <SidebarEmptyPlaceholder className="mb-1">
-              {t("activeProjectsEmpty")}
-            </SidebarEmptyPlaceholder>
+            <button
+              type="button"
+              onClick={() => onOpenProjectSelector?.()}
+              className="mb-1 flex min-h-8 items-center gap-2 rounded-(--radius-control) px-5 text-[13px] text-(--text-secondary) hover:bg-(--control-hover) hover:text-(--text-primary)"
+            >
+              <Plus size={14} aria-hidden="true" />
+              {t("openProjectDialog")}
+            </button>
           )}
           {visibleProjectGroupEntries.map(([projectKey, projectSessions]) => {
             const isExpanded =
@@ -1774,7 +1767,7 @@ export function Sidebar({
                 currentView,
               );
               return (
-                <div
+                <ThreadRow active={active}
                   key={session.id}
                   data-menu-row
                   aria-disabled={session.scheduledStatus === 'running'}
@@ -1787,12 +1780,6 @@ export function Sidebar({
                       onSwitchView?.("chat");
                     }
                   }}
-                  className={cn(
-                    "group flex h-[34px] w-full cursor-pointer items-center gap-2 rounded-lg border-0 px-2 text-left text-[13px]",
-                    active
-                      ? "bg-(--bg-active) text-(--text-primary)"
-                      : "text-(--text-secondary) hover:text-(--text-primary)",
-                  )}
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     {interactionStatus ? (
@@ -1809,7 +1796,7 @@ export function Sidebar({
                   )}
                   {session.scheduledTask && <span title={t(`scheduledStatus_${session.scheduledStatus}`)}><Alarm size={14} className={cn('shrink-0', session.needsAttention ? 'text-(--accent-orange)' : session.scheduledStatus === 'running' ? 'text-(--accent-blue)' : 'text-(--text-muted)')} aria-label={t('scheduledTasks')} /></span>}
                   {session.updatedAt && !interactionStatus && (
-                    <span className="shrink-0 text-[11px] tabular-nums text-(--text-muted)">
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-(--text-muted)">
                       {formatRelativeTime(session.updatedAt)}
                     </span>
                   )}
@@ -1820,7 +1807,7 @@ export function Sidebar({
                     onRename={onRenameSessionTitle}
                     onDelete={setPendingDelete}
                   />
-                </div>
+                </ThreadRow>
               );
             })}
             {(generalSessionLimit < generalSessions.length || sessionPages[GENERAL_PROJECT_MARKER]?.hasMore) && (
@@ -2036,7 +2023,7 @@ export function Sidebar({
           </DialogHeader>
           <form onSubmit={confirmCreateWorktree} className="flex flex-col gap-4">
             <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1.5">
+              <div className="form-field-stack">
                 <Label htmlFor="codemini-create-worktree-name" className="text-[12.5px]">
                   {t("createWorktreeNameLabel")}
                 </Label>
@@ -2080,7 +2067,7 @@ export function Sidebar({
 
               {worktreeBranchCollision !== "exists" &&
               worktreeBranches.length > 0 ? (
-                <div className="flex flex-col gap-1.5">
+                <div className="form-field-stack">
                   <Label className="text-[12.5px]">
                     {t("createWorktreeBaseBranchLabel")}
                   </Label>

@@ -1,3 +1,4 @@
+import { GenerationLoader } from "@/components/assistant-ui/elements/loading-state";
 import { Suspense, createContext, lazy, memo, use, useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { GitBranch } from "@/lib/icons";
 import { Spinner } from "@/components/ui/spinner";
@@ -104,7 +105,7 @@ function UserMessageNav({ userMessages, activeNavIndex, scrollToMessage }) {
       onBlurCapture={handleBlurCapture}
     >
       {expanded && (
-        <div className="max-h-[60vh] w-48 overflow-hidden rounded-[10px] bg-(--bg-primary) p-1.5 shadow-[var(--shadow-overlay)]">
+        <div className="max-h-[60vh] w-48 overflow-hidden rounded-[10px] bg-(--bg-primary) p-1 shadow-[var(--shadow-overlay)]">
           <div className="flex h-7 items-center gap-2 px-2 text-[10px] text-(--text-muted)">
             <span className="min-w-0 flex-1 truncate font-medium">{t("quickJump")}</span>
             <span className="shrink-0 tabular-nums">{positionLabel}</span>
@@ -125,7 +126,7 @@ function UserMessageNav({ userMessages, activeNavIndex, scrollToMessage }) {
                   onMouseEnter={() => setHoveredIndex(i)}
                   onMouseLeave={() => setHoveredIndex(-1)}
                   className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] leading-4 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50",
+                    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] leading-4 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50",
                     isActive
                       ? "bg-primary/10 text-(--text-primary)"
                       : "text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)",
@@ -468,7 +469,7 @@ const ChatPanelContent = memo(function ChatPanelContent({
     <div className="flex-1 relative overflow-hidden">
       {messagesLoading && !hasConversation && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <Spinner />
+          <ConversationLoader />
         </div>
       )}
       {!messagesLoading && !hasConversation && (
@@ -512,6 +513,16 @@ const ChatPanelContent = memo(function ChatPanelContent({
     </div>
   );
 });
+
+function ConversationLoader() {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = setInterval(() => setTick(value => value + 3), 240);
+    return () => clearInterval(timer);
+  }, []);
+  return <GenerationLoader role="status" label={t("loading")} tick={tick} />;
+}
 
 export function ChatPanel({ messages, busy, ...props }) {
   const [previousRows, setPreviousRows] = useState(messages);

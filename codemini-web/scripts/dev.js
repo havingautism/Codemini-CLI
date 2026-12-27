@@ -165,6 +165,9 @@ startProcess({
     '--port',
     String(webPort),
     '--strictPort',
+    // Windows can report EPERM for an exited PID, so Vite keeps a stale lock.
+    // Each dev API has its own Vite cache and the web port is strictly bound.
+    ...(isWindows ? ['--bypass-lock'] : []),
     ...(process.env.CODEMINI_DEV_OPEN === 'false' ? [] : ['--open', loginUrl]),
   ]
 }, {

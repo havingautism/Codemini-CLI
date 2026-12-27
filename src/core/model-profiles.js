@@ -1,6 +1,7 @@
 import { normalizeReasoningParameter, resolveConfiguredReasoningEffort } from './provider/reasoning-effort.js';
 
 const LEGACY_CONTEXT = Symbol('legacy context limit');
+const LEGACY_LIMITS = Symbol('gateway request defaults');
 const LEGACY = Symbol("legacy model connection");
 const PROTOCOLS = ["openai-compatible", "anthropic"];
 export const MODEL_PROFILE_PURPOSES = ['main', 'subagent', 'background', 'review', 'title', 'compact'];
@@ -188,7 +189,17 @@ export function modelProfileRequestOptions(profile) {
     reasoningEffort: profileRequestEffort(profile),
     ...(profile.reasoning_parameter ? { reasoningParameter: profile.reasoning_parameter } : {}),
     ...(profile.timeout_ms ? { timeoutMs: profile.timeout_ms } : {}),
+    ...(Number.isSafeInteger(profile.max_retries) ? { maxRetries: profile.max_retries } : {}),
     ...(profile.max_output_tokens ? { maxTokens: profile.max_output_tokens } : {}),
+  };
+}
+
+// An unconfigured background profile inherits the gateway defaults, even
+// when the current session has already projected a different main profile.
+export function gatewayRequestDefaults(config) {
+  return config[LEGACY_LIMITS] ?? {
+    timeoutMs: config.gateway?.timeout_ms || 1800000,
+    maxRetries: config.gateway?.max_retries ?? 2,
   };
 }
 
@@ -237,6 +248,7 @@ export function resolveProfileConfig(config, purpose = 'main') {
   return {
     ...config,
     [LEGACY_CONTEXT]: legacyContext,
+    [LEGACY_LIMITS]: gatewayRequestDefaults(config),
     [LEGACY]: config[LEGACY] ?? resolveConnection(config, {}),
     sdk: { ...config.sdk, provider: connection.sdkProvider },
     model: {

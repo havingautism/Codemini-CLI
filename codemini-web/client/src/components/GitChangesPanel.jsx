@@ -1,14 +1,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { PatchDiff } from "@pierre/diffs/react";
+import { DiffPreview } from "./DiffPreview.jsx";
 import { fetchGitDiff } from "@/hooks/use-api";
 import { FileTypeIcon } from "@/components/FileTypeIcon.jsx";
+import { ArrowClockwise } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 import { t } from "../../i18n/index.js";
-import {
-  fileChangeDiffOptions,
-  prepareFileChangeDiff,
-} from "@/lib/file-change-preview.js";
-import { usePatchThemeType } from "@/hooks/use-patch-theme.js";
 
 const statusColors = {
   M: "text-(--accent-orange)",
@@ -16,15 +12,6 @@ const statusColors = {
   D: "text-(--accent-red)",
   "?": "text-(--text-muted)",
 };
-
-function formatDiffPath(filePath) {
-  if (!filePath) return "";
-  const value = filePath.replace(/\\/g, "/").trim();
-  if (!value) return "";
-  const parts = value.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.length <= 2) return value;
-  return `.../${parts.slice(-2).join("/")}`;
-}
 
 export function GitChangesPanel({
   sessionId,
@@ -42,154 +29,118 @@ export function GitChangesPanel({
     if (onSelectedFileChange) onSelectedFileChange(next);
     else setSelectedFileInternal(next);
   };
-  const themeType = usePatchThemeType();
 
-  const getPatchForFile = useCallback(
-    (filePath) => {
-      if (!data?.patch || !filePath) return "";
-      const lines = data.patch.split("\n");
-      const result = [];
-      let inFile = false;
-      for (const line of lines) {
-        if (line.startsWith("diff --git ")) {
-          const match = line.match(/^diff --git a\/(.+) b\/(.+)$/);
-          if (match && (match[1] === filePath || match[2] === filePath)) {
-            inFile = true;
-            result.push(line);
-          } else {
-            inFile = false;
-          }
-        } else if (inFile) {
-          result.push(line);
-        }
-      }
-      return result.join("\n");
-    },
-    [data?.patch],
-  );
-
-  const filesWithDiff = useMemo(() => {
-    if (!Array.isArray(data?.files)) return [];
-    return data.files.filter((file) => getPatchForFile(file.path).trim());
-  }, [data?.files, getPatchForFile]);
-
+  const files = data?.files ?? [];
+  const [failed, setFailed] = useState(false);
+  const request = useRef(0);
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
 
-  useEffect(() => {
-    if (!String(projectCwd || "").trim()) {
-      setData(null);
-      setLoading(false);
-      return undefined;
-    }
-    let active = true;
+  const reload = useCallback(async () => {
+    const id = ++request.current;
+    if (!projectCwd?.trim()) return;
     setLoading(true);
-    fetchGitDiff(sessionIdRef.current)
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .catch(() => {
-        if (active) setData(null);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    setFailed(false);
+    try {
+      const result = await fetchGitDiff(sessionIdRef.current);
+      if (id === request.current) setData(result);
+    } catch {
+      if (id === request.current) setFailed(true);
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
   }, [projectCwd]);
 
   useEffect(() => {
-    if (loading) return;
-    if (!filesWithDiff.length) return;
-    if (
-      !selectedFile ||
-      !filesWithDiff.some((file) => file.path === selectedFile)
-    ) {
-      setSelectedFile(filesWithDiff[0].path);
+    setData(null);
+    setFailed(false);
+    setLoading(false);
+    reload();
+    return () => { request.current++; };
+  }, [reload]);
+
+  useEffect(() => {
+    if (files.length && !files.some(file => file.path === selectedFile)) {
+      setSelectedFile(files[0].path);
     }
-  }, [filesWithDiff, loading, selectedFile]);
+  }, [files, selectedFile]);
 
-  const patchForFile = useMemo(
-    () => prepareFileChangeDiff(getPatchForFile(selectedFile), { path: selectedFile }),
-    [getPatchForFile, selectedFile],
-  );
+  const patchForFile = useMemo(() => {
+    if (!selectedFile || !data?.patch) return "";
+    return data.patch.split(/(?=^diff --git )/m).filter(block => {
+      const match = block.match(/^diff --git a\/(.+) b\/(.+)$/m);
+      return match && (match[2] === selectedFile || match[1] === selectedFile);
+    }).join("");
+  }, [data?.patch, selectedFile]);
 
-  const content = loading ? (
+  const content = loading && !data ? (
     <div className="flex-1 flex items-center justify-center py-12 text-(--text-muted) text-[13px]">
       {t("gitDiffLoading")}
     </div>
-  ) : !filesWithDiff.length ? (
-    <div className="flex-1 flex items-center justify-center py-12 text-(--text-muted) text-[13px]">
-      {t("gitDiffNoChanges")}
+  ) : failed || !files.length ? (
+    <div role="status" className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
+      {t(failed ? "gitDiffLoadFailed" : "gitDiffNoChanges")}
     </div>
   ) : (
-    <div className="flex-1 flex min-h-0 gap-2 border-t border-(--border-default) p-2">
-      {/* File list sidebar */}
-      <div className="w-[200px] shrink-0 overflow-y-auto rounded-md border border-(--border-default) bg-(--bg-primary) py-1">
-        {filesWithDiff.map((f) => {
-          const displayPath = formatDiffPath(f.path);
+    <div className="flex min-h-0 flex-1 flex-col gap-2 px-2 pb-2 @min-[640px]:flex-row">
+      <div className="max-h-[40%] shrink-0 overflow-y-auto @min-[640px]:max-h-none @min-[640px]:w-[34%]">
+        {files.map(file => {
+          const path = file.path.replaceAll("\\", "/");
+          const split = path.lastIndexOf("/");
+          const active = selectedFile === file.path;
           return (
             <button
-              key={f.path}
+              key={file.path}
               type="button"
-              onClick={() => setSelectedFile(f.path)}
+              aria-current={active ? "true" : undefined}
+              onClick={() => setSelectedFile(file.path)}
+              title={file.path}
               className={cn(
-                "flex w-full items-center gap-2 px-2 py-1.5 text-left text-[12px] rounded-md border-0 bg-transparent",
-                selectedFile === f.path
-                  ? "bg-(--bg-hover) text-(--text-primary)"
-                  : "text-(--text-secondary) hover:bg-(--bg-hover)",
+                "rail-file-row flex h-8 w-full items-center gap-2 px-2 text-left text-[13px] transition-colors focus-visible:-outline-offset-2",
+                active ? "bg-(--control-selected) text-foreground" : "text-(--text-secondary) hover:bg-(--bg-hover) hover:text-foreground",
               )}
-              title={f.path}
             >
-              <span
-                className={cn(
-                  "shrink-0 text-[11px] font-mono w-[14px] text-center",
-                  statusColors[f.status] || "",
-                )}
-              >
-                {f.status}
+              <FileTypeIcon path={path} size="sm" />
+              <span className="max-w-[75%] shrink-0 truncate">{path.slice(split + 1)}</span>
+              {split > 0 && <span dir="rtl" className="min-w-0 truncate text-xs text-muted-foreground"><bdi>{path.slice(0, split)}</bdi></span>}
+              <span className={cn("ml-auto w-4 shrink-0 text-center font-mono text-xs", statusColors[file.status])}>
+                {file.status}
               </span>
-              <FileTypeIcon path={f.path} size="sm" />
-              <span className="min-w-0 flex-1 truncate">{displayPath}</span>
             </button>
           );
         })}
       </div>
-
-      {/* Diff content */}
-      <div className="min-w-0 flex-1 overflow-auto rounded-md border border-(--border-default) bg-(--bg-secondary) text-xs">
-        {patchForFile.patch ? (
-          <PatchDiff
-            className="block min-w-full"
-            patch={patchForFile.patch}
-            options={fileChangeDiffOptions(themeType, {
-              partial: patchForFile.partial,
-              patchLength: patchForFile.patch.length,
-            })}
-          />
+      <div aria-hidden="true" className="-mx-2 shrink-0 border-t border-(--border-default) @min-[640px]:hidden" />
+      <div key={selectedFile} className="min-h-0 min-w-0 flex-1 overflow-auto">
+        {patchForFile ? (
+          <DiffPreview path={selectedFile} preview={patchForFile} fillPanel />
         ) : (
-          <div className="flex items-center justify-center h-full text-(--text-muted) text-[12px]">
+          <p className="p-4 text-center text-xs text-muted-foreground">
+            {files.some(file => file.path === selectedFile && file.status === "?") && t("gitDiffUntracked") + " · "}
             {t("gitDiffNoDiffAvailable")}
-          </div>
+          </p>
         )}
       </div>
     </div>
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Panel header */}
+    <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden" aria-busy={loading}>
       {showHeader && (
-        <div className="flex shrink-0 items-center justify-between gap-2 px-2 py-1.5">
-          <span className="text-[12px] font-medium text-(--text-secondary)">
-            {t("gitDiffTitle")}
+        <div className="flex h-11 shrink-0 items-center gap-2 pl-4 pr-2">
+          <span className="mr-auto text-[13px] font-medium">
+            {data && !failed ? t("gitDiffFileCount").replace("{{count}}", files.length) : t("gitDiffTitle")}
           </span>
-          {!String(projectCwd || "").trim() && (
-            <span className="text-[11px] text-(--text-muted)">
-              {t("gitDiffNoChanges")}
+          {data && !failed && files.length > 0 && (
+            <span className="flex gap-1.5 font-mono text-xs tabular-nums">
+              <span className="text-emerald-600 dark:text-emerald-400">+{data.linesAdded}</span>
+              <span className="text-red-600 dark:text-red-400">−{data.linesRemoved}</span>
             </span>
           )}
+          <button type="button" className="rail-tool" onClick={reload} disabled={loading}
+            title={t("refresh")} aria-label={t("refresh")}>
+            <ArrowClockwise size={15} className={loading ? "animate-spin" : ""} />
+          </button>
         </div>
       )}
       {content}

@@ -41,17 +41,17 @@ const FEATURES = [
 export function AboutDialog({ open, onOpenChange, version }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[86vh] overflow-y-auto">
+      <DialogContent className="library-dialog flex max-h-[86dvh] flex-col overflow-hidden p-0 sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle className="sr-only">{t("aboutTitle")}</DialogTitle>
+          <DialogTitle>{t("aboutTitle")}</DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-col gap-5">
+        <div className="library-dialog-body flex min-h-0 flex-col gap-4 overflow-y-auto">
           <div className="flex items-start gap-4">
             <img
               src="/logos/codemini_logo.png"
               alt="Codemini"
-              className="size-20 shrink-0 rounded-[18px] border border-(--border-default) bg-(--bg-secondary) p-1.5"
+              className="size-20 shrink-0 rounded-(--radius-dialog) border border-(--border-default) bg-(--bg-secondary) p-1.5"
             />
             <div className="min-w-0">
               {/* <div className="text-[12px] font-medium uppercase tracking-[0.18em] text-(--text-muted)">
@@ -114,25 +114,25 @@ export function AboutDialog({ open, onOpenChange, version }) {
               {t("basicUsage")}
             </h3>
             <div className="grid gap-2 text-[12px] sm:grid-cols-2">
-              <div className="rounded-md bg-(--bg-secondary) px-3 py-2">
+              <div className="rounded-(--radius-control) bg-(--bg-secondary) px-3 py-2">
                 <span className="font-medium text-(--text-primary)">
                   {t("newChat")}
                 </span>
                 <p className="mt-1 text-(--text-muted)">{t("chatUsage")}</p>
               </div>
-              <div className="rounded-md bg-(--bg-secondary) px-3 py-2">
+              <div className="rounded-(--radius-control) bg-(--bg-secondary) px-3 py-2">
                 <span className="font-medium text-(--text-primary)">
                   {t("skills")}
                 </span>
                 <p className="mt-1 text-(--text-muted)">{t("skillUsage")}</p>
               </div>
-              <div className="rounded-md bg-(--bg-secondary) px-3 py-2">
+              <div className="rounded-(--radius-control) bg-(--bg-secondary) px-3 py-2">
                 <span className="font-medium text-(--text-primary)">
                   {t("souls")}
                 </span>
                 <p className="mt-1 text-(--text-muted)">{t("soulUsage")}</p>
               </div>
-              <div className="rounded-md bg-(--bg-secondary) px-3 py-2">
+              <div className="rounded-(--radius-control) bg-(--bg-secondary) px-3 py-2">
                 <span className="font-medium text-(--text-primary)">
                   {t("workspace")}
                 </span>
@@ -160,7 +160,7 @@ export function AboutDialog({ open, onOpenChange, version }) {
           </div>
         </div>
 
-        <div className="text-center text-[11px] text-(--text-muted) pt-1">
+        <div className="shrink-0 border-t border-(--line) px-(--library-inset) py-3 text-center text-[11px] text-(--text-muted)">
           Codemini CLI{version ? `@${version}` : ""} — {t("aboutFooter")}
         </div>
       </DialogContent>

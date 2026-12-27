@@ -1,5 +1,5 @@
-import { resourceDialogClass } from "./ResourceLibraryDialog.jsx";
-import { MagnifyingGlass, PlugsConnected, SlidersHorizontal, Brain, Globe, Database, Sun } from "@/lib/icons";
+import { resourceDialogClass, SettingsSearchIcon } from "./ResourceLibraryDialog.jsx";
+import { PlugsConnected, SlidersHorizontal, Brain, Globe, Database, Sun } from "@/lib/icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SettingsSecretField } from '@/components/settings/SettingsSecretField.jsx';
 import { hasConfiguredSecret, secretSettingWrite } from '@/lib/secret-settings.js';
@@ -709,7 +709,7 @@ export function ConfigDialog({
             }}>
               <PopoverTrigger asChild>
                 <button type="button" className="settings-search-trigger" aria-label={t("searchSettingFields")} title={t("searchSettingFields")}>
-                  <MagnifyingGlass size={16} />
+                  <SettingsSearchIcon />
                 </button>
               </PopoverTrigger>
               <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] p-2">
@@ -748,7 +748,7 @@ export function ConfigDialog({
           className="codemini-settings-layout resource-body"
         >
           <TabsList
-            variant="line"
+            variant="nav"
             className="settings-nav-tabs resource-nav group-data-[orientation=vertical]/tabs:h-auto shrink-0 items-stretch justify-start bg-transparent"
           >
             {groups.map(tab => {

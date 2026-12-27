@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SettingsSegmentedControl } from "./settings/SettingsSegmentedControl";
 import { fetchTokenActivity } from "../hooks/use-api.js";
 import { buildActivityGrid } from "../lib/token-activity.js";
 import {
@@ -392,32 +393,20 @@ export function TokenActivity() {
     >
       <div className="codemini-token-activity__header">
         <h2>{t("tokenActivityTitle")}</h2>
-        <div
-          className="codemini-token-activity__controls"
-          role="group"
-          aria-label={t("tokenActivityPeriod")}
-        >
-          <button
-            type="button"
-            aria-pressed={!weekly}
-            onClick={() => {
-              setWeekly(false);
-              setSelected(null);
-            }}
-          >
-            {t("tokenActivityDaily")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={weekly}
-            onClick={() => {
-              setWeekly(true);
-              setSelected(null);
-            }}
-          >
-            {t("tokenActivityWeekly")}
-          </button>
-        </div>
+        <SettingsSegmentedControl
+          idPrefix="token-activity-period"
+          className="codemini-token-activity__controls w-fit [&>button]:flex-none [&>button]:px-3"
+          label={t("tokenActivityPeriod")}
+          options={[
+            { value: "daily", label: t("tokenActivityDaily") },
+            { value: "weekly", label: t("tokenActivityWeekly") },
+          ]}
+          value={weekly ? "weekly" : "daily"}
+          onValueChange={(value) => {
+            setWeekly(value === "weekly");
+            setSelected(null);
+          }}
+        />
       </div>
       {!activity ? (
         <p className="codemini-token-activity__status" role="status">

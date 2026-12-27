@@ -232,6 +232,54 @@ test('automatic overflow recovery uses the compact profile and retries the paren
   assert.equal(Object.hasOwn(calls[2], 'enable_thinking'), false);
 });
 
+test('Goal retries work and acceptance independently over HTTP without repeating completed work', async t => {
+  const { config, dir } = await isolated(t);
+  const work = [];
+  const reviews = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    if (body.stream) {
+      work.push(body);
+      if (work.length === 1) return res.writeHead(503).end('temporary');
+      res.setHeader('content-type', 'text/event-stream');
+      return res.end(await stream({ content: 'Bonjour' }).text());
+    }
+    res.setHeader('content-type', 'application/json');
+    if (!body.system?.startsWith('Independently assess')) return res.end(await completion('Title').text());
+    reviews.push(body);
+    if (reviews.length === 1) return; // Let the first request time out.
+    const verdict = { verdict: 'done', delivery: 'text_only', reason: 'Verified',
+      checks: reviews.length === 2 ? [] : [{ criterionId: 'c1', quote: 'Bonjour' }] };
+    res.end(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(verdict) }], stop_reason: 'end_turn' }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  config.gateway.base_url = base + '/v1';
+  config.model_profiles.connections = [{ id: 'other', name: 'Other', protocol: 'anthropic', base_url: base, api_key: 'fixture' }];
+  config.model_profiles.profiles.find(p => p.id === 'code').max_retries = 1;
+  Object.assign(config.model_profiles.profiles.find(p => p.id === 'quick'), {
+    connection_id: 'other', timeout_ms: 1500, max_retries: 2, max_output_tokens: 3072,
+  });
+  await saveConfig(config);
+  const session = await createSession(dir);
+  const runtime = await createChatRuntime({ session, config, workspaceRoot: dir, systemPrompt: 'Fixture' });
+  t.after(() => runtime.dispose());
+  const { goalState } = await runtime.submitMessage({ goalState: {
+    objective: 'Translate hello to French', roundLimit: 1, autoContinue: true,
+  } });
+  assert.equal(goalState.status, 'completed', goalState.reason);
+  assert.equal(goalState.iteration, 1);
+  assert.equal(work.length, 2);
+  assert.deepEqual(work[0], work[1]);
+  assert.equal(reviews.length, 3);
+  assert.ok(reviews.every(r => r.model === 'Qwen3.8-fast' && r.max_tokens === 3072 && !r.tools));
+  assert.deepEqual(reviews[0].messages, reviews[2].messages);
+  assert.match(reviews[2].system, /previous review was incomplete/);
+});
+
 test('two actual gateways isolate credentials across same-model profiles and session overrides', async t => {
   const { config, dir } = await isolated(t);
   const requests = [];

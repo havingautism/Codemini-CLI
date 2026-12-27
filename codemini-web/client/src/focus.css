@@ -7,6 +7,11 @@
   outline-offset: -1px;
 }
 
+/* A dialog title can receive initial focus, but is not an interactive control. */
+[data-slot="dialog-title"][tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 :root[data-theme] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]):focus {
   outline: 1px solid var(--focus-indicator);
   outline-offset: -1px;

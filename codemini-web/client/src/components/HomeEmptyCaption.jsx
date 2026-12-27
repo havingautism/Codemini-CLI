@@ -1,3 +1,4 @@
+import { EmptyStateGreeting } from "@/components/assistant-ui/elements/empty-state";
 import { useEffect, useState } from "react";
 import { tList } from "../../i18n/index.js";
 
@@ -45,8 +46,8 @@ export function HomeEmptyCaption({ promptKey, vars, className }) {
   const text = applyTemplate(list[index % list.length], vars);
 
   return (
-    <h1 className={className} data-visible={visible ? "true" : "false"}>
+    <EmptyStateGreeting className={className} data-visible={visible ? "true" : "false"}>
       {text}
-    </h1>
+    </EmptyStateGreeting>
   );
 }

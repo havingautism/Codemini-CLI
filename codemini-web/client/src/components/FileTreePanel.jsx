@@ -159,16 +159,26 @@ function PathBar({
   onNavigate,
 }) {
   const hasDeeper = segments.length > 0;
+  const trail = useRef(null);
+  useEffect(() => {
+    const nav = trail.current;
+    if (!nav) return;
+    const revealCurrent = () => { nav.scrollLeft = nav.scrollWidth; };
+    const observer = new ResizeObserver(revealCurrent);
+    observer.observe(nav);
+    revealCurrent();
+    return () => observer.disconnect();
+  }, [absoluteTitle]);
 
   return (
     <div
-      className="flex h-10 shrink-0 items-center gap-1 px-3"
+      className="flex h-10 shrink-0 items-center gap-1 px-3 text-[13px]"
       title={absoluteTitle}
     >
       {canGoUp ? (
         <button
           type="button"
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-(--text-secondary) transition-colors hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue)"
+          className="rail-tool"
           aria-label={t("workspaceGoUp")}
           title={t("workspaceGoUp")}
           onClick={onGoUp}
@@ -177,7 +187,8 @@ function PathBar({
         </button>
       ) : null}
       <nav
-        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[12px] text-(--text-muted) [scrollbar-width:none]"
+        ref={trail}
+        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[13px] text-(--text-muted) [scrollbar-width:none]"
         aria-label={t("workspaceBreadcrumb")}
       >
         {hasDeeper ? (
@@ -228,20 +239,18 @@ function NodeRenderer({ node, style, dragHandle, onEnterDirectory, onAddReferenc
   const row = (
       <button
         type="button"
+        title={node.data.path || node.data.name}
         className={
-          "flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left transition-[background-color,color] focus-visible:bg-(--bg-hover) focus-visible:text-(--text-primary) focus-visible:outline-none " +
+          "rail-file-row flex h-8 min-w-0 flex-1 items-center gap-2 pl-1 pr-2 text-left transition-[background-color,color] focus-visible:bg-(--bg-hover) focus-visible:text-(--text-primary) focus-visible:outline-none " +
           (node.isSelected
-            ? "bg-(--selected-bg) text-(--text-primary)"
+            ? "bg-(--control-selected) text-(--text-primary)"
             : "hover:bg-(--bg-hover) hover:text-(--text-primary)")
         }
         onClick={(event) => {
           event.preventDefault();
           if (event.detail > 1) return;
-          if (isDirectory) {
-            node.toggle();
-            return;
-          }
-          node.activate();
+          // The parent react-arborist row already activates files on click.
+          if (isDirectory) node.toggle();
         }}
         onDoubleClick={(event) => {
           event.preventDefault();
@@ -274,8 +283,8 @@ function NodeRenderer({ node, style, dragHandle, onEnterDirectory, onAddReferenc
   return (
     <div
       ref={dragHandle}
-      style={style}
-      className="group flex items-center px-2 text-[13px] text-(--text-secondary)"
+      style={{ ...style, paddingLeft: (style.paddingLeft || 0) + 8 }}
+      className="group flex items-center pr-2 text-[13px] text-(--text-secondary)"
     >
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>{row}</ContextMenu.Trigger>
@@ -617,7 +626,13 @@ export function FileTreePanel({
           <Input
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
-            className="h-8 pl-8 pr-8 text-[12px]"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && searchTerm) {
+                event.stopPropagation();
+                setSearchTerm("");
+              }
+            }}
+            className="h-8 rounded-lg pl-8 pr-8 text-[13px]"
             placeholder={t("workspaceSearchPlaceholder")}
             aria-label={t("workspaceSearchPlaceholder")}
             spellCheck={false}
@@ -635,22 +650,22 @@ export function FileTreePanel({
         </div>
         <button
           type="button"
-          className="inline-flex size-7 items-center justify-center rounded-md text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue)"
+          className="rail-tool"
           onClick={() => treeRef.current?.closeAll?.()}
           title={t("workspaceCollapseAll")}
           aria-label={t("workspaceCollapseAll")}
         >
-          <CaretUp size={13} />
+          <CaretUp size={15} />
         </button>
         <button
           type="button"
-          className="inline-flex size-7 items-center justify-center rounded-md text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--accent-blue) disabled:opacity-50"
+          className="rail-tool"
           onClick={loadBrowse}
           title={t("refresh")}
           aria-label={t("refresh")}
           disabled={loading}
         >
-          {loading ? <LinearRing size="sm" /> : <ArrowClockwise size={13} />}
+          {loading ? <LinearRing size="sm" /> : <ArrowClockwise size={15} />}
         </button>
       </div>
       {error ? (
@@ -721,7 +736,7 @@ export function FileTreePanel({
         ) : null}
       </div>
       {!loading && treeData.length > 0 ? (
-        <div className="flex h-7 shrink-0 items-center px-3 text-[10px] text-(--text-muted)">
+        <div className="flex h-8 shrink-0 items-center px-4 text-[12px] text-(--text-muted)">
           {deferredSearchTerm.trim()
             ? t("workspaceMatchCount").replace("{{count}}", matchedItemCount)
             : t("workspaceLoadedCount").replace("{{count}}", loadedItemCount)}
