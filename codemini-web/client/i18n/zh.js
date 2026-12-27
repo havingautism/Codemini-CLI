@@ -1970,6 +1970,8 @@ export const zh = {
   gitClean: "无变更",
   gitStatusLoadFailed: "无法读取 Git 状态",
 
+  gitDiffFileCount: "{{count}} 个变更文件",
+  gitDiffLoadFailed: "无法加载变更，请刷新重试",
   gitDiffTitle: "Git 差异",
   workspaceRailTitle: "工作区",
   workspaceExpandRail: "展开右侧栏",

@@ -537,6 +537,33 @@ textarea, input {
 }
 
 /* Right-rail tabs scroll sideways only. The bar stays visible while content overflows. */
+button.rail-file-row {
+  min-height: 0;
+  height: 32px;
+  border-radius: var(--radius-control, 8px);
+}
+
+.rail-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  transition: color 150ms, background-color 150ms;
+}
+
+.rail-tool:hover:not(:disabled), .rail-tool:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.rail-tool:disabled {
+  opacity: 0.5;
+}
+
 .codemini-workspace-tabs {
   overflow-x: scroll;
   overflow-y: hidden;

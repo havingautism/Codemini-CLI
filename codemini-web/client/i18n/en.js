@@ -2002,6 +2002,8 @@ export const en = {
   gitClean: "Clean",
   gitStatusLoadFailed: "Unable to load git status",
 
+  gitDiffFileCount: "Changed files ({{count}})",
+  gitDiffLoadFailed: "Could not load changes. Refresh to retry.",
   gitDiffTitle: "Git Diff",
   workspaceRailTitle: "Workspace",
   workspaceExpandRail: "Expand right sidebar",
