@@ -47,10 +47,22 @@ function DialogOverlay({
   );
 }
 
+// Avoid opening the close tooltip when it would be the initial focus target.
+function focusDialogTitle(event) {
+  const header = event.currentTarget.querySelector('[data-slot="dialog-header"]');
+  const firstButton = header?.querySelector("button:enabled");
+  if (!firstButton?.matches('[data-slot="dialog-close"]')) return;
+  const title = header.querySelector('[data-slot="dialog-title"]');
+  if (!title) return;
+  event.preventDefault();
+  title.focus({ preventScroll: true });
+}
+
 function DialogContent({
   className,
   children,
   closeOnOutsideClick = false,
+  onOpenAutoFocus = focusDialogTitle,
   ...props
 }) {
   return (
@@ -59,6 +71,7 @@ function DialogContent({
       <AssistantModalContent
         data-slot="dialog-content"
         aria-describedby={undefined}
+        onOpenAutoFocus={onOpenAutoFocus}
         onInteractOutside={(e) => {
           if (!closeOnOutsideClick) e.preventDefault();
         }}
@@ -122,6 +135,7 @@ function DialogTitle({
   return (
     <AssistantModalTitle
       data-slot="dialog-title"
+      tabIndex={-1}
       className={cn("text-[15px] font-semibold leading-6 text-foreground", className)}
       {...props} />
   );

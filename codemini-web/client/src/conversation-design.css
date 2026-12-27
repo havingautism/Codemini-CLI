@@ -63,6 +63,8 @@
   --radius-control: 8px;
   --radius-card: 10px;
   --radius-dialog: 16px;
+  --dialog-inset: 14px;
+  --dialog-header-height: 54px;
   --control-fill: color-mix(in srgb, var(--foreground) 6%, transparent);
   --control-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
   --control-fill-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
@@ -610,17 +612,7 @@ textarea, input {
 .codemini-code-frame code:has(> span:nth-child(1000)) { --line-number-digits: 4; }
 .codemini-code-frame code:has(> span:nth-child(10000)) { --line-number-digits: 5; }
 
-/* Tool Chips, Task Rows and Thinking share the chat's existing disclosures. */
-.codemini-tool-chip {
-  min-height: 22px;
-  padding-inline: 6px;
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--bg-hover);
-  box-shadow: inset 0 0 0 1px var(--border-default);
-  line-height: 22px;
-}
-
+/* Task rows and thinking share the chat's existing disclosures. */
 .codemini-task-row {
   border-radius: 12px;
   background: var(--bg-secondary);
@@ -826,24 +818,38 @@ textarea, input {
 }
 
 .aui-modal-content[data-slot="dialog-content"]:not(.rounded-none) {
+  background-color: var(--card);
   border-radius: var(--radius-dialog);
 }
 
-.library-toolbar {
-  --spacing: 4px;
-}
-
-.library-toolbar [data-slot="select-trigger"] {
-  height: 36px;
-  border-radius: 999px;
-}
-
-.aui-modal-content.library-dialog {
-  --library-inset: clamp(14px, 4vw, 20px);
+.aui-modal-content:is(.library-dialog, .project-picker) {
+  --library-inset: var(--dialog-inset);
   gap: 0;
 }
 
-.library-dialog > [data-slot="dialog-header"],
+/* Use the settings title row as the baseline, including the close target. */
+.aui-modal-content:not(.resource-library, [data-compact="true"]) > .aui-modal-header {
+  min-height: calc(var(--dialog-header-height) + 1px);
+  padding: 11px var(--dialog-inset);
+  background: transparent;
+  border-color: var(--line);
+}
+
+.aui-modal-content:not(.resource-library, [data-compact="true"]) > .aui-modal-header .aui-modal-close {
+  align-self: flex-start;
+}
+
+.library-dialog > .aui-modal-header {
+  border-bottom-width: 1px;
+}
+
+.library-dialog > .aui-modal-header [data-slot="dialog-title"] {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+
 .library-dialog [data-slot="dialog-footer"] {
   flex-shrink: 0;
   padding: 12px var(--library-inset);
@@ -851,13 +857,122 @@ textarea, input {
   border-color: var(--line);
 }
 
-.library-dialog > [data-slot="dialog-header"] {
-  min-height: 56px;
-  border-bottom-width: 1px;
+.aui-modal-content.create-dialog {
+  display: flex;
+  flex-direction: column;
+  max-width: min(640px, calc(100vw - 24px));
+  max-height: min(760px, calc(100dvh - 24px));
+  /* Focusing a nested select must scroll the body only, never the header. */
+  overflow: clip;
+  --spacing: 4px;
+}
+
+.aui-modal-content.task-editor-dialog {
+  max-height: min(840px, calc(100dvh - 24px));
+}
+
+.aui-modal-content.create-editor {
+  max-width: min(720px, calc(100vw - 24px));
+}
+
+@media (max-width: 639px) {
+  .aui-modal-content:is(.library-dialog, .project-picker) {
+    --library-inset: 16px;
+  }
+
+  .aui-modal-content:not(.resource-library, [data-compact="true"]) > .aui-modal-header {
+    min-height: 57px;
+    padding: 7px 10px 17px 16px;
+  }
+
+  .aui-modal-content.create-dialog {
+    max-width: calc(100vw - 1.5rem);
+  }
+}
+
+.create-dialog .create-primary-input {
+  display: block;
+  width: 100%;
+  min-height: 116px;
+  field-sizing: fixed;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--control-bg);
+  color: var(--foreground);
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.create-dialog .create-primary-input:focus-visible {
+  border-color: var(--control-border-hover);
+  outline: 1px solid var(--control-border-hover);
+}
+
+.create-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  min-height: 32px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.create-disclosure:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--foreground);
+}
+
+.create-disclosure[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+.create-dialog [data-slot="dialog-footer"] {
+  flex-direction: row;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.create-dialog [data-slot="dialog-footer"] [role="status"] {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+/* Stacked fields use a layout gap so inline labels never collapse into controls. */
+.form-field-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 10px;
+}
+
+.form-field-stack > :is(label, [data-slot="field-label"], [data-slot="field-title"]),
+.form-field-stack > span:first-child {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.form-field-group {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.form-field-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--text-muted);
 }
 
 .library-dialog-body {
-  padding: 16px var(--library-inset);
+  padding: var(--library-inset);
   overscroll-behavior: contain;
 }
 
@@ -1536,8 +1651,8 @@ textarea, input {
   }
 }
 
-[data-slot="tool-group"] .aui-step-icon { display: inline-flex; }
-[data-slot="tool-group"] .aui-step-chevron { display: none; }
+:is([data-slot="tool-group"], .codemini-activity-row) .aui-step-icon { display: inline-flex; }
+:is([data-slot="tool-group"], .codemini-activity-row) .aui-step-chevron { display: none; }
 [data-slot="tool-group"] .process-timeline > .codemini-disclosure { margin-block: 0; }
 [data-slot="tool-group"] .process-file-directory { display: none; }
 
@@ -1546,3 +1661,24 @@ textarea, input {
   overflow: auto;
 }
 [data-slot="message-queue"] > ul > li { flex-shrink: 0; }
+
+/* Keep Chinese text readable without changing code or the selected reading font. */
+:lang(zh):is(.aui-modal-content, .library-page, .codemini-workspace-panel) {
+  line-break: strict;
+}
+
+:root[data-theme]:lang(zh) .codemini-home-empty-title,
+:root:lang(zh) .codemini-settings [data-slot="dialog-title"] {
+  letter-spacing: 0;
+}
+
+.aui-modal-content [data-slot="dialog-description"] {
+  font-size: 13px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.aui-modal-content [data-slot="dialog-title"],
+.aui-modal-content [data-slot="dialog-description"] {
+  overflow-wrap: anywhere;
+}

@@ -160,8 +160,8 @@ function getProjectOpenPath(projectKey, projectSessions = []) {
 
 function SidebarEmptyPlaceholder({ children, className }) {
   return (
-    <Empty className={cn("rounded-md px-2.5 py-3", className)}>
-      <EmptyDescription className="text-[11px]">{children}</EmptyDescription>
+    <Empty className={cn("items-start px-5 py-1.5 text-left", className)}>
+      <EmptyDescription className="text-[12px] text-(--text-muted)">{children}</EmptyDescription>
     </Empty>
   );
 }
@@ -1249,22 +1249,29 @@ export function Sidebar({
               {t("projects")}
             </span>
           </button>
-          <button
-            type="button"
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) cursor-pointer hover:text-(--text-primary)"
-            title={t("openProjectDialog")}
-            aria-label={t("openProjectDialog")}
-            onClick={() => onOpenProjectSelector?.()}
-          >
-            <Plus size={14} strokeWidth={2.1} />
-          </button>
+          {!(projectsSectionOpen && showActiveProjectsEmpty) && (
+            <button
+              type="button"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) cursor-pointer hover:text-(--text-primary)"
+              title={t("openProjectDialog")}
+              aria-label={t("openProjectDialog")}
+              onClick={() => onOpenProjectSelector?.()}
+            >
+              <Plus size={14} strokeWidth={2.1} />
+            </button>
+          )}
         </div>
         {projectsSectionOpen ? (
         <nav className="flex flex-col px-2.5 pb-1 gap-0.5">
           {showActiveProjectsEmpty && (
-            <SidebarEmptyPlaceholder className="mb-1">
-              {t("activeProjectsEmpty")}
-            </SidebarEmptyPlaceholder>
+            <button
+              type="button"
+              onClick={() => onOpenProjectSelector?.()}
+              className="mb-1 flex min-h-8 items-center gap-2 rounded-(--radius-control) px-5 text-[13px] text-(--text-secondary) hover:bg-(--control-hover) hover:text-(--text-primary)"
+            >
+              <Plus size={14} aria-hidden="true" />
+              {t("openProjectDialog")}
+            </button>
           )}
           {visibleProjectGroupEntries.map(([projectKey, projectSessions]) => {
             const isExpanded =
@@ -2016,7 +2023,7 @@ export function Sidebar({
           </DialogHeader>
           <form onSubmit={confirmCreateWorktree} className="flex flex-col gap-4">
             <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1.5">
+              <div className="form-field-stack">
                 <Label htmlFor="codemini-create-worktree-name" className="text-[12.5px]">
                   {t("createWorktreeNameLabel")}
                 </Label>
@@ -2060,7 +2067,7 @@ export function Sidebar({
 
               {worktreeBranchCollision !== "exists" &&
               worktreeBranches.length > 0 ? (
-                <div className="flex flex-col gap-1.5">
+                <div className="form-field-stack">
                   <Label className="text-[12.5px]">
                     {t("createWorktreeBaseBranchLabel")}
                   </Label>

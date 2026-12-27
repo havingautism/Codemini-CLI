@@ -296,14 +296,14 @@ function McpToolSyncDialog({ preview, selectedNames, applying, onSelectedNamesCh
 
   return (
     <Dialog open={!!preview} onOpenChange={(open) => !applying && onOpenChange(open)}>
-      <DialogContent className="flex max-h-[82vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
-          <DialogHeader className="border-b border-(--border-default) px-6">
+      <DialogContent className="library-dialog flex max-h-[82dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+        <DialogHeader>
           <DialogTitle>{t('mcpUpdateTools')}</DialogTitle>
           <DialogDescription>
             {t('mcpUpdateToolsHint').replace('{{name}}', preview?.server?.name || '')}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-(--border-default) px-5 py-3 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-(--border-default) px-(--library-inset) py-3">
           <span className="text-[12px] text-(--text-muted)">
             {t('mcpSelectedToolCount').replace('{{selected}}', String(selectedNames.size)).replace('{{count}}', String(tools.length))}
           </span>
@@ -312,7 +312,7 @@ function McpToolSyncDialog({ preview, selectedNames, applying, onSelectedNamesCh
             <Button variant="ghost" size="sm" onClick={() => onSelectedNamesChange(new Set())}>{t('mcpSelectNone')}</Button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+        <div className="library-dialog-body min-h-0 flex-1 overflow-y-auto">
           {tools.length ? (
             <div className="grid gap-2">
               {tools.map((tool) => {
@@ -335,7 +335,7 @@ function McpToolSyncDialog({ preview, selectedNames, applying, onSelectedNamesCh
             </div>
           ) : <Empty className="py-12"><EmptyDescription>{t('mcpNoRemoteTools')}</EmptyDescription></Empty>}
         </div>
-        <DialogFooter className="shrink-0 border-t border-(--border-default) px-5 py-4 sm:px-6">
+        <DialogFooter>
           <Button disabled={applying || selectedNames.size === 0} onClick={onApply}>
             {applying ? t('saving') : t('mcpApplySelectedUpdates')}
           </Button>

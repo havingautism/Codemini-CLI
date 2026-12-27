@@ -1,3 +1,4 @@
+import "./library-page.css";
 import { useState } from "react";
 import { GridFour, ListBullets, MagnifyingGlass, Plus } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
@@ -6,7 +7,7 @@ import { SettingsSegmentedControl } from "./settings/SettingsSegmentedControl";
 
 export function LibraryToolbar({
   filters, activeFilter, onFilter, query, onQueryChange, viewMode, onViewChange,
-  sortMode, onSortChange, onCreate, labels, id,
+  sortMode, onSortChange, onCreate, createDisabled = false, labels, id,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const expanded = searchOpen || !!query;
@@ -20,7 +21,7 @@ export function LibraryToolbar({
         options={filters}
         className="w-fit max-w-full overflow-x-auto [&>button]:flex-none [&>button]:whitespace-nowrap [&>button]:px-3"
       />
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+      <div className="library-actions flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
         <div className={expanded ? "panel-search-field flex h-9 w-full items-center rounded-full bg-(--control-fill) sm:w-56" : "flex"}>
           <Button
             size="icon"
@@ -50,7 +51,7 @@ export function LibraryToolbar({
             />
           )}
         </div>
-        <div className="settings-segmented flex gap-0.5 rounded-full p-0.5">
+        {onViewChange && <div className="settings-segmented flex gap-0.5 rounded-full p-0.5">
           {[["grid", GridFour], ["list", ListBullets]].map(([mode, Icon]) => (
             <button
               key={mode}
@@ -65,17 +66,18 @@ export function LibraryToolbar({
               <Icon size={16} />
             </button>
           ))}
-        </div>
-        <Select value={sortMode} onValueChange={onSortChange}>
+        </div>}
+        {onSortChange && <Select value={sortMode} onValueChange={onSortChange}>
           <SelectTrigger aria-label={labels.sort} className="rounded-full border-0 bg-(--control-fill) px-3 text-[13px] shadow-none hover:bg-(--control-hover) data-[size=default]:h-9">
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="end">
+            {labels.next && <SelectItem value="next">{labels.next}</SelectItem>}
             <SelectItem value="recent">{labels.recent}</SelectItem>
             <SelectItem value="title">{labels.title}</SelectItem>
           </SelectContent>
-        </Select>
-        <Button onClick={onCreate} className="h-9 rounded-full px-3 text-[13px] sm:px-4">
+        </Select>}
+        <Button disabled={createDisabled} onClick={onCreate} className="h-9 rounded-full px-3 text-[13px] sm:px-4">
           <Plus size={15} weight="bold" />
           {labels.create}
         </Button>

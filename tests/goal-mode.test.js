@@ -873,6 +873,54 @@ test('resuming pending acceptance after a failed pwsh command can recover withou
   assert.equal(readGoalState(session.id).acceptancePending, true);
 });
 
+test('Goal can diagnose a failed sibling after pending acceptance, then gets fresh retries after verified progress', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-mixed-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const session = await createSession(dir);
+  const config = { gateway: { base_url: 'http://127.0.0.1:9/v1' }, model: { name: 'fixture' } };
+  const run = (goalState, execute) => runGoalState({ session, goalState, config, execute, signal: new AbortController().signal });
+  const start = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Verify files', roundLimit: 3, autoContinue: true })).goalState;
+  let reviews = 0;
+  const reply = content => Response.json({ choices: [{ message: { content } }] });
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++reviews === 1) return new Response('unauthorized', { status: 401 });
+    if (reviews === 2) return reply('invalid verdict');
+    if (reviews === 3) throw new DOMException('Gateway closed', 'AbortError');
+    return reply(JSON.stringify({ verdict: reviews === 4 ? 'continue' : 'done', reason: 'Check next file',
+      checks: [{ criterionId: 'c1', evidenceIds: [reviews === 4 ? 'r2-e1' : 'r3-e1'] }] }));
+  });
+  const paused = await run(start, async () => {
+    session.messages.push(
+      { role: 'assistant', tool_calls: ['a', 'b'].map(id => ({ id, function: { name: 'read' } })) },
+      { role: 'tool', tool_call_id: 'a', tool_status: 'error', content: 'Missing file' },
+      { role: 'tool', tool_call_id: 'b', tool_status: 'done', content: 'Other file' });
+    return { type: 'assistant', text: 'One read failed.' };
+  });
+  assert.equal(paused.goalState.retryAcceptance, true);
+  assert.match(paused.goalState.reason, /401/);
+  const resumed = beginGoalState(session.id, { action: 'resume', id: start.id }).goalState;
+  const rounds = [];
+  const result = await run(resumed, async ({ iteration }, feedback) => {
+    rounds.push(iteration);
+    if (iteration === 2) assert.match(feedback, /authorized alternative|已授权/);
+    if (rounds.length === 2) return { type: 'assistant', stopReason: 'incomplete_retries' };
+    session.messages.push(
+      { role: 'assistant', tool_calls: [{ id: 'verify', function: { name: 'read' } }] },
+      { role: 'tool', tool_call_id: 'verify', tool_status: 'done', content: 'Verified ' + iteration });
+    return { type: 'assistant', text: 'Verified' };
+  });
+  assert.equal(result.goalState.status, 'completed', result.goalState.reason);
+  assert.deepEqual(rounds, [2, 3, 3]);
+  assert.equal(reviews, 5);
+});
+
 test('Changing error text and repeating the same successful read cannot sustain an unlimited Goal', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-error-stall-'));
   const previousDir = process.env.CODEMINI_GLOBAL_DIR;
@@ -1059,8 +1107,9 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
     sandbox: { enabled: false }, memory: { enabled: false },
   };
   await saveConfig(config);
-  for (const scenario of ['socket', 'eof', 'length', 'tool-fragment', 'limit', 'manual-stop', '401', 'retry-after', 'review-invalid']) {
+  for (const scenario of ['provider-abort', 'premature-close', 'socket', 'eof', 'length', 'tool-fragment', 'limit', 'manual-stop', '401', 'retry-after', 'review-invalid']) {
     const session = await createSession(dir);
+    const mixedBatch = scenario === 'provider-abort';
     const controller = new AbortController();
     let requests = 0;
     let reads = 0;
@@ -1078,11 +1127,19 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
         reviews++;
         if (scenario === 'review-invalid' && reviews === 1) return respond('Not parseable');
         const { machineEvidence } = JSON.parse(body.messages.at(-1).content);
-        assert.equal(machineEvidence.length, 1, scenario);
+        assert.deepEqual(machineEvidence.map(item => item.status), mixedBatch ? ['error', 'done'] : ['done'], scenario);
         return respond(JSON.stringify({ verdict: 'done', reason: 'Verified',
-          checks: [{ criterionId: 'c1', evidenceIds: [machineEvidence[0].evidenceId] }] }));
+          checks: [{ criterionId: 'c1', evidenceIds: [machineEvidence.at(-1).evidenceId] }] }));
       }
-      if (++requests === 1) return stream(frames(call('read-once', '{"path":"receipt.txt"}'), 'tool_calls') + 'data: [DONE]\n\n');
+      if (++requests === 1) {
+        const batch = call('read-once', '{"path":"receipt.txt"}');
+        if (mixedBatch) {
+          batch.tool_calls[0].index = 1;
+          batch.tool_calls.unshift(call('missing', '{"path":"missing.txt"}').tool_calls[0]);
+        }
+        return stream(frames(batch, 'tool_calls') + 'data: [DONE]\n\n');
+      }
+      if (mixedBatch) assert.equal(body.messages.filter(item => item.role === 'tool' && item.tool_call_id === 'missing').length, 1);
       assert.equal(body.messages.filter(item => item.role === 'tool' && item.tool_call_id === 'read-once').length, 1);
       if (requests === 2 || scenario === 'limit') {
         if (scenario === 'review-invalid') return stream(frames({ content: 'Verified with the earlier receipt.' }, 'stop') + 'data: [DONE]\n\n');
@@ -1091,10 +1148,11 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
         if (scenario === 'tool-fragment') return stream(frames(call('not-authorized-by-stream', '{"path":"receipt.txt"}')));
         const fragment = frames({ content: 'Partial draft, not proof.' }, scenario === 'length' ? 'length' : null);
         if (scenario === 'length') return stream(fragment + 'data: [DONE]\n\n');
-        if (scenario === 'socket') {
+        if (['provider-abort', 'premature-close', 'socket'].includes(scenario)) {
           let delivered = false;
           return stream(new ReadableStream({ pull(output) {
-            if (delivered) output.error(Object.assign(new Error('closed'), { code: 'ECONNRESET' }));
+            if (delivered) output.error(scenario === 'provider-abort' ? new DOMException('Gateway closed', 'AbortError')
+              : Object.assign(new Error('closed'), { code: scenario === 'socket' ? 'ECONNRESET' : 'ERR_STREAM_PREMATURE_CLOSE' }));
             else { delivered = true; output.enqueue(new TextEncoder().encode(fragment)); }
           } }));
         }
@@ -1117,7 +1175,7 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
         }
         if (event.type === 'tool:start' && event.name === 'read') reads++;
       });
-      const done = ['socket', 'eof', 'length', 'tool-fragment', 'review-invalid'].includes(scenario);
+      const done = ['provider-abort', 'premature-close', 'socket', 'eof', 'length', 'tool-fragment', 'review-invalid'].includes(scenario);
       assert.equal(result.goalState.status, done ? 'completed' : 'paused', `${scenario}: ${result.goalState.reason}`);
       assert.equal(result.goalState.autoContinue, true);
       assert.equal(result.goalState.recovering, undefined);
@@ -1125,10 +1183,10 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
       assert.equal(recoveries, scenario === 'limit' ? 2 : done || scenario === 'manual-stop' ? 1 : 0, scenario);
       assert.equal(requests, scenario === 'limit' ? 4 : done && scenario !== 'review-invalid' ? 3 : 2, scenario);
       assert.equal(reviews, scenario === 'review-invalid' ? 2 : done ? 1 : 0, scenario);
-      assert.equal(reads, 1, scenario);
-      assert.equal(readGoalState(session.id).evidence.length, 1, scenario);
+      assert.equal(reads, mixedBatch ? 2 : 1, scenario);
+      assert.equal(readGoalState(session.id).evidence.length, reads, scenario);
       const saved = await loadSession(session.id);
-      assert.equal(saved.messages.filter(item => item.role === 'tool').length, 1);
+      assert.equal(saved.messages.filter(item => item.role === 'tool').length, reads);
       assert.equal(saved.messages.filter(item => item.model_context_source === 'goal').length, requests - 2);
     } finally {
       await runtime.dispose();

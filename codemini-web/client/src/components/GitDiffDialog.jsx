@@ -10,7 +10,7 @@ import { t } from "../../i18n/index.js";
 export function GitDiffDialog({ open, onOpenChange, sessionId }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-5xl h-[80vh] flex flex-col p-0 gap-0">
+      <DialogContent className="library-dialog flex h-[80dvh] flex-col overflow-hidden p-0 sm:max-w-[min(64rem,calc(100vw-2rem))]">
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>{t("gitDiffTitle")}</DialogTitle>
         </DialogHeader>

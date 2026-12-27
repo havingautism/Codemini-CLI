@@ -9,7 +9,6 @@ import {
   unresolvedDependencyIds,
 } from "../lib/research-board-scouts.js";
 import {
-  ArrowRight,
   BookOpen,
   CaretDown,
   CaretLeft,
@@ -22,7 +21,6 @@ import {
   Hourglass,
   Lightning,
   ListBullets,
-  Plus,
   Stop,
   Target,
   Trash,
@@ -79,15 +77,6 @@ const STEPS = [
   { id: "report", labelKey: "deepResearchStepReport" },
 ];
 
-const CARD_TONES = [
-  "#5B8DEF",
-  "#3D9B8F",
-  "#C27A4A",
-  "#8B6BC9",
-  "#4A9B6E",
-  "#B85C7A",
-];
-
 /** Mirrors src/core/research-store RESEARCH_DEPTH_RUNTIME_LIMITS for UI denominators. */
 const RESEARCH_TOOLS_PER_CRITERION = 10;
 const RESEARCH_DEPTH_RUNTIME_LIMITS = {
@@ -116,10 +105,6 @@ function researchSessionMaxWaves(session) {
   const fromBudget = Number(session?.budget?.maxWaves);
   if (Number.isFinite(fromBudget) && fromBudget > 0) return fromBudget;
   return researchDepthRuntimeLimits(session?.plan?.depth).maxWaves;
-}
-
-function researchTone(index) {
-  return CARD_TONES[Math.abs(Number(index) || 0) % CARD_TONES.length];
 }
 
 function isAbortError(error) {
@@ -456,92 +441,38 @@ function researchDisplayTitle(session) {
 
 function ResearchLibraryCard({
   session,
-  toneIndex,
   viewMode,
   menuOpen,
   onOpen,
   onMenuOpenChange,
   onDelete,
 }) {
-  const isList = viewMode === "list";
   const titleParts = researchDisplayTitle(session);
+  const preview = markdownExcerpt(session.goal || session.question || "");
   return (
-    <article
-      className={cn(
-        "group relative isolate overflow-visible rounded-(--radius-dialog) border border-(--line) text-left transition-colors hover:border-(--border-strong) hover:bg-(--control-hover)",
-        isList ? "min-h-24" : "min-h-52",
-      )}
-      style={{
-        "--research-tint": researchTone(toneIndex),
-        backgroundColor:
-          "color-mix(in srgb, var(--research-tint) 22%, var(--bg-secondary))",
-      }}
-    >
+    <article className="library-item" data-view={viewMode}>
       <button
         type="button"
         onClick={() => onOpen(session.id)}
-        className="absolute inset-0 z-0 rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+        className="library-item-open"
         aria-label={`${t("deepResearchOpen")}: ${titleParts.title || session.question}`}
       />
-      <div
-        className={cn(
-          "pointer-events-none relative z-[1] flex h-full",
-          isList
-            ? "items-center gap-4 px-5 py-4 pr-14"
-            : "min-h-52 flex-col px-5 pb-5 pt-5",
-        )}
-      >
-        {titleParts.emoji ? (
-          <span
-            className={cn(
-              "flex shrink-0 items-center justify-center",
-              isList ? "size-11 text-[30px]" : "size-14 text-[42px]",
-            )}
-            aria-hidden="true"
-          >
-            {titleParts.emoji}
+      <div className="library-item-content">
+        <span className="library-item-icon" aria-hidden="true">
+          {titleParts.emoji || <Lightning size={18} />}
+        </span>
+        <div className="library-item-text">
+          <h3 className="library-item-title">{titleParts.title || t("deepResearchUntitled")}</h3>
+          {preview && preview !== titleParts.title && <p className="library-item-preview">{preview}</p>}
+        </div>
+        <div className="library-item-meta">
+          <span className={cn("rounded-full px-2 py-0.5 font-medium", phaseChipClass(session.phase))}>
+            {phaseLabel(session.phase)}
           </span>
-        ) : (
-          <span
-            className="flex size-11 shrink-0 items-center justify-center rounded-xl"
-            style={{
-              color: "var(--research-tint)",
-              backgroundColor:
-                "color-mix(in srgb, var(--research-tint) 20%, transparent)",
-            }}
-          >
-            <Lightning size={25} weight="duotone" aria-hidden="true" />
-          </span>
-        )}
-        <div className={isList ? "min-w-0 flex-1" : "mt-auto min-w-0"}>
-          <h3
-            className={cn(
-              "line-clamp-2 break-words font-medium tracking-[-0.015em] text-(--text-primary)",
-              isList ? "text-[15px] leading-5" : "text-[18px] leading-6",
-            )}
-          >
-            {titleParts.title || t("deepResearchUntitled")}
-          </h3>
-          {session.goal ? (
-            <p className="mt-1 line-clamp-1 text-[12px] text-(--text-secondary)">
-              {markdownExcerpt(session.goal)}
-            </p>
-          ) : null}
-          <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-(--text-muted)">
-            <span
-              className={cn(
-                "rounded-full px-2 py-0.5 font-medium",
-                phaseChipClass(session.phase),
-              )}
-            >
-              {phaseLabel(session.phase)}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="shrink-0">{formatDate(session.updatedAt)}</span>
-          </div>
+          <span>{formatDate(session.updatedAt || session.createdAt)}</span>
         </div>
       </div>
-      <div className="absolute right-3 top-3 z-10">
+      <div className="absolute right-2 top-2 z-10">
         <Popover
           open={menuOpen}
           onOpenChange={(open) => onMenuOpenChange(open ? session.id : "")}
@@ -549,7 +480,7 @@ function ResearchLibraryCard({
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="flex size-8 items-center justify-center rounded-(--radius-control) text-(--text-secondary) transition hover:bg-black/10 hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="library-item-menu"
               aria-label={t("deepResearchMore")}
             >
               <DotsThreeVertical size={16} weight="bold" />
@@ -665,86 +596,48 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
       }}
     >
       <DialogContent
-        className="library-dialog flex max-h-[min(760px,calc(100dvh-1rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[660px]"
+        className="library-dialog create-dialog p-0"
         onKeyDown={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing && !event.repeat) {
             event.preventDefault();
             handleSubmit();
           }
         }}
       >
-        <DialogHeader
-          showCloseButton={!busy}
-          className="border-b border-(--separator) px-6"
-        >
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-(--radius-card) bg-primary/14 text-primary ring-1 ring-primary/15">
-              <Lightning size={18} weight="duotone" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <DialogTitle>{t("deepResearchNew")}</DialogTitle>
-              <DialogDescription className="mt-0.5">
-                {t("deepResearchComposerDescription")}
-              </DialogDescription>
-            </div>
-          </div>
+        <DialogHeader showCloseButton={!busy}>
+          <DialogTitle>{t("deepResearchNew")}</DialogTitle>
         </DialogHeader>
-
         <div className="library-dialog-body min-h-0 flex-1 overflow-y-auto">
           <label className="block">
-            <span className="mb-2 flex items-center justify-between gap-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-(--text-muted)">
-              <span>{t("deepResearchQuestion")}</span>
-              <span className="normal-case tracking-normal text-(--text-muted)">
-                {t("deepResearchRequired")}
-              </span>
-            </span>
+            <span className="sr-only">{t("deepResearchQuestion")}</span>
             <textarea
               autoFocus
               rows={4}
-              className="min-h-[124px] w-full resize-none rounded-(--radius-control) border border-(--border-default) bg-(--bg-primary) px-4 py-3.5 text-[15px] leading-6 text-(--text-primary) outline-none transition-[border-color,box-shadow,background-color] placeholder:text-(--text-muted) hover:border-(--border-strong) focus:border-primary/45 focus:bg-(--bg-primary)"
+              className="create-primary-input"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder={t("deepResearchQuestionPlaceholder")}
             />
           </label>
 
-          <div className="mt-4 overflow-hidden rounded-(--radius-control) border border-(--border-default) bg-(--bg-subtle)">
+          <div>
             <button
               type="button"
               aria-expanded={contextOpen}
               aria-controls="deep-research-context-fields"
               onClick={() => setContextOpen((value) => !value)}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-(--bg-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+              className="create-disclosure"
             >
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-(--bg-primary) text-(--text-secondary) ring-1 ring-(--border-default)">
-                <Target size={15} weight="duotone" aria-hidden="true" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[12px] font-medium text-(--text-primary)">
-                  {t("deepResearchAddContext")}
-                  {contextCount ? ` · ${contextCount}` : ""}
-                </span>
-                <span className="mt-0.5 block text-[10px] leading-4 text-(--text-muted)">
-                  {t("deepResearchContextHint")}
-                </span>
-              </span>
-              <CaretDown
-                size={14}
-                weight="bold"
-                aria-hidden="true"
-                className={cn(
-                  "shrink-0 text-(--text-muted) transition-transform",
-                  contextOpen && "rotate-180",
-                )}
-              />
+              <CaretDown size={14} aria-hidden="true" />
+              {t("deepResearchAddContext")}
             </button>
 
             {contextOpen ? (
               <div
                 id="deep-research-context-fields"
-                className="grid gap-4 border-t border-(--separator) px-4 py-4 sm:grid-cols-2"
+                className="grid items-start gap-x-4 gap-y-5 pt-2 sm:grid-cols-2"
               >
-                <label className="flex flex-col gap-1.5 sm:col-span-2">
+                <label className="form-field-stack sm:col-span-2">
                   <span className="text-[11px] font-medium text-(--text-secondary)">
                     {t("deepResearchGoal")}
                   </span>
@@ -755,7 +648,7 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
                     placeholder={t("deepResearchGoalPlaceholder")}
                   />
                 </label>
-                <label className="flex flex-col gap-1.5">
+                <label className="form-field-stack">
                   <span className="text-[11px] font-medium text-(--text-secondary)">
                     {t("deepResearchConstraints")}
                   </span>
@@ -767,7 +660,7 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
                     placeholder={t("deepResearchConstraintsPlaceholder")}
                   />
                 </label>
-                <label className="flex flex-col gap-1.5">
+                <label className="form-field-stack">
                   <span className="text-[11px] font-medium text-(--text-secondary)">
                     {t("deepResearchSeed")}
                   </span>
@@ -781,23 +674,6 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
                 </label>
               </div>
             ) : null}
-          </div>
-
-          <div className="mt-4 flex items-center gap-2.5 rounded-xl px-1 text-[10px] leading-4 text-(--text-muted)">
-            <span className="inline-flex items-center gap-1">
-              <Target size={13} />
-              {t("deepResearchStepPlan")}
-            </span>
-            <ArrowRight size={11} aria-hidden="true" />
-            <span className="inline-flex items-center gap-1">
-              <Globe size={13} />
-              {t("deepResearchStepInvestigate")}
-            </span>
-            <ArrowRight size={11} aria-hidden="true" />
-            <span className="inline-flex items-center gap-1">
-              <BookOpen size={13} />
-              {t("deepResearchStepReport")}
-            </span>
           </div>
 
           {error ? (
@@ -815,24 +691,14 @@ function GuideComposer({ open, onOpenChange, busy, error, onSubmit }) {
           ) : null}
         </div>
 
-        <DialogFooter className="shrink-0 items-center sm:justify-between">
-          <span className="hidden text-[10px] text-(--text-muted) sm:block">
-            {t("deepResearchSubmitShortcut")}
-          </span>
-          <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
-            <Button
-              type="button"
-              disabled={busy || !trimmedQuestion}
-              onClick={handleSubmit}
-            >
-              {busy ? (
-                <CircleNotch size={14} className="animate-spin" />
-              ) : (
-                <Lightning size={14} weight="bold" />
-              )}
-              {busy ? t("deepResearchStarting") : t("deepResearchStart")}
-            </Button>
-          </div>
+        <DialogFooter>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
+            {t("cancel")}
+          </Button>
+          <Button type="button" disabled={busy || !trimmedQuestion} onClick={handleSubmit}>
+            {busy && <CircleNotch size={14} className="motion-safe:animate-spin" />}
+            {busy ? t("deepResearchStarting") : t("deepResearchStart")}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -3478,7 +3344,7 @@ export function ResearchPanel() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[1540px] px-4 pb-12 pt-5 sm:px-7 lg:px-10 lg:pt-8">
+      <div className="library-page mx-auto w-full max-w-[1540px] px-4 pb-12 pt-5 sm:px-7 lg:px-10 lg:pt-8">
         <LibraryToolbar
           id="deepResearch-filters"
           filters={PHASE_FILTERS.map(([value, key]) => ({ value, label: t(key) }))}
@@ -3508,11 +3374,11 @@ export function ResearchPanel() {
 
         <section className="mt-6">
           <div className="flex items-end justify-between gap-4">
-            <div>
-              <h1 className="text-[24px] font-medium tracking-[-0.025em] text-(--text-primary)">
+            <div className="library-heading">
+              <h1 className="text-[22px] font-semibold leading-8 text-(--text-primary)">
                 {t("deepResearchLibraryTitle")}
               </h1>
-              <p className="mt-1.5 text-[12px] text-(--text-muted)">
+              <p className="text-[13px] tabular-nums text-(--text-muted)">
                 {loading
                   ? t("deepResearchLoading")
                   : t("deepResearchCount").replace(
@@ -3530,52 +3396,30 @@ export function ResearchPanel() {
           ) : null}
 
           {listEmpty ? (
-            <div className="mt-6 flex min-h-64 flex-col items-center justify-center rounded-(--radius-dialog) border border-dashed border-(--border-default) px-6 text-center">
+            <div className="mt-6 flex min-h-48 flex-col items-center justify-center px-6 text-center">
               <Lightning
                 size={32}
                 weight="duotone"
                 className="text-(--text-muted)"
               />
               <div className="mt-3 text-[13px] font-medium text-(--text-secondary)">
-                {query ? t("deepResearchNoResults") : t("deepResearchEmpty")}
+                {query || activeFilter !== "all" ? t("deepResearchNoResults") : t("deepResearchEmpty")}
               </div>
-              <button
-                type="button"
-                onClick={() => setComposerOpen(true)}
-                className="mt-4 inline-flex items-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-4 py-2 text-[12px] font-semibold text-(--bg-primary)"
-              >
-                <Plus size={14} />
-                {t("deepResearchNew")}
-              </button>
+              {(query || activeFilter !== "all") && (
+                <Button variant="outline" className="mt-4 rounded-full" onClick={() => {
+                  setQuery("");
+                  setActiveFilter("all");
+                }}>
+                  {t("libraryResetFilters")}
+                </Button>
+              )}
             </div>
           ) : (
-            <div
-              className={cn(
-                "mt-6",
-                viewMode === "grid"
-                  ? "grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4"
-                  : "flex flex-col gap-3",
-              )}
-            >
-              {viewMode === "grid" ? (
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(true)}
-                  className="group flex min-h-52 flex-col items-center justify-center rounded-(--radius-dialog) border border-(--border-strong) bg-transparent text-(--text-secondary) transition hover:border-(--text-muted) hover:bg-(--control-hover) hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-                >
-                  <span className="flex size-14 items-center justify-center rounded-full bg-primary/14 text-primary transition group-hover:scale-105">
-                    <Plus size={23} weight="bold" />
-                  </span>
-                  <span className="mt-4 text-[14px] font-medium">
-                    {t("deepResearchNew")}
-                  </span>
-                </button>
-              ) : null}
-              {visibleSessions.map((item, index) => (
+            <div className="library-items" data-view={viewMode}>
+              {visibleSessions.map((item) => (
                 <ResearchLibraryCard
                   key={item.id}
                   session={item}
-                  toneIndex={index}
                   viewMode={viewMode}
                   menuOpen={menuEntryId === item.id}
                   onOpen={actions.openResearchSession}

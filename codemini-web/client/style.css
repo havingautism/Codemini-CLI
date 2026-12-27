@@ -994,25 +994,6 @@
     0 6px 16px rgba(0, 0, 0, 0.065);
 }
 
-/* Dashed empty placeholders — follow data-theme + data-palette tokens */
-.codemini-empty-dashed {
-  border-radius: var(--radius-lg, 0.5rem);
-  border: 1px dashed color-mix(in srgb, var(--text-muted) 52%, var(--border-default));
-  background: color-mix(in srgb, var(--muted) 72%, var(--bg-primary));
-  color: var(--text-muted);
-  text-align: center;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-[data-theme="dark"] .codemini-empty-dashed {
-  border-color: color-mix(in srgb, var(--text-muted) 62%, var(--border-strong));
-  background: color-mix(in srgb,
-      var(--muted) 48%,
-      color-mix(in srgb, var(--bg-secondary) 70%, var(--bg-primary)));
-  color: color-mix(in srgb, var(--text-muted) 92%, var(--text-secondary));
-}
-
 /* ── Thin themed scrollbars ── */
 html {
   font-family: var(--font-sans);
@@ -3051,10 +3032,7 @@ samp {
   flex-wrap: wrap;
 }
 .codemini-token-activity h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); }
-.codemini-token-activity__controls { display: flex; gap: 4px; }
-.codemini-token-activity__controls button { padding: 5px 9px; border-radius: 6px; color: var(--text-muted); cursor: pointer; }
-.codemini-token-activity__controls button[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--text-primary); }
-.codemini-token-activity__controls button:disabled, .codemini-token-activity__filter-trigger:disabled { opacity: 0.4; cursor: default; }
+.codemini-token-activity__filter-trigger:disabled { opacity: 0.4; cursor: default; }
 .codemini-token-activity__filters { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 14px; }
 .codemini-token-activity__filter { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 11px; }
 .codemini-token-activity__filter-trigger { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px; border: 1px solid color-mix(in srgb, var(--border-default) 50%, transparent); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 12px; cursor: pointer; }

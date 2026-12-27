@@ -42,20 +42,20 @@ function MapContent({ messages, runtime }) {
   const nodes = flattenBranches(group.nodes);
   const selected = selectedId === "" ? null : nodes.find(node => node.id === selectedId) || nodes.find(active) || nodes[0];
   const progress = t("mapProgress").replace("{done}", nodes.filter(finished).length).replace("{total}", nodes.length);
-  return <DialogContent closeOnOutsideClick className="max-h-[90dvh] overflow-y-auto p-0 sm:max-w-[min(900px,94vw)]">
-    <DialogHeader className="border-b border-(--border-default) py-3 ps-5 pe-12">
+  return <DialogContent closeOnOutsideClick className="library-dialog flex max-h-[90dvh] flex-col overflow-hidden p-0 sm:max-w-[min(900px,94vw)]">
+    <DialogHeader>
       <DialogTitle className="flex flex-wrap items-center gap-x-2">
         <TreeStructure size={17} />{t("mapTitle")}
         <span className="ml-auto text-xs font-normal text-(--text-secondary)">{progress}</span>
       </DialogTitle>
-      {groups.length > 1 && <select aria-label={t("mapTurn")} className="max-w-full truncate rounded-md bg-(--bg-secondary) px-2 py-1 text-xs"
+      {groups.length > 1 && <select aria-label={t("mapTurn")} className="max-w-full h-8 truncate rounded-(--radius-control) bg-(--control-fill) px-2 py-1 text-xs"
         value={group.id} onChange={event => { setTurn(event.target.value); pick(null); }}>
         {groups.map((item, index) => <option key={item.id} value={item.id}>
           {groups.length - index} · {String(item.title || t("mapTitle")).slice(0, 90)}
         </option>)}
       </select>}
     </DialogHeader>
-    <div className="cm-map">
+    <div className="cm-map min-h-0 overflow-y-auto">
       <div className="cm-map-scroll">
         <div className="cm-map-tree">
           <button type="button" aria-pressed={!selected} onClick={() => pick("")}>

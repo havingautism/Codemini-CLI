@@ -28,15 +28,21 @@ function goalHttpStatus(error) {
   return error?.httpStatus ?? Number(/^(?:Anthropic )?Gateway error (\d{3})(?::|$)/i.exec(String(error?.message ?? ''))?.[1]);
 }
 
-export function isTransientGoalModelError(error) {
+export function isTransientGoalModelError(error, { allowInterruption = false } = {}) {
   const status = goalHttpStatus(error);
   if (Number.isInteger(status)) return [408, 425, 429, 500, 502, 503, 504, 529].includes(status);
-  if (error?.name === 'AbortError') return false;
+  if (error?.name === 'AbortError') return allowInterruption;
   const retryable = new Set([
     'MODEL_REQUEST_TIMEOUT', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE',
     'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
   ]);
   for (let cause = error, depth = 0; cause && depth < 4; cause = cause.cause, depth += 1) {
+    // Only the Goal loop can opt into recovering a provider-side abort,
+    // after checking that the user's signal is still live.
+    if (allowInterruption && (cause.name === 'AbortError' || [
+      'GOAL_MODEL_STREAM_INTERRUPTED', 'MODEL_EMPTY_STREAM', 'ERR_STREAM_PREMATURE_CLOSE',
+      'ECONNABORTED', 'UND_ERR_ABORTED', 'ABORT_ERR',
+    ].includes(cause.code))) return true;
     if (cause.name === 'TimeoutError' || retryable.has(cause.code)
         || (Array.isArray(cause.errors) && cause.errors.some(item => retryable.has(item?.code)))) return true;
   }
@@ -332,24 +338,30 @@ export function hasFollowUpEvidence(messages, previousBlock = false) {
 function collectMachineEvidence(messages, startIndex, iteration) {
   const calls = new Map();
   const evidence = [];
+  let lastBatch;
+  let lastBatchFailed = false;
   for (const message of messages.slice(startIndex)) {
     if (message.model_hidden === true) continue;
-    for (const call of message.tool_calls || []) calls.set(call.id, call.function);
+    for (const call of message.tool_calls || []) calls.set(call.id, { call: call.function, batch: message });
     if (message.role !== 'tool' || !calls.has(message.tool_call_id)) continue;
-    const call = calls.get(message.tool_call_id);
+    const { call, batch } = calls.get(message.tool_call_id);
     if (!call?.name || BOOKKEEPING_TOOLS.has(call.name) || message.tool_permission?.executed === false) continue;
+    // Sibling results are ordered by call, not by whether an error was resolved.
+    const status = message.tool_result_meta?.ok === false ? 'error' : message.tool_status;
+    lastBatchFailed = status === 'error' || (batch === lastBatch && lastBatchFailed);
+    lastBatch = batch;
     const output = redactReviewText(message.content);
     evidence.push({
       evidenceId: `r${iteration}-e${evidence.length + 1}`,
       tool: call.name,
       ...(!isShellToolName(call.name)
         ? { input: redactReviewText(call.arguments).slice(0, 450) } : {}),
-      status: message.tool_result_meta?.ok === false ? 'error' : message.tool_status,
+      status,
       output: output.length > 1600 ? `${output.slice(0, 600)}\n[truncated]\n${output.slice(-1000)}` : output,
       ...(message.tool_file_change?.path ? { changedPath: message.tool_file_change.path } : {})
     });
   }
-  return evidence;
+  return { evidence, lastBatchFailed };
 }
 
 async function judgeGoalState(goalState, report, config, signal, permissionReason, modelOptions) {
@@ -408,7 +420,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
   let continuingInterruptedRound = false;
   const recoverySnapshot = (permissionReason = '') => {
     const roundEvidence = activeExecutionStartIndex === null ? []
-      : collectMachineEvidence(session.messages, activeExecutionStartIndex, goalState.iteration);
+      : collectMachineEvidence(session.messages, activeExecutionStartIndex, goalState.iteration).evidence;
     return {
       evidence: retainGoalEvidence(goalState, roundEvidence),
       permissionBlock: permissionReason || goalState.permissionBlock,
@@ -479,8 +491,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
         } catch (error) {
           if (signal.aborted) return finish('paused', 'Stopped by the user.', recoverySnapshot(error?.goalPermissionReason));
           if (!error?.goalModelRequestFailure) throw error;
-          const retryable = isTransientGoalModelError(error) || error.code === 'GOAL_MODEL_STREAM_INTERRUPTED'
-            || error.cause?.cause?.code === 'MODEL_EMPTY_STREAM';
+          const retryable = isTransientGoalModelError(error, { allowInterruption: goalState.autoContinue });
           if (!retryable || !await scheduleRecovery(error, { permissionReason: error.goalPermissionReason })) {
             return pauseForModel(error, error.goalPermissionReason);
           }
@@ -499,7 +510,8 @@ export async function runGoalState({ session, goalState, config, signal, execute
           continue;
         }
         report = redactReviewText([result.stopReason ? `Execution stopped: ${result.stopReason}` : '', result.text].filter(Boolean).join('\n')).slice(-3000);
-        const recentEvidence = collectMachineEvidence(session.messages, activeExecutionStartIndex, goalState.iteration);
+        const { evidence: recentEvidence, lastBatchFailed } = collectMachineEvidence(
+          session.messages, activeExecutionStartIndex, goalState.iteration);
         // Only new successful receipts can reset the stall counter. A stream
         // of distinct errors, or rereading the same evidence alongside such
         // errors, must not keep an unlimited Goal running indefinitely.
@@ -520,7 +532,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
         const permissionBlock = recovered ? '' : reason;
         const recorded = changeGoalState(sessionId, goalState, {
           evidence, recentSuccessFingerprints, stalls, permissionBlock, progress, acceptancePending: true, executionPending: false,
-          pendingAcceptance: { report, permissionReason: observedPermissionReason }, recovering: false,
+          pendingAcceptance: { report, permissionReason: observedPermissionReason, lastBatchFailed }, recovering: false,
         });
         if (!recorded) return finish('paused', '');
         goalState = recorded;
@@ -535,6 +547,7 @@ export async function runGoalState({ session, goalState, config, signal, execute
       const { permissionBlock, stalls } = goalState;
       let verdict;
       let reviewError;
+      let transportRetry = false;
       const zh = getReplyLanguage(config) === 'zh';
       const reviewFailure = (error) => {
         const status = goalHttpStatus(error);
@@ -560,28 +573,35 @@ export async function runGoalState({ session, goalState, config, signal, execute
       } catch (error) {
         if (signal.aborted) return finish('paused', 'Stopped by the user.');
         if (timeout.aborted) reviewError = timeout.reason;
-        else if (isTransientGoalModelError(error) || /^(?:Anthropic )?gateway returned empty assistant response$/i.test(error?.message)) {
+        else if (isTransientGoalModelError(error, { allowInterruption: goalState.autoContinue })) {
+          // Allow one transient transport retry even with auto-continue off.
+          // When enabled, this shares the same budget as malformed replies.
+          transportRetry = firstReview;
+          reviewError = error;
+        } else if (/^(?:Anthropic )?gateway returned empty assistant response$/i.test(error?.message)) {
           reviewError = error;
         } else {
           return finish('paused', reviewFailure(error));
         }
       }
       if (signal.aborted) return finish('paused', 'Stopped by the user.');
-      // Allow one transient transport retry even with auto-continue off. When
-      // enabled, it spends one of the same two recoveries as malformed replies.
-      const transportRetry = firstReview && !timeout.aborted && isTransientGoalModelError(reviewError);
+      // Only a real review and new successful evidence end a streak of
+      // interruptions. A synthetic diagnosis round cannot refill its own budget.
+      if (verdict?.verdict === 'continue' && stalls === 0) autoContinuations = 0;
       // An inconclusive review cannot certify success. If execution ended on
       // an ordinary error, spend one recovery on diagnosis instead of judging
       // the same failed receipt repeatedly. Keep the normal round/stall gates.
       const last = goalState.evidence.at(-1);
+      const lastBatchFailed = goalState.pendingAcceptance?.lastBatchFailed
+        ?? (last?.status === 'error' && last.evidenceId.startsWith(`r${goalState.iteration}-`));
       if (!verdict && !transportRetry && goalState.autoContinue && autoContinuations < MAX_AUTO_CONTINUATIONS
           && !permissionBlock && !observedPermissionReason && !reviewError?.retryAfterMs
-          && last?.status === 'error' && last.evidenceId.startsWith(`r${goalState.iteration}-`)
+          && lastBatchFailed
           && stalls < MAX_STALLS && (goalState.iterationLimit === null || goalState.iteration < goalState.iterationLimit)) {
         autoContinuations += 1;
         verdict = { verdict: 'continue', cited: [], reason: getReplyLanguage(config) === 'zh'
-          ? '上次工具执行失败，验收未得出结论。先检查当前状态和失败原因，换用已授权的方法验证。不要重复有副作用的操作，结果不确定时暂停。'
-          : 'The last tool failed and the review was inconclusive. Inspect current state and diagnose the failure. Use an authorized alternative to verify. Do not repeat side effects. Pause if the outcome is uncertain.' };
+          ? '上轮有工具执行失败，验收未得出结论。先检查当前状态和失败原因，换用已授权的方法验证。不要重复有副作用的操作，结果不确定时暂停。'
+          : 'A tool failed and the review was inconclusive. Inspect current state and diagnose the failure. Use an authorized alternative to verify. Do not repeat side effects. Pause if the outcome is uncertain.' };
       }
       if (!verdict) {
         // A malformed reply is not an acceptance or a blocker from the model.

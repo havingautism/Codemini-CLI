@@ -12,7 +12,6 @@ import {
   LinkSimple,
   Notebook,
   Plus,
-  Sparkle,
   TreeStructure,
   Trash,
   UploadSimple,
@@ -39,6 +38,7 @@ import { StreamdownRenderer } from "@/components/StreamdownRenderer.jsx";
 import { markdownExcerpt } from "@/lib/markdown-excerpt.js";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -53,15 +53,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover.jsx";
 
-const NOTEBOOK_TONES = [
-  "#c7829a",
-  "#c8a74e",
-  "#6e9fba",
-  "#8c82c4",
-  "#56a38f",
-  "#b97863",
-];
-
 function entryTitle(entry) {
   return entry?.title || entry?.sourceUrl || t("scrapbookUntitled");
 }
@@ -71,7 +62,7 @@ function entryPreview(entry) {
     markdownExcerpt(entry?.summary) ||
     markdownExcerpt(entry?.contentText) ||
     entry?.sourceUrl ||
-    t("scrapbookNoContent")
+    ""
   );
 }
 
@@ -93,12 +84,6 @@ function scrapbookSourceLabel(entry) {
   return t("scrapbookManualEntry");
 }
 
-function notebookTone(toneIndex) {
-  return NOTEBOOK_TONES[
-    Math.abs(Number(toneIndex) || 0) % NOTEBOOK_TONES.length
-  ];
-}
-
 function formatEntryDate(entry) {
   const raw = entry?.updatedAt || entry?.createdAt;
   if (!raw) return t("scrapbookRecentlyUpdated");
@@ -113,86 +98,39 @@ function formatEntryDate(entry) {
 
 function ScrapbookLibraryCard({
   entry,
-  toneIndex,
   viewMode,
   menuOpen,
   onOpen,
   onMenuOpenChange,
   onDelete,
 }) {
-  const isList = viewMode === "list";
   const SourceIcon = entry.sourceType === "url" ? Globe : Notebook;
   const sourceLabel = scrapbookSourceLabel(entry);
   const titleParts = splitEmojiTitle(entryTitle(entry));
 
+  const preview = entryPreview(entry);
   return (
-    <article
-      className={`group relative isolate overflow-visible rounded-(--radius-dialog) border border-(--line) text-left transition-colors hover:border-(--border-strong) hover:bg-(--control-hover) ${
-        isList ? "min-h-24" : "min-h-52"
-      }`}
-      style={{
-        "--notebook-tint": notebookTone(toneIndex),
-        backgroundColor:
-          "color-mix(in srgb, var(--notebook-tint) 22%, var(--bg-secondary))",
-      }}
-    >
+    <article className="library-item" data-view={viewMode}>
       <button
         type="button"
         onClick={() => onOpen(entry.id)}
-        className="absolute inset-0 z-0 rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+        className="library-item-open"
         aria-label={`${t("scrapbookOpenNotebook")}: ${entryTitle(entry)}`}
       />
-
-      <div
-        className={`pointer-events-none relative z-[1] flex h-full ${
-          isList
-            ? "items-center gap-4 px-5 py-4 pr-14"
-            : "min-h-52 flex-col px-5 pb-5 pt-5"
-        }`}
-      >
-        {titleParts.emoji ? (
-          <span
-            className={`flex shrink-0 items-center justify-center ${
-              isList ? "size-11 text-[30px]" : "size-14 text-[42px]"
-            }`}
-            aria-hidden="true"
-          >
-            {titleParts.emoji}
-          </span>
-        ) : (
-          <span
-            className="flex size-11 shrink-0 items-center justify-center rounded-xl"
-            style={{
-              color: "var(--notebook-tint)",
-              backgroundColor:
-                "color-mix(in srgb, var(--notebook-tint) 20%, transparent)",
-            }}
-          >
-            <SourceIcon size={25} weight="duotone" aria-hidden="true" />
-          </span>
-        )}
-        <div className={isList ? "min-w-0 flex-1" : "mt-auto min-w-0"}>
-          <h3
-            className={`line-clamp-2 break-words font-medium tracking-[-0.015em] text-(--text-primary) ${
-              isList ? "text-[15px] leading-5" : "text-[18px] leading-6"
-            }`}
-          >
-            {titleParts.title}
-          </h3>
-          {isList ? (
-            <p className="mt-1 line-clamp-1 text-[12px] text-(--text-secondary)">
-              {entryPreview(entry)}
-            </p>
-          ) : null}
-          <div className="mt-3 flex min-w-0 items-center gap-1.5 text-[11px] text-(--text-muted)">
-            <span className="shrink-0">{formatEntryDate(entry)}</span>
-            <span aria-hidden="true">·</span>
-            <span className="truncate">{sourceLabel}</span>
-          </div>
+      <div className="library-item-content">
+        <span className="library-item-icon" aria-hidden="true">
+          {titleParts.emoji || <SourceIcon size={18} />}
+        </span>
+        <div className="library-item-text">
+          <h3 className="library-item-title">{titleParts.title}</h3>
+          {preview && preview !== titleParts.title && <p className="library-item-preview">{preview}</p>}
+        </div>
+        <div className="library-item-meta">
+          <span>{sourceLabel}</span>
+          <span>{formatEntryDate(entry)}</span>
         </div>
       </div>
-
-      <div className="absolute right-3 top-3 z-10">
+      <div className="absolute right-2 top-2 z-10">
         <Popover
           open={menuOpen}
           onOpenChange={(open) => onMenuOpenChange(open ? entry.id : "")}
@@ -201,7 +139,7 @@ function ScrapbookLibraryCard({
             <button
               type="button"
               onClick={(event) => event.stopPropagation()}
-              className="flex size-8 items-center justify-center rounded-(--radius-control) text-(--text-secondary) transition hover:bg-black/10 hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="library-item-menu"
               aria-label={t("scrapbookNotebookActions")}
             >
               <DotsThreeVertical size={18} weight="bold" />
@@ -583,7 +521,7 @@ export function ScrapbookPanel() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[1540px] px-4 pb-12 pt-5 sm:px-7 lg:px-10 lg:pt-8">
+      <div className="library-page mx-auto w-full max-w-[1540px] px-4 pb-12 pt-5 sm:px-7 lg:px-10 lg:pt-8">
         <LibraryToolbar
           id="scrapbook-filters"
           filters={[
@@ -617,11 +555,11 @@ export function ScrapbookPanel() {
 
         <section className="mt-6">
           <div className="flex items-end justify-between gap-4">
-            <div>
-              <h1 className="text-[24px] font-medium tracking-[-0.025em] text-(--text-primary)">
+            <div className="library-heading">
+              <h1 className="text-[22px] font-semibold leading-8 text-(--text-primary)">
                 {t("scrapbookLibraryTitle")}
               </h1>
-              <p className="mt-1.5 text-[12px] text-(--text-muted)">
+              <p className="text-[13px] tabular-nums text-(--text-muted)">
                 {filteredCountLabel}
               </p>
             </div>
@@ -639,51 +577,30 @@ export function ScrapbookPanel() {
           ) : null}
 
           {listEmpty ? (
-            <div className="mt-6 flex min-h-64 flex-col items-center justify-center rounded-(--radius-dialog) border border-dashed border-(--border-default) px-6 text-center">
+            <div className="mt-6 flex min-h-48 flex-col items-center justify-center px-6 text-center">
               <Notebook
                 size={32}
                 weight="duotone"
                 className="text-(--text-muted)"
               />
               <div className="mt-3 text-[13px] font-medium text-(--text-secondary)">
-                {query ? t("scrapbookNoResults") : t("scrapbookEmpty")}
+                {query || activeFilter !== "all" ? t("scrapbookNoResults") : t("scrapbookEmpty")}
               </div>
-              <button
-                type="button"
-                onClick={() => setComposerOpen(true)}
-                className="mt-4 inline-flex items-center gap-2 rounded-(--radius-control) bg-(--text-primary) px-4 py-2 text-[12px] font-semibold text-(--bg-primary)"
-              >
-                <Plus size={14} />
-                {t("scrapbookNewNotebook")}
-              </button>
+              {(query || activeFilter !== "all") && (
+                <Button variant="outline" className="mt-4 rounded-full" onClick={() => {
+                  setQuery("");
+                  setActiveFilter("all");
+                }}>
+                  {t("libraryResetFilters")}
+                </Button>
+              )}
             </div>
           ) : (
-            <div
-              className={`mt-6 ${
-                viewMode === "grid"
-                  ? "grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4"
-                  : "flex flex-col gap-3"
-              }`}
-            >
-              {viewMode === "grid" ? (
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(true)}
-                  className="group flex min-h-52 flex-col items-center justify-center rounded-(--radius-dialog) border border-(--border-strong) bg-transparent text-(--text-secondary) transition hover:border-(--text-muted) hover:bg-(--control-hover) hover:text-(--text-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-                >
-                  <span className="flex size-14 items-center justify-center rounded-full bg-primary/14 text-primary transition group-hover:scale-105">
-                    <Plus size={23} weight="bold" />
-                  </span>
-                  <span className="mt-4 text-[14px] font-medium">
-                    {t("scrapbookNewNotebook")}
-                  </span>
-                </button>
-              ) : null}
-              {visibleEntries.map((entry, index) => (
+            <div className="library-items" data-view={viewMode}>
+              {visibleEntries.map((entry) => (
                 <ScrapbookLibraryCard
                   key={entry.id}
                   entry={entry}
-                  toneIndex={index}
                   viewMode={viewMode}
                   menuOpen={menuEntryId === entry.id}
                   onOpen={actions.openScrapbookEntry}
@@ -1190,12 +1107,9 @@ export function ScrapbookPanel() {
           }
         }}
       >
-        <DialogContent className="library-dialog flex max-h-[min(760px,calc(100dvh-1rem))] flex-col overflow-hidden p-0 sm:max-w-[660px]">
+        <DialogContent className="library-dialog create-dialog p-0">
           <DialogHeader>
             <DialogTitle>{t("scrapbookNewNotebook")}</DialogTitle>
-            <DialogDescription>
-              {t("scrapbookCreateDescription")}
-            </DialogDescription>
           </DialogHeader>
 
           <form
@@ -1205,8 +1119,8 @@ export function ScrapbookPanel() {
               if (!createDisabled) void handleCreate();
             }}
           >
-            <div className="library-dialog-body grid min-h-0 gap-4 overflow-y-auto">
-              <label className="grid gap-2">
+            <div className="library-dialog-body form-field-group min-h-0 overflow-y-auto">
+              <label className="form-field-stack">
                 <span className="text-[12px] font-medium text-(--text-secondary)">
                   {t("scrapbookTitlePlaceholder")}
                 </span>
@@ -1224,7 +1138,7 @@ export function ScrapbookPanel() {
                 />
               </label>
 
-              <label className="grid gap-2">
+              <label className="form-field-stack">
                 <span className="text-[12px] font-medium text-(--text-secondary)">
                   {t("scrapbookMultipleUrls")}
                 </span>
@@ -1243,8 +1157,8 @@ export function ScrapbookPanel() {
                 />
               </label>
 
-              <div className="grid gap-2">
-                <span className="text-[12px] font-medium text-(--text-secondary)">
+              <div className="form-field-stack">
+                <span className="text-[13px] font-medium leading-5 text-(--text-secondary)">
                   {t("scrapbookDocuments")}
                 </span>
                 <label className="flex min-h-20 cursor-pointer flex-col items-center justify-center gap-2 rounded-(--radius-control) border border-dashed border-(--border-default) bg-(--bg-secondary) px-4 py-3 text-center text-[12px] text-(--text-muted) transition hover:border-(--border-strong) hover:bg-(--bg-hover) hover:text-(--text-secondary)">
@@ -1295,7 +1209,7 @@ export function ScrapbookPanel() {
                 ) : null}
               </div>
 
-              <label className="grid gap-2">
+              <label className="form-field-stack">
                 <span className="text-[12px] font-medium text-(--text-secondary)">
                   {t("scrapbookOptionalNote")}
                 </span>
@@ -1312,26 +1226,22 @@ export function ScrapbookPanel() {
                 />
               </label>
 
-              <div className="flex items-start gap-2.5 rounded-xl bg-primary/8 px-3.5 py-3 text-[12px] leading-5 text-(--text-secondary)">
-                <Sparkle
-                  size={16}
-                  weight="fill"
-                  className="mt-0.5 shrink-0 text-primary"
-                />
-                <span>{t("scrapbookAiTitleDescription")}</span>
-              </div>
-
+              <p className="text-[12px] leading-5 text-(--text-secondary)">
+                {t("scrapbookAiTitleDescription")}
+              </p>
               {error ? (
                 <div className="text-[12px] text-accent-red">{error}</div>
               ) : null}
 
             </div>
             <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="ghost" disabled={saving}>{t("cancel")}</Button>
+              </DialogClose>
               <Button
                 type="submit"
                 disabled={createDisabled}
               >
-                <Plus size={14} weight="bold" />
                 {saving ? t("scrapbookSaving") : t("scrapbookCreate")}
               </Button>
             </DialogFooter>

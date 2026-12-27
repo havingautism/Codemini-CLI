@@ -45,7 +45,7 @@ export function AssistantModalHeader({
             data-slot="dialog-close"
             className="aui-modal-close size-7 shrink-0 rounded-md bg-transparent text-muted-foreground shadow-none hover:text-foreground"
           >
-            <XIcon className="size-3.5" />
+            <XIcon className="size-[0.875rem]" />
           </TooltipIconButton>
         </Dialog.Close>
       )}

@@ -426,7 +426,7 @@ function SkillEditorDialog({ skill, open, onSave, onOpenChange, defaultContext =
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="library-dialog flex h-[86vh] max-h-[86vh] flex-col overflow-hidden p-0 sm:max-w-[720px]">
+      <DialogContent className="library-dialog create-dialog create-editor p-0">
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>{skill ? t("editSkill") : t("newSkill")}</DialogTitle>
         </DialogHeader>
@@ -439,6 +439,7 @@ function SkillEditorDialog({ skill, open, onSave, onOpenChange, defaultContext =
           />
         </div>
         <DialogFooter>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
           <Button
             onClick={() => saveRef.current?.()}
             disabled={!footerState.canSave}

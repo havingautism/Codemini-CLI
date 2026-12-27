@@ -6,6 +6,7 @@ import { messageIconButton } from "@/components/assistant-ui/elements/surfaces";
 import { FileTree } from "@/components/assistant-ui/elements/file-tree";
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
 import { ToolGroup as AssistantToolGroup } from "@/components/assistant-ui/elements/tool-group";
+import { ToolCall } from "@/components/assistant-ui/elements/tool-call";
 import { ReasoningRoot, ReasoningTrigger, ReasoningContent, ReasoningText } from "@/components/assistant-ui/elements/reasoning";
 import { memo, startTransition, useEffect, useId, useState, useMemo, useRef } from "react";
 import { DiffPreview } from "./DiffPreview.jsx";
@@ -13,10 +14,7 @@ import { ToolCard } from "./ToolCard";
 import { PlanToolCardGroup } from "./PlanToolCard.jsx";
 import { CodeOutputPreview } from "@/components/beautiful-ui/CodeBlockFrame.jsx";
 import { GoalMessageCard } from "@/components/GoalComposer.jsx";
-import {
-  DisclosureLeading,
-  DisclosureRowButton,
-} from "./DisclosureLeading.jsx";
+import { DisclosureRowButton } from "./DisclosureLeading.jsx";
 import { UsageBadge } from "./UsageBadge.jsx";
 import { isCreatePlanCard, isDelegationCard } from "@/lib/plan-ui-state.js";
 import {
@@ -133,6 +131,7 @@ import {
   FolderOpen,
   GitBranch,
   Hammer,
+  Lightning,
   Moon,
   Notebook,
   Play,
@@ -673,10 +672,6 @@ function skillActivityLabel(badge) {
   return t("skillUsed").replace("{{name}}", names);
 }
 
-function activityKindLabel(badge) {
-  return isHookSegment(badge) ? t("hookActivity") : t("skillActivity");
-}
-
 function SkillStatusDot({ status }) {
   if (status === "running") {
     return <Spinner className="loading-dots--tool" aria-hidden="true" />;
@@ -714,72 +709,62 @@ function SkillActivityRow({ badge, className }) {
   const hasDetails = isHook && Boolean(
     badge.command || badge.matcher || duration || badge.reason || badge.summary,
   );
-  const label = skillActivityLabel(badge);
-  const icon = <SkillStatusDot status={badge.status} />;
-  const content = (
-    <>
-      <span className="shrink-0">{activityKindLabel(badge)}</span>
-      <span className="codemini-tool-chip min-w-0 truncate text-xs text-(--text-secondary)" title={label}>
-        {label}
-      </span>
-    </>
-  );
+  const label = t(isHook ? "hookActivity" : "skillActivity");
+  const ActivityIcon = isHook ? Lightning : Hammer;
 
   return (
     <div className={cn("codemini-disclosure", className)}>
-      {hasDetails ? (
-        <DisclosureRowButton
-          className="codemini-process-trigger"
-          open={open}
-          onClick={() => setOpen((value) => !value)}
-          icon={icon}
-        >
-          {content}
-        </DisclosureRowButton>
-      ) : (
-        <div className="codemini-disclosure-row msg-process-row codemini-process-trigger">
-          <DisclosureLeading expandable={false}>{icon}</DisclosureLeading>
-          {content}
-        </div>
-      )}
-      {open && hasDetails ? (
-        <div className="codemini-disclosure-tree">
-          {badge.command ? (
-            <CodeOutputPreview label={t("hookDetailsCommand")} content={badge.command} wrap />
-          ) : null}
-          <div className="codemini-disclosure-payload space-y-2.5 px-3 py-2.5 text-xs leading-5 text-(--text-secondary)">
-            <dl className="grid min-w-0 gap-2.5">
-              <div className="flex flex-wrap gap-x-5 gap-y-1">
-                <div className="flex gap-2">
-                  <dt className="text-(--text-muted)">{t("hookDetailsResult")}</dt>
-                  <dd>{hookResultLabel(badge.status)}</dd>
-                </div>
-                {duration ? (
-                  <div className="flex gap-2">
-                    <dt className="text-(--text-muted)">{t("hookDetailsDuration")}</dt>
-                    <dd className="font-mono tabular-nums">{duration}</dd>
-                  </div>
-                ) : null}
-                {badge.matcher ? (
-                  <div className="flex min-w-0 gap-2">
-                    <dt className="shrink-0 text-(--text-muted)">{t("hookDetailsMatcher")}</dt>
-                    <dd className="min-w-0 wrap-anywhere font-mono">{badge.matcher}</dd>
-                  </div>
-                ) : null}
-              </div>
-              {badge.reason ? (
-                <div className="flex gap-2 text-(--accent-red)">
-                  <dt className="shrink-0">{t("hookDetailsReason")}</dt>
-                  <dd className="min-w-0 whitespace-pre-wrap wrap-anywhere">{badge.reason}</dd>
-                </div>
-              ) : null}
-            </dl>
-            {badge.summary && badge.summary !== badge.reason && badge.summary !== badge.command ? (
-              <p className="whitespace-pre-wrap wrap-anywhere">{badge.summary}</p>
+      <ToolCall
+        className="codemini-activity-row min-w-0 max-w-none"
+        label={label}
+        activeLabel={label}
+        icon={<ActivityIcon className="size-3.5" aria-hidden="true" />}
+        query={skillActivityLabel(badge)}
+        running={badge.status === "running"}
+        status={<SkillStatusDot status={badge.status} />}
+        collapsible={hasDetails}
+        open={open}
+        onOpenChange={setOpen}
+      >
+        {hasDetails ? (
+          <div className="codemini-disclosure-tree">
+            {badge.command ? (
+              <CodeOutputPreview label={t("hookDetailsCommand")} content={badge.command} wrap />
             ) : null}
+            <div className="codemini-disclosure-payload space-y-2.5 px-3 py-2.5 text-xs leading-5 text-(--text-secondary)">
+              <dl className="grid min-w-0 gap-2.5">
+                <div className="flex flex-wrap gap-x-5 gap-y-1">
+                  <div className="flex gap-2">
+                    <dt className="text-(--text-muted)">{t("hookDetailsResult")}</dt>
+                    <dd>{hookResultLabel(badge.status)}</dd>
+                  </div>
+                  {duration ? (
+                    <div className="flex gap-2">
+                      <dt className="text-(--text-muted)">{t("hookDetailsDuration")}</dt>
+                      <dd className="font-mono tabular-nums">{duration}</dd>
+                    </div>
+                  ) : null}
+                  {badge.matcher ? (
+                    <div className="flex min-w-0 gap-2">
+                      <dt className="shrink-0 text-(--text-muted)">{t("hookDetailsMatcher")}</dt>
+                      <dd className="min-w-0 wrap-anywhere font-mono">{badge.matcher}</dd>
+                    </div>
+                  ) : null}
+                </div>
+                {badge.reason ? (
+                  <div className="flex gap-2 text-(--accent-red)">
+                    <dt className="shrink-0">{t("hookDetailsReason")}</dt>
+                    <dd className="min-w-0 whitespace-pre-wrap wrap-anywhere">{badge.reason}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              {badge.summary && badge.summary !== badge.reason && badge.summary !== badge.command ? (
+                <p className="whitespace-pre-wrap wrap-anywhere">{badge.summary}</p>
+              ) : null}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </ToolCall>
     </div>
   );
 }
@@ -2132,7 +2117,7 @@ function MessageActions({
             <DialogDescription id={`${descriptionId}-fork`}>{t("forkSessionDescription")}</DialogDescription>
           </DialogHeader>
           <form className="grid min-w-0 gap-4 pt-3" onSubmit={handleFork}>
-            <label className="grid gap-1.5 text-xs font-medium text-(--text-secondary)">
+            <label className="form-field-stack text-xs font-medium text-(--text-secondary)">
               {t("forkTitleLabel")}
               <Input
                 ref={forkInputRef}
