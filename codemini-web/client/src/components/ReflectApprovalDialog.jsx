@@ -88,7 +88,7 @@ export function ReflectApprovalCard({
 
       <DistillationSummary decision={draft.distillation} />
       <FieldGroup className="gap-2">
-        <Field className="flex-col items-stretch gap-1.5">
+        <Field className="form-field-stack items-stretch">
           <FieldTitle>{t("skillContext")}</FieldTitle>
           <FieldContent>
             <Select
@@ -111,7 +111,7 @@ export function ReflectApprovalCard({
         </Field>
         {editMode ? (
           <>
-            <Field className="flex-col items-stretch gap-1.5">
+            <Field className="form-field-stack items-stretch">
               <FieldTitle>{t("name")}</FieldTitle>
               <FieldContent>
                 <Input
@@ -122,7 +122,7 @@ export function ReflectApprovalCard({
                 />
               </FieldContent>
             </Field>
-            <Field className="flex-col items-stretch gap-1.5">
+            <Field className="form-field-stack items-stretch">
               <FieldTitle>{t("description")}</FieldTitle>
               <FieldContent>
                 <Textarea

@@ -156,6 +156,18 @@ export function extractKeyArg(args, toolName) {
   return "";
 }
 
+function countPatchChanges(patch) {
+  if (!patch.includes("@@ -")) return null;
+  let added = 0, removed = 0, inHunk = false;
+  for (const [line] of patch.matchAll(/^(?:diff --git |@@ -|[+-])/gm)) {
+    if (line === "diff --git ") inHunk = false;
+    else if (line === "@@ -") inHunk = true;
+    else if (inHunk && line === "+") added++;
+    else if (inHunk && line === "-") removed++;
+  }
+  return added || removed ? { added, removed } : null;
+}
+
 export function getFileToolMeta(toolName, args, result, summary, fileChange, resultMeta, fileChanges) {
   if (!["edit", "create", "write", "apply_patch", "delete"].includes(toolName)) return null;
   const parsedArgs = parseMaybeJson(args) || {};
@@ -166,7 +178,7 @@ export function getFileToolMeta(toolName, args, result, summary, fileChange, res
   const structuredChanges = Array.isArray(fileChanges) && fileChanges.length
     ? fileChanges
     : (fileChange ? [fileChange] : []);
-  const requestedPath = String(parsedResult.path || parsedArgs.path || "")
+  const requestedPath = String(parsedResult.path || parsedArgs.path || parsedArgs.file_path || parsedArgs.file || "")
     .replace(/\\/g, "/")
     .replace(/^\.\//, "");
   const structuredChange =
@@ -176,11 +188,14 @@ export function getFileToolMeta(toolName, args, result, summary, fileChange, res
           .replace(/\\/g, "/")
           .replace(/^\.\//, "") === requestedPath,
     ) || structuredChanges.find((change) => change && typeof change === "object") || {};
-  const capturedPatch = String(structuredChange.diffPreview || "");
+  const capturedPatch = String(structuredChange.diffPreview || structuredChange.diff_preview ||
+    parsedResult.diff_preview || parsedResult.diffPreview || "");
+  // Count actual changed lines, excluding hunk context and the final newline.
+  const counts = countPatchChanges(capturedPatch);
   const pathText =
     parsedResult.path ||
     structuredChange.path ||
-    parsedArgs.path ||
+    parsedArgs.path || parsedArgs.file_path || parsedArgs.file ||
     "";
   const added = Number(
     parsedResult.lines_added ??
@@ -196,11 +211,11 @@ export function getFileToolMeta(toolName, args, result, summary, fileChange, res
   );
   const oldText =
     toolName === "edit"
-      ? parsedArgs.old_text
+      ? (parsedArgs.old_text ?? parsedArgs.old_string)
       : "";
   const newText =
     toolName === "edit"
-      ? (parsedArgs.new_text ?? parsedArgs.new_content ?? parsedArgs.content)
+      ? (parsedArgs.new_text ?? parsedArgs.new_string ?? parsedArgs.new_content ?? parsedArgs.content)
       : (toolName === "create" || toolName === "write")
         ? (parsedArgs.content ?? extractStringFieldFromPartialJson(args, FILE_CONTENT_KEYS, { allowUnclosed: true }))
       : "";
@@ -217,12 +232,15 @@ export function getFileToolMeta(toolName, args, result, summary, fileChange, res
         structuredChange.action ||
         (toolName === "create" || toolName === "write" ? parsedResult.action || toolName : toolName),
     ),
-    added,
-    removed,
+    added: counts?.added ?? added,
+    removed: counts?.removed ?? removed,
     changedLine,
     diffPreview: String(
-      capturedPatch || structuredChange.diffPreview || parsedResult.diff_preview || "",
+      capturedPatch ||
+        (toolName === "apply_patch" ? parsedArgs.patch_text || parsedArgs.input || parsedArgs.patch : "") || "",
     ),
+    hasOriginal: typeof oldText === "string" && toolName === "edit",
+    hasReplacement: typeof newText === "string" && ["edit", "write", "create"].includes(toolName),
     oldText: typeof oldText === "string" ? oldText : "",
     newText: typeof newText === "string" ? newText : "",
     summary: String(summary || ""),
@@ -278,6 +296,34 @@ export function formatToolDetail(value) {
   }
 }
 
+export function getConversationToolRequest(card, fallback = "") {
+  const raw = card?.arguments;
+  if (raw == null || raw === "") return fallback;
+  const args = parseMaybeJson(raw);
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    const keys = Object.keys(args);
+    if (!keys.length && fallback) return fallback;
+    if (keys.length === 1 && typeof args.command === "string" && isShellToolName(card.name)) {
+      return args.command;
+    }
+  }
+  return args && typeof args === "object" ? formatToolDetail(args) : formatToolDetail(raw);
+}
+
+function formatToolResult(raw) {
+  if (typeof raw === "string" && !raw.trimStart().startsWith("{")) return formatToolDetail(raw);
+  const result = parseMaybeJson(raw);
+  if ((result?.blocked === true || result?.cancelled === true) &&
+      typeof result.reason === "string" && result.reason &&
+      (result.reason === result.review_feedback || result.reason === result.user_feedback)) {
+    // Retain the feedback source without altering the stored tool result.
+    const detail = { ...result };
+    delete detail.reason;
+    return formatToolDetail(detail);
+  }
+  return result ? formatToolDetail(result) : raw;
+}
+
 export function getToolInspectSections(card, { hasFilePreview = false } = {}) {
   const sections = [];
   if (card?.arguments != null && card.arguments !== "") {
@@ -287,7 +333,7 @@ export function getToolInspectSections(card, { hasFilePreview = false } = {}) {
     sections.push({ label: "Summary", value: String(card.summary) });
   }
   if (card?.result && !hasFilePreview) {
-    sections.push({ label: "Result", value: formatToolDetail(card.result) });
+    sections.push({ label: "Result", value: formatToolResult(card.result) });
   }
   return sections;
 }
@@ -295,5 +341,5 @@ export function getToolInspectSections(card, { hasFilePreview = false } = {}) {
 export function getConversationToolOutput(card, { hasFilePreview = false } = {}) {
   if (hasFilePreview) return "";
   if (card?.result == null || card.result === "") return "";
-  return formatToolDetail(card.result);
+  return formatToolResult(card.result);
 }

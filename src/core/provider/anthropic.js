@@ -341,7 +341,9 @@ function extractAssistantResult(data, messages) {
         assistantMessage: buildAssistantMessage({ content: [] })
       };
     }
-    throw new Error('Anthropic gateway returned empty assistant response');
+    const error = new Error('Anthropic gateway returned empty assistant response');
+    if (isCompletionTruncated(finishReason)) error.code = 'MODEL_OUTPUT_LIMIT';
+    throw error;
   }
 
   return {

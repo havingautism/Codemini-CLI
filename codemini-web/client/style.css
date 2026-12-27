@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "tw-shimmer";
+@import "tw-animate-css";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/noto-sans-sc";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -992,25 +994,6 @@
     0 6px 16px rgba(0, 0, 0, 0.065);
 }
 
-/* Dashed empty placeholders — follow data-theme + data-palette tokens */
-.codemini-empty-dashed {
-  border-radius: var(--radius-lg, 0.5rem);
-  border: 1px dashed color-mix(in srgb, var(--text-muted) 52%, var(--border-default));
-  background: color-mix(in srgb, var(--muted) 72%, var(--bg-primary));
-  color: var(--text-muted);
-  text-align: center;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-[data-theme="dark"] .codemini-empty-dashed {
-  border-color: color-mix(in srgb, var(--text-muted) 62%, var(--border-strong));
-  background: color-mix(in srgb,
-      var(--muted) 48%,
-      color-mix(in srgb, var(--bg-secondary) 70%, var(--bg-primary)));
-  color: color-mix(in srgb, var(--text-muted) 92%, var(--text-secondary));
-}
-
 /* ── Thin themed scrollbars ── */
 html {
   font-family: var(--font-sans);
@@ -1300,10 +1283,7 @@ body {
 .codemini-disclosure-row:focus-visible .msg-process-meta__detail,
 .codemini-disclosure-row:hover .codemini-disclosure-leading,
 .codemini-disclosure-row:active .codemini-disclosure-leading,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-leading,
-.codemini-disclosure-row:hover .codemini-disclosure-chevron,
-.codemini-disclosure-row:active .codemini-disclosure-chevron,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-chevron {
+.codemini-disclosure-row:focus-visible .codemini-disclosure-leading {
   color: var(--text-process-detail-hover);
 }
 
@@ -1332,44 +1312,6 @@ body {
   width: 16px;
   height: 16px;
   color: var(--text-process-detail);
-}
-
-.codemini-disclosure-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 1;
-  transition: opacity 100ms var(--ease-out, ease);
-}
-
-.codemini-disclosure-chevron {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  opacity: 0;
-  color: var(--text-process-detail);
-  transition:
-    opacity 100ms var(--ease-out, ease),
-    transform 100ms var(--ease-out, ease);
-}
-
-.codemini-disclosure-row:hover .codemini-disclosure-icon,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-icon,
-.codemini-disclosure-row[aria-expanded="true"] .codemini-disclosure-icon,
-.codemini-disclosure-leading[data-open="true"] .codemini-disclosure-icon {
-  opacity: 0;
-}
-
-.codemini-disclosure-row:hover .codemini-disclosure-chevron,
-.codemini-disclosure-row:focus-visible .codemini-disclosure-chevron,
-.codemini-disclosure-row[aria-expanded="true"] .codemini-disclosure-chevron,
-.codemini-disclosure-leading[data-open="true"] .codemini-disclosure-chevron {
-  opacity: 1;
-}
-
-.codemini-disclosure-row[aria-expanded="true"] .codemini-disclosure-chevron,
-.codemini-disclosure-leading[data-open="true"] .codemini-disclosure-chevron {
-  transform: rotate(90deg);
 }
 
 .codemini-disclosure-row .msg-process-meta__detail {
@@ -1430,39 +1372,39 @@ body {
   margin-bottom: 0;
 }
 
-.codemini-chat-session .msg-body.codemini-goal-md {
-  font-size: 12px;
-  line-height: 1.55;
+.msg-body.codemini-compact-md,
+:root[data-theme] .codemini-chat-session .msg-body.codemini-compact-md {
+  font-size: 13px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.codemini-goal-md :is(h1, h2, h3, h4, h5, h6) {
-  margin: 0.75em 0 0.3em;
+.codemini-compact-md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 8px 0 3px;
   font-size: 1em;
   line-height: 1.4;
 }
 
-.codemini-goal-md :is(h1, h2) {
-  font-size: 1.1em;
+.codemini-compact-md :is(h1, h2) {
+  font-size: 14px;
 }
 
-.codemini-goal-md :is(p, ul, ol) {
-  margin-block: 0.3em;
+.codemini-compact-md :is(p, ul, ol) {
+  margin-block: 3px;
 }
 
-.codemini-goal-md p {
+.codemini-compact-md p {
   white-space: pre-line;
 }
 
-.codemini-goal-md li {
-  margin-block: 0.15em;
+.codemini-compact-md :is(ul, ol) {
+  padding-inline-start: 1.4em;
+  list-style-position: outside;
 }
 
-/* A compact task brief, not a second full-size chat message. */
-.codemini-chat-session .codemini-delegation-brief-content .msg-body {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+.codemini-compact-md li {
+  margin-block: 2px;
+  padding: 0;
 }
 
 .codemini-disclosure-tree .codemini-disclosure,
@@ -1640,9 +1582,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .codemini-disclosure-row,
-  .codemini-disclosure-icon,
-  .codemini-disclosure-chevron {
+  .codemini-disclosure-row {
     transition: none;
   }
 }
@@ -1661,11 +1601,6 @@ body {
 }
 
 /* File mutations stay scan-friendly in the transcript and reveal their diff in place. */
-.codemini-file-tool-row {
-  gap: 6px;
-  padding-block: 4px;
-}
-
 .codemini-tool-output-body {
   margin-top: 4px;
   min-width: 0;
@@ -1680,29 +1615,6 @@ body {
 .codemini-tool-output-body .codemini-file-preview-gutter {
   --gutter-extra: 0ch;
   width: 3ch;
-}
-
-.codemini-task-spinner {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid color-mix(in srgb, var(--accent-blue) 24%, transparent);
-  border-top-color: var(--accent-blue);
-  border-radius: 50%;
-  animation: codemini-task-spinner-spin 0.85s linear infinite;
-}
-
-@keyframes codemini-task-spinner-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .codemini-task-spinner {
-    animation: none;
-    border-color: color-mix(in srgb, var(--accent-blue) 42%, transparent);
-    border-top-color: var(--accent-blue);
-  }
 }
 
 .codemini-status-chip {
@@ -1842,7 +1754,6 @@ body {
   position: relative;
   isolation: isolate;
   border: 1px solid var(--input-shell-rim);
-  border-radius: var(--radius-xl);
   background: var(--input-shell-glass);
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
@@ -1920,63 +1831,6 @@ body {
 [data-theme="dark"] .codemini-input-shell:focus-within {
   --input-shell-glass: color-mix(in srgb, var(--control-bg) 78%, transparent);
   background: var(--input-shell-glass);
-}
-
-.codemini-input-queue {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--surface-edge) 85%, transparent);
-}
-
-.codemini-input-queue-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 2px;
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.3;
-}
-
-.codemini-input-queue-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 7.5rem;
-  overflow-y: auto;
-}
-
-.codemini-input-queue-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 6px 8px;
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.codemini-input-queue-item--next {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--interactive-hover) 88%, transparent);
-  box-shadow: inset 0 0 0 1px var(--surface-edge);
-}
-
-.codemini-input-queue-dot {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
-}
-
-.codemini-input-queue-item--next .codemini-input-queue-dot {
-  background: var(--accent-purple);
 }
 
 .codemini-input-queue-actions {
@@ -3135,10 +2989,7 @@ samp {
   flex-wrap: wrap;
 }
 .codemini-token-activity h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); }
-.codemini-token-activity__controls { display: flex; gap: 4px; }
-.codemini-token-activity__controls button { padding: 5px 9px; border-radius: 6px; color: var(--text-muted); cursor: pointer; }
-.codemini-token-activity__controls button[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--text-primary); }
-.codemini-token-activity__controls button:disabled, .codemini-token-activity__filter-trigger:disabled { opacity: 0.4; cursor: default; }
+.codemini-token-activity__filter-trigger:disabled { opacity: 0.4; cursor: default; }
 .codemini-token-activity__filters { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 14px; }
 .codemini-token-activity__filter { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 11px; }
 .codemini-token-activity__filter-trigger { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px; border: 1px solid color-mix(in srgb, var(--border-default) 50%, transparent); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 12px; cursor: pointer; }
@@ -3767,22 +3618,6 @@ samp {
   box-shadow: none !important;
 }
 
-:root:not([data-theme="dark"]) .settings-segmented {
-  border-color: transparent;
-  background: var(--bg-subtle);
-  box-shadow: none;
-}
-
-:root:not([data-theme="dark"]) .settings-segmented-item:hover {
-  background: var(--bg-hover);
-}
-
-:root:not([data-theme="dark"]) .settings-segmented-item[data-state="on"] {
-  background: var(--selected-bg) !important;
-  color: var(--text-primary);
-  box-shadow: none !important;
-}
-
 /* Shiki dual-theme syntax highlighting */
 [data-theme="light"] .msg-body [data-streamdown="code-block-body"] span[style*="--shiki-light"],
 [data-theme="light"] .codemini-file-preview-source span[style*="--shiki-light"] {
@@ -4089,14 +3924,14 @@ samp {
   justify-content: center;
   flex-shrink: 0;
   border: 0;
-  border-radius: 0.375rem;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
 }
 
 .codemini-terminal-action:hover {
-  background: var(--bg-hover);
+  background: var(--control-hover);
   color: var(--text-primary);
 }
 

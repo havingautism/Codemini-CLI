@@ -49,7 +49,8 @@ import { createToolResultStore } from './tool-result-store.js';
 import { parseModelJsonObject } from './model-json.js';
 import { modelSupportsVision, omitModelImages } from './model-vision.js';
 import { getEnabledFastModel, resolveAuxiliaryModel, resolveModelReasoningOptions, resolveModelTimeoutMs, resolvePlanningOptions } from './model-settings.js';
-import { beginGoalState, buildGoalRoundGuidance, controlGoalState, isTransientGoalModelError, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
+import { beginGoalState, buildGoalRoundGuidance, controlGoalState, goalRetryDelay, isTransientGoalModelError, normalizeGoalRequest, publicGoalState, readGoalState, runGoalState } from './goal-mode.js';
+import { normalizeMaxRetries } from './provider/fetch-with-retry.js';
 import { trimInline, normalizePath } from './string-utils.js';
 import { normalizeAssumptionItems } from './tool-args-helpers.js';
 import fs from 'node:fs/promises';
@@ -6443,7 +6444,6 @@ async function askModelInSession({
     },
   });
   let loopResult;
-  let remainingGoalModelRetries = 2;
   try {
     loopResult = await runAgentLoop({
       systemPrompt: skipSystemPromptInsert ? '' : effectiveSystemPrompt,
@@ -6578,11 +6578,10 @@ async function askModelInSession({
               result = await request();
               break;
             } catch (error) {
-              const retryDelayMs = Math.max(250, error?.retryAfterMs || 0);
+              const retryDelayMs = goalRetryDelay(error, attempt, resolveModelTimeoutMs(config));
               if (signal?.aborted || !goalModelRequest || started
-                  || attempt >= 1 || remainingGoalModelRetries <= 0
-                  || retryDelayMs > 30_000 || !isTransientGoalModelError(error)) throw error;
-              remainingGoalModelRetries -= 1;
+                  || attempt >= normalizeMaxRetries(config.gateway.max_retries ?? 2)
+                  || retryDelayMs === null || !isTransientGoalModelError(error, { allowInterruption: true })) throw error;
               // No text, reasoning or tool delta has been emitted from this
               // request. Reuse exact history (including finished tool receipts)
               // without replaying the Agent loop or changing permission policy.
@@ -6602,6 +6601,9 @@ async function askModelInSession({
           if (goalModelRequest && !signal?.aborted) {
             throw Object.assign(new Error(error?.message || 'Model request failed', { cause: error }), {
               goalModelRequestFailure: true,
+              // Before the first delta we already retried this exact request.
+              // Only an interrupted partial reply can need a new continuation.
+              goalRequestExhausted: !started,
               ...(error?.httpStatus ? { httpStatus: error.httpStatus } : {}),
               ...(Number.isFinite(error?.retryAfterMs) ? { retryAfterMs: error.retryAfterMs } : {}),
               ...(error?.code ? { code: error.code } : {}),
@@ -9690,7 +9692,7 @@ export async function createChatRuntime({
               state.constraints && `Constraints: ${state.constraints}`
             ].filter(Boolean).join('\n\n');
             const prompt = [
-              'Work toward the active session objective. Gather actual verification evidence before claiming completion.',
+              'Work toward the active session objective.',
               goalReviewRequest,
               buildGoalRoundGuidance(state),
               feedback && `Previous acceptance check: ${feedback}\nAddress only what is still missing. Verify any earlier side effect by inspecting its receipt or current state before considering a retry.`,

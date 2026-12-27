@@ -9,7 +9,8 @@ import { createChatRuntime } from '../src/core/chat-runtime.js';
 import * as scheduled from '../src/core/scheduled-task-store.js';
 import { executeScheduledRun } from '../src/core/scheduled-worker.js';
 import { saveConfig } from '../src/core/config-store.js';
-import { beginGoalState, normalizeGoalRequest, readGoalState, runGoalState } from '../src/core/goal-mode.js';
+import { resolveProfileConfig } from '../src/core/model-profiles.js';
+import { beginGoalState, controlGoalState, normalizeGoalRequest, readGoalState, runGoalState } from '../src/core/goal-mode.js';
 import { createSession, loadSession } from '../src/core/session-store.js';
 import { loadSessionFromSqlite } from '../src/core/session-sqlite-store.js';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
@@ -601,6 +602,149 @@ test('a Goal can finish a milestone past 24 work steps before handing off to the
   assert.match(result.goalState.progressMarkdown, /Last submitted handoff|上一份交接/);
 });
 
+test('Goal accepts the actual essays after a denied optional word count without executing or retrying the command', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-essays-'));
+  const previous = { dir: process.env.CODEMINI_GLOBAL_DIR, fetch: globalThis.fetch };
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  let runtime;
+  t.after(async () => {
+    await runtime?.dispose();
+    globalThis.fetch = previous.fetch;
+    closeSqliteDatabasesForTests();
+    if (previous.dir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous.dir;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const config = {
+    sdk: { provider: 'openai-compatible' },
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', max_retries: 0 },
+    model: { name: 'fixture', reasoning_enabled: false },
+    execution: { mode: 'code', approval_mode: 'auto', max_steps: 4 },
+    permission: { shell: { 'fixture-forbidden-operation *': 'deny' } },
+    sandbox: { enabled: false }, memory: { enabled: false },
+  };
+  await saveConfig(config);
+  const session = await createSession(dir);
+  const titles = ['雨后——初晴', '“春天”来了', '山里的夜晚'];
+  const essays = titles.map(title => title + '\n' + '屋檐下的雨滴落在石阶上。'.repeat(100));
+  const windows = process.platform === 'win32';
+  let work = 0;
+  let reviews = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.stream) {
+      const reply = content => Response.json({ choices: [{ message: { content } }] });
+      if (!body.messages[0].content.startsWith('Independently assess')) return reply('Fixture');
+      reviews++;
+      const packet = JSON.parse(body.messages.at(-1).content);
+      assert.deepEqual(packet.machineEvidence, []);
+      assert.match(packet.permissionReason, /invalid-structure/);
+      assert.equal(packet.answer, essays.join('\n\n'));
+      assert.doesNotMatch(packet.answer, /goal-handoff|Length/);
+      assert.match(packet.agentReport, /## Milestone/);
+      return reply(JSON.stringify({ verdict: 'done', reason: '三篇正文齐全。', delivery: 'text_only',
+        deniedOperations: 'optional', checks: [{ criterionId: 'c1', quote: titles[0] }] }));
+    }
+    work++;
+    assert.ok(work <= 2);
+    if (work === 1) assert.match(body.messages.at(-1).content, /deliver the complete requested text/);
+    const delta = work === 1 ? { content: essays[0], tool_calls: [{ index: 0, id: 'count', type: 'function',
+      function: { name: windows ? 'Powershell' : 'Bash',
+        arguments: JSON.stringify({ command: windows ? "Write-Output '雨后——初晴'.Length" : 'echo |' }) } }] }
+      : { content: essays.slice(1).join('\n\n') + '\n<goal-handoff>\n## Milestone\n写作\n## Verification\n已检查\n## Next\n无\n</goal-handoff>' };
+    return new Response(sse({ choices: [{ index: 0, delta, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }] })
+      + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  runtime = await createChatRuntime({ config, session, workspaceRoot: dir, systemPrompt: 'Fixture.',
+    requestToolApproval: async () => assert.fail('No elevated access') });
+  const { goalState } = await runtime.submitMessage({ goalState: { objective: '写三篇作文，题材不限', autoContinue: true } });
+  assert.equal(goalState.status, 'completed', goalState.reason);
+  assert.equal(goalState.iteration, 1);
+  assert.equal(work, 2);
+  assert.equal(reviews, 1);
+  const denied = (await loadSession(session.id)).messages.find(msg => msg.tool_call_id === 'count');
+  assert.equal(denied.tool_status, 'blocked');
+  assert.equal(denied.tool_permission.executed, false);
+  assert.equal(readGoalState(session.id).permissionBlock, '');
+});
+
+test('Goal checks text citations per criterion, preserves them for review, and keeps external work gated', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-text-'));
+  const previous = { dir: process.env.CODEMINI_GLOBAL_DIR, fetch: globalThis.fetch };
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    globalThis.fetch = previous.fetch;
+    closeSqliteDatabasesForTests();
+    if (previous.dir === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous.dir;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const config = { gateway: { base_url: 'http://127.0.0.1:9/v1' }, model: { name: 'fixture' } };
+  const reply = verdict => Response.json({ choices: [{ message: { content: JSON.stringify(verdict) } }] });
+  const session = await createSession(dir);
+  const start = request => beginGoalState(session.id, normalizeGoalRequest({ roundLimit: 1, ...request })).goalState;
+  const run = (goalState, execute) => runGoalState({ session, goalState, config, execute, signal: new AbortController().signal });
+  const text = 'Bonjour. Au revoir.\n<goal-handoff>\n## Next\nHANDOFF_ONLY\n</goal-handoff>';
+  const translate = { objective: 'Translate into French', criteria: 'Hello\nGoodbye' };
+  const done = { verdict: 'done', reason: 'Verified', delivery: 'text_only',
+    checks: [{ criterionId: 'c1', quote: 'Bonjour' }, { criterionId: 'c2', quote: 'Au revoir' }] };
+  for (const quote of ['HANDOFF_ONLY', 'invented', ' ']) {
+    globalThis.fetch = async () => reply({ ...done, checks: [done.checks[0], { criterionId: 'c2', quote }] });
+    const rejected = await run(start(translate), async () => ({ type: 'assistant', text }));
+    assert.equal(rejected.goalState.status, 'exhausted');
+    assert.match(rejected.goalState.reason, /Goodbye/);
+  }
+  globalThis.fetch = async () => reply({});
+  const paused = await run(start(translate), async () => ({ type: 'assistant', text }));
+  assert.equal(paused.goalState.retryAcceptance, true);
+  const resumed = beginGoalState(session.id, { action: 'resume', id: paused.goalState.id }).goalState;
+  globalThis.fetch = async (_url, { body }) => {
+    const packet = JSON.parse(JSON.parse(body).messages.at(-1).content);
+    assert.equal(packet.answer, 'Bonjour. Au revoir.');
+    assert.deepEqual(packet.machineEvidence, []);
+    return reply(done);
+  };
+  const completed = await run(resumed, async () => assert.fail('Do not repeat writing'));
+  assert.equal(completed.goalState.status, 'completed');
+  assert.equal(readGoalState(session.id).pendingAcceptance, null);
+
+  // Only new verified criteria reset the stall counter. Earlier text cannot
+  // fill gaps in a later answer, or sustain an unlimited run indefinitely.
+  const permissionReason = 'Permission denied';
+  let round = 0;
+  globalThis.fetch = async () => reply({ ...done, deniedOperations: 'optional' });
+  const stalled = await run(start({ ...translate, roundLimit: null }), async () => {
+    round++;
+    assert.ok(round <= 5);
+    return { type: 'assistant', text: round === 1 ? 'Bonjour' : 'Au revoir',
+      permissionReason: round === 1 ? permissionReason : '' };
+  });
+  assert.equal(stalled.goalState.status, 'paused');
+  assert.equal(stalled.goalState.iteration, 5);
+  assert.match(stalled.goalState.reason, /Hello/);
+  assert.doesNotMatch(stalled.goalState.reason, /Permission denied/);
+  controlGoalState(session.id, 'clear', stalled.goalState.id);
+
+  const read = async () => {
+    session.messages.push(
+      { role: 'assistant', tool_calls: [{ id: 'a', function: { name: 'read' } }, { id: 'b', function: { name: 'Powershell' } }] },
+      { role: 'tool', tool_call_id: 'a', tool_status: 'done', content: 'sample' },
+      { role: 'tool', tool_call_id: 'b', tool_status: 'blocked', content: permissionReason, tool_permission: { executed: false } },
+    );
+    return { type: 'assistant', text: 'Read sample', permissionReason };
+  };
+  const external = { verdict: 'done', reason: 'Read', delivery: 'external', deniedOperations: 'optional',
+    checks: [{ criterionId: 'c1', evidenceIds: ['r1-e1'] }] };
+  globalThis.fetch = async () => reply(external);
+  assert.equal((await run(start({ objective: 'Read sample' }), read)).goalState.status, 'completed');
+  globalThis.fetch = async () => reply({ ...external, checks: [{ criterionId: 'c1', quote: 'Bonjour' }] });
+  assert.equal((await run(start({ objective: 'Translate and save a file' }), async () => ({ type: 'assistant', text }))).goalState.status, 'exhausted');
+  globalThis.fetch = async () => reply({ ...external, deniedOperations: 'required' });
+  const blocked = await run(start({ objective: 'Read sample and run the command' }), read);
+  assert.equal(blocked.goalState.status, 'paused');
+  assert.equal(blocked.goalState.reason, permissionReason);
+});
+
 test('Goal continues independent authorized work after a shell structure denial and retries only a transient acceptance call', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-error-recovery-'));
   const previousDir = process.env.CODEMINI_GLOBAL_DIR;
@@ -615,7 +759,7 @@ test('Goal continues independent authorized work after a shell structure denial 
   });
   const config = {
     sdk: { provider: 'openai-compatible' },
-    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', timeout_ms: 3000, max_retries: 0 },
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', timeout_ms: 3000, max_retries: 1 },
     model: { name: 'fixture', reasoning_enabled: false },
     execution: { mode: 'normal', approval_mode: 'full_access', max_steps: 6 },
     permission: { shell: { 'fixture-forbidden-operation *': 'deny' } },
@@ -736,7 +880,7 @@ test('a policy block can retry tool-free acceptance, not the denied operation', 
       return new Response('private gateway details', { status: 503 });
     };
     const { goalState: unavailable } = await run(retry, async () => assert.fail('must not replay execution'));
-    assert.equal(requests, autoContinue ? 3 : 2);
+    assert.equal(requests, 3, 'gateway retries are independent of auto-continue');
     assert.equal(unavailable.iteration, paused.iteration);
     assert.equal(unavailable.retryAcceptance, true);
     assert.equal(unavailable.permissionBlock, reason);
@@ -772,6 +916,123 @@ test('a policy block can retry tool-free acceptance, not the denied operation', 
   }
 });
 
+test('Goal retries the saved review with fresh background profile timeouts independently of the main model', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-profile-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const session = await createSession(dir);
+  const background = { id: 'lite', model: 'judge', timeout_ms: 78000, max_retries: 3, max_output_tokens: 4096 };
+  const config = resolveProfileConfig({
+    gateway: { base_url: 'http://127.0.0.1:9/v1', timeout_ms: 45000, max_retries: 1 },
+    model_profiles: { enabled: true, assignments: { main: 'main', background: 'lite', review: 'main' },
+      profiles: [{ id: 'main', model: 'work', timeout_ms: 1500, max_retries: 0 }, background] },
+  });
+  const initial = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Translate hello', roundLimit: 1 })).goalState;
+  const controller = new AbortController();
+  const run = (state, execute = () => assert.fail('must not replay work')) =>
+    runGoalState({ session, goalState: state, config, signal: controller.signal, execute });
+  const resume = () => beginGoalState(session.id, { action: 'resume', id: initial.id, autoContinue: true }).goalState;
+  const timers = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    const attempt = new AbortController();
+    timers.push({ ms, attempt });
+    return attempt.signal;
+  });
+  const packets = [];
+  const success = () => Response.json({ choices: [{ message: { content: JSON.stringify({
+    verdict: 'done', delivery: 'text_only', reason: 'Correct', checks: [{ criterionId: 'c1', quote: 'Bonjour' }],
+  }) } }] });
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, 'judge');
+    assert.equal(body.max_tokens, 4096);
+    assert.ok(!init.signal.aborted);
+    packets.push(body.messages.at(-1));
+    if (packets.length <= 2) {
+      timers.at(-1).attempt.abort(new DOMException('expired', 'TimeoutError'));
+      init.signal.throwIfAborted();
+    }
+    if (packets.length === 3) return new Response('private error', { status: 503 });
+    if (packets.length <= 5) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    if (packets.length === 6) return Response.json({ choices: [{ message: { content: '' } }] });
+    return success();
+  });
+  const first = await run(initial, () => ({ type: 'assistant', text: 'Bonjour' }));
+  assert.equal(first.goalState.retryAcceptance, true);
+  assert.match(first.goalState.reason, /ECONNRESET.*judge.*78.*3\/3/);
+  assert.doesNotMatch(first.goalState.reason, /private error/);
+  assert.equal(controller.signal.aborted, false);
+  assert.deepEqual(timers.map(item => item.ms), [78000, 78000, 78000, 78000]);
+  background.max_retries = 0;
+  const zero = await run(resume());
+  assert.match(zero.goalState.reason, /0\/0/);
+  assert.equal(packets.length, 5);
+  delete background.max_retries;
+  delete background.timeout_ms;
+  const final = await run(resume());
+  assert.equal(final.goalState.status, 'completed', final.goalState.reason);
+  assert.equal(final.goalState.iteration, 1);
+  assert.deepEqual(timers.slice(4).map(item => item.ms), [78000, 45000, 45000]);
+  assert.equal(packets.length, 7);
+  for (const packet of packets) assert.deepEqual(packet, packets[0]);
+});
+
+test('Goal distinguishes output limits, broken JSON and cancellation without trusting partial verdicts', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-review-errors-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const proof = JSON.stringify({ verdict: 'done', delivery: 'text_only', reason: 'OK',
+    checks: [{ criterionId: 'c1', quote: 'Bonjour' }] });
+  for (const provider of ['openai-compatible', 'anthropic']) {
+    const session = await createSession(dir);
+    const config = { sdk: { provider }, gateway: { base_url: 'http://127.0.0.1:9/v1', max_retries: 1 }, model: { name: 'fixture' } };
+    const start = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Translate hello', autoContinue: true })).goalState;
+    const resume = () => beginGoalState(session.id, { action: 'resume', id: start.id }).goalState;
+    const controller = new AbortController();
+    let calls = 0;
+    let work = 0;
+    let stop = false;
+    const run = goalState => runGoalState({ session, goalState, config, signal: controller.signal,
+      execute: async () => { work++; return { type: 'assistant', text: 'Bonjour' }; },
+      onState: state => { if (stop && state.checking && state.recovering) controller.abort(); },
+    });
+    const mock = t.mock.method(globalThis, 'fetch', async () => {
+      if (++calls > 2) return new Response('not-json-private-response');
+      const text = calls === 1 ? '' : proof;
+      return provider === 'anthropic'
+        ? Response.json({ content: [{ type: 'text', text }], stop_reason: 'max_tokens' })
+        : Response.json({ choices: [{ message: { content: text }, finish_reason: 'length' }] });
+    });
+    const limited = await run(start);
+    assert.equal(limited.goalState.retryAcceptance, true);
+    assert.match(limited.goalState.reason, /输出上限|output limit/);
+    assert.equal(calls, 2);
+    const invalid = await run(resume());
+    assert.match(invalid.goalState.reason, /JSON/);
+    assert.doesNotMatch(invalid.goalState.reason, /private/);
+    assert.equal(calls, 4);
+    stop = true;
+    const cancelled = await run(resume());
+    assert.equal(cancelled.goalState.status, 'paused');
+    assert.equal(cancelled.goalState.retryAcceptance, true);
+    assert.equal(calls, 5);
+    assert.equal(work, 1);
+    mock.mock.restore();
+  }
+});
+
 test('Goal pauses when the acceptance gateway asks to retry beyond the review budget', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-rate-limit-'));
   const previous = { dir: process.env.CODEMINI_GLOBAL_DIR, fetch: globalThis.fetch };
@@ -793,7 +1054,7 @@ test('Goal pauses when the acceptance gateway asks to retry beyond the review bu
     };
     const { goalState: paused } = await runGoalState({
       session, goalState, signal: new AbortController().signal,
-      config: { sdk: { provider }, gateway: { base_url: 'http://127.0.0.1:9/v1' }, model: { name: 'fixture' } },
+      config: { sdk: { provider }, gateway: { base_url: 'http://127.0.0.1:9/v1', timeout_ms: 60000 }, model: { name: 'fixture' } },
       execute: async () => ({ type: 'assistant', text: 'Ready for review.' }),
     });
     assert.equal(requests, 1, provider);
@@ -846,8 +1107,8 @@ test('resuming pending acceptance after a failed pwsh command can recover withou
   assert.equal(reviews, 2);
   assert.ok(states.some(state => state.iteration === 2 && state.status === 'active' && !state.checking));
 
-  // Expiry of the shared Lite budget must prevent further retries without
-  // aborting the parent turn.
+  // An explicit zero disables timeout retries without aborting the parent turn.
+  config.gateway.max_retries = 0;
   config.model.fast_timeout_ms = 600000;
   const next = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Check again', autoContinue: true })).goalState;
   const deadline = new AbortController();
@@ -871,6 +1132,54 @@ test('resuming pending acceptance after a failed pwsh command can recover withou
   assert.equal(expired.goalState.status, 'paused');
   assert.match(expired.goalState.reason, /timed out|验收超时/);
   assert.equal(readGoalState(session.id).acceptancePending, true);
+});
+
+test('Goal can diagnose a failed sibling after pending acceptance, then gets fresh retries after verified progress', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-mixed-'));
+  const previous = process.env.CODEMINI_GLOBAL_DIR;
+  process.env.CODEMINI_GLOBAL_DIR = dir;
+  t.after(async () => {
+    closeSqliteDatabasesForTests();
+    if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
+    else process.env.CODEMINI_GLOBAL_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const session = await createSession(dir);
+  const config = { gateway: { base_url: 'http://127.0.0.1:9/v1' }, model: { name: 'fixture' } };
+  const run = (goalState, execute) => runGoalState({ session, goalState, config, execute, signal: new AbortController().signal });
+  const start = beginGoalState(session.id, normalizeGoalRequest({ objective: 'Verify files', roundLimit: 3, autoContinue: true })).goalState;
+  let reviews = 0;
+  const reply = content => Response.json({ choices: [{ message: { content } }] });
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++reviews === 1) return new Response('unauthorized', { status: 401 });
+    if (reviews === 2) return reply('invalid verdict');
+    if (reviews === 3) throw new DOMException('Gateway closed', 'AbortError');
+    return reply(JSON.stringify({ verdict: reviews === 4 ? 'continue' : 'done', reason: 'Check next file',
+      checks: [{ criterionId: 'c1', evidenceIds: [reviews === 4 ? 'r2-e1' : 'r3-e1'] }] }));
+  });
+  const paused = await run(start, async () => {
+    session.messages.push(
+      { role: 'assistant', tool_calls: ['a', 'b'].map(id => ({ id, function: { name: 'read' } })) },
+      { role: 'tool', tool_call_id: 'a', tool_status: 'error', content: 'Missing file' },
+      { role: 'tool', tool_call_id: 'b', tool_status: 'done', content: 'Other file' });
+    return { type: 'assistant', text: 'One read failed.' };
+  });
+  assert.equal(paused.goalState.retryAcceptance, true);
+  assert.match(paused.goalState.reason, /401/);
+  const resumed = beginGoalState(session.id, { action: 'resume', id: start.id }).goalState;
+  const rounds = [];
+  const result = await run(resumed, async ({ iteration }, feedback) => {
+    rounds.push(iteration);
+    if (iteration === 2) assert.match(feedback, /authorized alternative|已授权/);
+    if (rounds.length === 2) return { type: 'assistant', stopReason: 'incomplete_retries' };
+    session.messages.push(
+      { role: 'assistant', tool_calls: [{ id: 'verify', function: { name: 'read' } }] },
+      { role: 'tool', tool_call_id: 'verify', tool_status: 'done', content: 'Verified ' + iteration });
+    return { type: 'assistant', text: 'Verified' };
+  });
+  assert.equal(result.goalState.status, 'completed', result.goalState.reason);
+  assert.deepEqual(rounds, [2, 3, 3]);
+  assert.equal(reviews, 5);
 });
 
 test('Changing error text and repeating the same successful read cannot sustain an unlimited Goal', async t => {
@@ -911,7 +1220,7 @@ test('Changing error text and repeating the same successful read cannot sustain 
   assert.match(result.goalState.reason, /No new machine evidence/);
 });
 
-test('Goal model request retries identical tool history once, pauses on permanent or partial output, and preserves completed tools', async t => {
+test('Goal work uses per-request retries, pauses on permanent or partial output, and preserves completed tools', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-goal-model-retry-'));
   const previousDir = process.env.CODEMINI_GLOBAL_DIR;
   const originalFetch = globalThis.fetch;
@@ -926,7 +1235,7 @@ test('Goal model request retries identical tool history once, pauses on permanen
   await fs.writeFile(path.join(dir, 'result.txt'), 'Read once, then continue from this receipt.');
   const config = {
     sdk: { provider: 'openai-compatible' },
-    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', timeout_ms: 3000, max_retries: 7 },
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture', timeout_ms: 3000, max_retries: 2 },
     model: { name: 'fixture', reasoning_enabled: false },
     execution: { mode: 'normal', approval_mode: 'full_access', max_steps: 6 },
     sandbox: { enabled: false }, memory: { enabled: false },
@@ -983,13 +1292,15 @@ test('Goal model request retries identical tool history once, pauses on permanen
     };
     const runtime = await createChatRuntime({ config, session, workspaceRoot: dir, systemPrompt: 'Fixture.' });
     try {
-      const result = await runtime.submitMessage({ goalState: { objective: 'Verify the saved result', roundLimit: 1 } }, event => {
+      const result = await runtime.submitMessage({ goalState: {
+        objective: 'Verify the saved result', roundLimit: 1, autoContinue: scenario === 'exhausted',
+      } }, event => {
         if (event.type === 'tool:start' && event.name === 'read') reads++;
       });
       const recovered = scenario === 'recovery' || scenario === 'rate-limit';
       assert.equal(result.goalState.status, recovered ? 'completed' : 'paused', `${scenario}: ${result.goalState.reason}`);
       assert.equal(result.goalState.iteration, 1, scenario);
-      assert.equal(requests, ['permanent', 'partial', 'long-rate-limit'].includes(scenario) ? 2 : 3, scenario);
+      assert.equal(requests, scenario === 'exhausted' ? 4 : recovered ? 3 : 2, scenario);
       assert.equal(reviews, recovered ? 1 : 0, scenario);
       assert.equal(reads, 1, scenario);
       const saved = await loadSession(session.id);
@@ -1059,8 +1370,9 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
     sandbox: { enabled: false }, memory: { enabled: false },
   };
   await saveConfig(config);
-  for (const scenario of ['socket', 'eof', 'length', 'tool-fragment', 'limit', 'manual-stop', '401', 'retry-after', 'review-invalid']) {
+  for (const scenario of ['provider-abort', 'premature-close', 'socket', 'eof', 'length', 'tool-fragment', 'limit', 'manual-stop', '401', 'retry-after', 'review-invalid']) {
     const session = await createSession(dir);
+    const mixedBatch = scenario === 'provider-abort';
     const controller = new AbortController();
     let requests = 0;
     let reads = 0;
@@ -1078,11 +1390,19 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
         reviews++;
         if (scenario === 'review-invalid' && reviews === 1) return respond('Not parseable');
         const { machineEvidence } = JSON.parse(body.messages.at(-1).content);
-        assert.equal(machineEvidence.length, 1, scenario);
+        assert.deepEqual(machineEvidence.map(item => item.status), mixedBatch ? ['error', 'done'] : ['done'], scenario);
         return respond(JSON.stringify({ verdict: 'done', reason: 'Verified',
-          checks: [{ criterionId: 'c1', evidenceIds: [machineEvidence[0].evidenceId] }] }));
+          checks: [{ criterionId: 'c1', evidenceIds: [machineEvidence.at(-1).evidenceId] }] }));
       }
-      if (++requests === 1) return stream(frames(call('read-once', '{"path":"receipt.txt"}'), 'tool_calls') + 'data: [DONE]\n\n');
+      if (++requests === 1) {
+        const batch = call('read-once', '{"path":"receipt.txt"}');
+        if (mixedBatch) {
+          batch.tool_calls[0].index = 1;
+          batch.tool_calls.unshift(call('missing', '{"path":"missing.txt"}').tool_calls[0]);
+        }
+        return stream(frames(batch, 'tool_calls') + 'data: [DONE]\n\n');
+      }
+      if (mixedBatch) assert.equal(body.messages.filter(item => item.role === 'tool' && item.tool_call_id === 'missing').length, 1);
       assert.equal(body.messages.filter(item => item.role === 'tool' && item.tool_call_id === 'read-once').length, 1);
       if (requests === 2 || scenario === 'limit') {
         if (scenario === 'review-invalid') return stream(frames({ content: 'Verified with the earlier receipt.' }, 'stop') + 'data: [DONE]\n\n');
@@ -1091,10 +1411,11 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
         if (scenario === 'tool-fragment') return stream(frames(call('not-authorized-by-stream', '{"path":"receipt.txt"}')));
         const fragment = frames({ content: 'Partial draft, not proof.' }, scenario === 'length' ? 'length' : null);
         if (scenario === 'length') return stream(fragment + 'data: [DONE]\n\n');
-        if (scenario === 'socket') {
+        if (['provider-abort', 'premature-close', 'socket'].includes(scenario)) {
           let delivered = false;
           return stream(new ReadableStream({ pull(output) {
-            if (delivered) output.error(Object.assign(new Error('closed'), { code: 'ECONNRESET' }));
+            if (delivered) output.error(scenario === 'provider-abort' ? new DOMException('Gateway closed', 'AbortError')
+              : Object.assign(new Error('closed'), { code: scenario === 'socket' ? 'ECONNRESET' : 'ERR_STREAM_PREMATURE_CLOSE' }));
             else { delivered = true; output.enqueue(new TextEncoder().encode(fragment)); }
           } }));
         }
@@ -1117,7 +1438,7 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
         }
         if (event.type === 'tool:start' && event.name === 'read') reads++;
       });
-      const done = ['socket', 'eof', 'length', 'tool-fragment', 'review-invalid'].includes(scenario);
+      const done = ['provider-abort', 'premature-close', 'socket', 'eof', 'length', 'tool-fragment', 'review-invalid'].includes(scenario);
       assert.equal(result.goalState.status, done ? 'completed' : 'paused', `${scenario}: ${result.goalState.reason}`);
       assert.equal(result.goalState.autoContinue, true);
       assert.equal(result.goalState.recovering, undefined);
@@ -1125,10 +1446,10 @@ test('opt-in Goal resumes an interrupted answer on the same round without rerunn
       assert.equal(recoveries, scenario === 'limit' ? 2 : done || scenario === 'manual-stop' ? 1 : 0, scenario);
       assert.equal(requests, scenario === 'limit' ? 4 : done && scenario !== 'review-invalid' ? 3 : 2, scenario);
       assert.equal(reviews, scenario === 'review-invalid' ? 2 : done ? 1 : 0, scenario);
-      assert.equal(reads, 1, scenario);
-      assert.equal(readGoalState(session.id).evidence.length, 1, scenario);
+      assert.equal(reads, mixedBatch ? 2 : 1, scenario);
+      assert.equal(readGoalState(session.id).evidence.length, reads, scenario);
       const saved = await loadSession(session.id);
-      assert.equal(saved.messages.filter(item => item.role === 'tool').length, 1);
+      assert.equal(saved.messages.filter(item => item.role === 'tool').length, reads);
       assert.equal(saved.messages.filter(item => item.model_context_source === 'goal').length, requests - 2);
     } finally {
       await runtime.dispose();

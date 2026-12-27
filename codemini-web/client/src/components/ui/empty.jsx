@@ -5,7 +5,7 @@ function Empty({ className, ...props }) {
     <div
       data-slot="empty"
       className={cn(
-        "codemini-empty-dashed flex flex-col items-center justify-center gap-2 px-4 py-8 text-center",
+        "flex flex-col items-center justify-center gap-3 px-4 py-8 text-center text-[13px] leading-relaxed text-(--text-muted)",
         className
       )}
       {...props} />
@@ -34,7 +34,7 @@ function EmptyDescription({ className, ...props }) {
   return (
     <p
       data-slot="empty-description"
-      className={cn("text-[12px] leading-relaxed text-(--text-muted)", className)}
+      className={cn("text-[13px] leading-relaxed text-(--text-secondary)", className)}
       {...props} />
   );
 }

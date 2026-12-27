@@ -568,6 +568,7 @@ export async function fetchGitInfo(sessionId) {
 export async function fetchGitDiff(sessionId) {
   const path = sessionId ? withSessionQuery('/api/git-diff', sessionId) : '/api/git-diff';
   const res = await api(path);
+  if (!res.ok) throw new Error(res.statusText);
   return res.json();
 }
 

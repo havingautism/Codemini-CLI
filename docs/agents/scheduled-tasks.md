@@ -8,7 +8,11 @@ Check **Enable Goal / 启用 Goal** to use the prompt as the objective. You can 
 
 The editor sends `goalOptions` with `criteria`, `constraints` and `roundLimit` (a positive integer or `null` for unlimited). The objective allows 4000 characters and each optional text field allows 2000. Setting `goalOptions` to `null` disables Goal. Omitting it on an update preserves the saved choice. Existing tasks run as ordinary prompts.
 
-One round is an execution pass (which may make many tool calls) followed by an acceptance review. Enter one acceptance criterion per line. The review needs a reference to successful tool evidence for each line; updating a checklist or returning a subagent summary alone does not verify a goal. If the review is interrupted after evidence was saved, resuming retries the review before running any more work.
+One round is an execution pass followed by an acceptance review. Enter one acceptance criterion per line. For a response delivered entirely in chat, the reviewer checks the answer and quotes it for each criterion. Goals that require external actions or checks still need successful tool evidence for each criterion. A progress report alone cannot verify a goal.
+
+A denied operation stays blocked. The reviewer can accept a complete result if it verifies every criterion independently and identifies the denied operation as optional. If the review is interrupted after evidence was saved, resuming retries the review before running any more work.
+
+Goal work uses the active model profile. Acceptance uses the background profile, falling back to the main profile when unassigned. Each request gets its own timeout and up to the configured number of retries for temporary failures. Zero disables those retries. A manual acceptance retry gets a fresh budget and uses the saved evidence. Interrupted replies with partial output use the separate auto-continue setting.
 
 Only a verified goal counts as completed. Paused and exhausted goals appear under **Needs attention / 待处理**. Open the run's chat to inspect the goal card and resume manually. The next scheduled trigger always starts fresh. Failed goals appear as failed runs.
 

@@ -135,39 +135,41 @@ export function GatewayProviderPicker({ children, title, connections, selected, 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent closeOnOutsideClick className="flex max-h-[88dvh] flex-col px-4 pb-4 sm:max-w-[38rem] sm:px-5 sm:pb-5">
+      <DialogContent closeOnOutsideClick className="library-dialog flex max-h-[88dvh] flex-col overflow-hidden p-0 sm:max-w-[38rem]">
         <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
-        <div className="relative my-3">
-          <MagnifyingGlass aria-hidden="true" className="absolute top-1/2 left-3 -translate-y-1/2 text-(--text-muted)" size={14} />
-          <Input type="search" autoComplete="off" className="h-9 pl-9"
-            aria-label={t("gatewayPresetSearch")} placeholder={t("gatewayPresetSearch")} value={query}
-            onChange={(event) => { setQuery(event.target.value); body.current?.scrollTo(0, 0); }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter" && search && results.length === 1) {
-                event.preventDefault();
-                select(results[0]);
-              } else if (event.key === "ArrowDown") {
-                event.preventDefault();
-                body.current?.querySelector("button")?.focus();
-              }
-            }} />
-        </div>
-        {!connections && !search && <>
-          {card(null)}
-          <div className="my-2 flex items-center justify-between gap-2 text-xs text-(--text-muted)">
-            <span>{t(browse ? "providerAll" : "providerCommon")}</span>
-            <button type="button" className="flex min-h-7 items-center gap-1 rounded px-1 text-(--text-secondary) hover:text-(--text-primary)"
-              onClick={() => { setBrowse(!browse); body.current?.scrollTo(0, 0); }}>
-              {t(browse ? "providerCommon" : "providerAll")}
-              {!browse && <span className="tabular-nums">{available.length}</span>}
-              <CaretRight size={12} aria-hidden="true" />
-            </button>
+        <div className="library-dialog-body flex min-h-0 flex-col overflow-y-auto">
+          <div className="relative mb-3 shrink-0">
+            <MagnifyingGlass aria-hidden="true" className="absolute top-1/2 left-3 -translate-y-1/2 text-(--text-muted)" size={14} />
+            <Input type="search" autoComplete="off" className="h-9 pl-9"
+              aria-label={t("gatewayPresetSearch")} placeholder={t("gatewayPresetSearch")} value={query}
+              onChange={(event) => { setQuery(event.target.value); body.current?.scrollTo(0, 0); }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter" && search && results.length === 1) {
+                  event.preventDefault();
+                  select(results[0]);
+                } else if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  body.current?.querySelector("button")?.focus();
+                }
+              }} />
           </div>
-        </>}
-        <div ref={body} className="grid min-h-0 grid-cols-1 gap-2 overflow-y-auto overscroll-contain sm:grid-cols-2">
-          {results.map(card)}
-          {!results.length && <p role="status" className="col-span-full py-6 text-center text-xs text-(--text-muted)">{t("gatewayPresetEmpty")}</p>}
+          {!connections && !search && <>
+            {card(null)}
+            <div className="my-2 flex items-center justify-between gap-2 text-xs text-(--text-muted)">
+              <span>{t(browse ? "providerAll" : "providerCommon")}</span>
+              <button type="button" className="flex min-h-8 items-center gap-1 rounded-full px-2 hover:bg-(--control-hover) text-(--text-secondary) hover:text-(--text-primary)"
+                onClick={() => { setBrowse(!browse); body.current?.scrollTo(0, 0); }}>
+                {t(browse ? "providerCommon" : "providerAll")}
+                {!browse && <span className="tabular-nums">{available.length}</span>}
+                <CaretRight size={12} aria-hidden="true" />
+              </button>
+            </div>
+          </>}
+          <div ref={body} className="grid min-h-20 grid-cols-1 gap-2 overflow-y-auto overscroll-contain sm:grid-cols-2">
+            {results.map(card)}
+            {!results.length && <p role="status" className="col-span-full py-6 text-center text-xs text-(--text-muted)">{t("gatewayPresetEmpty")}</p>}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

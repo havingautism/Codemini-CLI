@@ -1,9 +1,9 @@
+import { ArtifactCard } from "@/components/assistant-ui/elements/artifact-card";
 import { memo, useState } from "react";
 import {
   ArrowClockwise,
   ArrowSquareOut,
   ArrowsOutSimple,
-  Monitor,
 } from "@/lib/icons";
 import {
   Dialog,
@@ -67,26 +67,9 @@ export const HtmlArtifactCard = memo(function HtmlArtifactCard({ card }) {
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-(--border-default) bg-(--bg-primary) shadow-[0_10px_36px_rgba(0,0,0,0.08)]">
-      <div className="flex min-h-12 items-center gap-2 border-b border-(--border-default) px-3">
-        <div
-          className="flex min-w-0 flex-1 items-center gap-2 bg-transparent p-0 text-left"
-        >
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-(--bg-secondary) text-(--text-primary)">
-            <Monitor size={15} aria-hidden="true" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-medium text-(--text-primary)">
-              {title}
-            </span>
-            <span className="block truncate font-mono text-[10px] text-(--text-muted)">
-              {artifactPath}
-            </span>
-          </span>
-          <span className="hidden shrink-0 rounded-full border border-(--border-default) px-2 py-0.5 text-[10px] text-(--text-muted) sm:inline-flex">
-            {t("htmlArtifactIsolated")}
-          </span>
-        </div>
+    <div className="overflow-hidden rounded-[20px] border border-border/60 bg-background dark:bg-popover">
+      <ArtifactCard title={title} meta={artifactPath}>
+        <span className="hidden text-xs text-muted-foreground sm:inline">{t("htmlArtifactIsolated")}</span>
         <button
           type="button"
           className={ICON_BUTTON_CLASS}
@@ -115,7 +98,7 @@ export const HtmlArtifactCard = memo(function HtmlArtifactCard({ card }) {
         >
           <ArrowsOutSimple size={14} aria-hidden="true" />
         </button>
-      </div>
+      </ArtifactCard>
 
       {frameError ? (
         <div className="px-4 py-6 text-center text-[12px] text-(--accent-red)">

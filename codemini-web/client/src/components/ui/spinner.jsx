@@ -1,6 +1,6 @@
 import { ThinkingOrb } from "thinking-orbs";
 import { cn } from "@/lib/utils";
-import { LoadingState } from "@/components/beautiful-ui/LoadingState.jsx";
+import { ThinkingIndicator } from "@/components/assistant-ui/elements/thinking-indicator";
 
 const SESSION_ORB_STATES = {
   thinking: "composing",
@@ -48,5 +48,5 @@ export function SessionOrb({ state = "working", className, ...props }) {
 }
 
 export function ResponseLoader({ label, className }) {
-  return <LoadingState label={label} className={className} />;
+  return <ThinkingIndicator role="status" label={label} className={className} />;
 }

@@ -1,4 +1,4 @@
-import { CaretRight } from "@/lib/icons";
+import { DisclosureChevron } from "@/components/assistant-ui/elements/tool-group";
 import { cn } from "@/lib/utils";
 
 export function DisclosureLeading({
@@ -7,20 +7,10 @@ export function DisclosureLeading({
   children,
 }) {
   return (
-    <span
-      className="codemini-disclosure-leading"
-      data-open={open ? "true" : undefined}
-      data-expandable={expandable ? "true" : undefined}
-    >
-      <span className="codemini-disclosure-icon">{children}</span>
-      {expandable ? (
-        <CaretRight
-          size={14}
-          className="codemini-disclosure-chevron"
-          aria-hidden="true"
-        />
-      ) : null}
-    </span>
+    <>
+      {expandable && <DisclosureChevron open={open} />}
+      {children && <span className="codemini-disclosure-leading">{children}</span>}
+    </>
   );
 }
 

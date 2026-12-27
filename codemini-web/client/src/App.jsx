@@ -24,7 +24,6 @@ import { ComposerActionDock } from "@/components/ComposerActionDock.jsx";
 import { UserInputCard } from "@/components/UserInputDialog.jsx";
 import { InputBar } from "@/components/InputBar.jsx";
 import { createComposerDraftStore } from "@/lib/composer-drafts.js";
-import { CollaborationMap } from "@/components/CollaborationMap.jsx";
 import { StatusBar } from "@/components/StatusBar.jsx";
 import { ReflectApprovalDialog } from "@/components/ReflectApprovalDialog.jsx";
 import { DreamDialog } from "@/components/DreamDialog.jsx";
@@ -852,7 +851,7 @@ function Shell() {
                 onControl={actions.controlGoal}
               />
               {userInputRequest && (
-                <div className="mb-2">
+                <div className="mb-[12px]">
                   <UserInputCard
                     key={userInputRequest.id}
                     request={userInputRequest}
@@ -862,7 +861,7 @@ function Shell() {
                 </div>
               )}
               {approvalRequest && (
-                <div className="codemini-composer-approval mb-2">
+                <div className="codemini-composer-approval mb-[12px]">
                   <ApprovalCard
                     key={`${approvalRequest.sessionId}:${approvalRequest.id}`}
                     request={approvalRequest}
@@ -904,6 +903,9 @@ function Shell() {
                 projectCwd={state.projectCwd}
                 projectDirs={sidebarProjectDirs}
                 hasConversation={hasConversation}
+                runningPrompt={state.busy && state.pendingQueues?.[state.currentSessionId]?.length
+                  ? state.messages.findLast(message => ["you", "user"].includes(message.role))?.text
+                  : ""}
                 pendingQueueItems={state.pendingQueues?.[state.currentSessionId]}
                 pendingScrapbookContext={state.pendingScrapbookContext}
                 soulsRevision={state.soulsRevision}
@@ -917,7 +919,6 @@ function Shell() {
                     Codemini CLI@{state.versionInfo.current}
                   </span>
                 )}
-                <CollaborationMap key={`map:${currentId || "new"}`} messages={state.messages} runtime={rs} />
                 <MemoStatusBar
                   key={`status:${currentId || "new"}`}
                   runtimeState={state.runtimeState}

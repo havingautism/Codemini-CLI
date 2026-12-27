@@ -4,7 +4,7 @@ import {
   modelUsesFixedKimiSampling,
   resolveOpenAICompatibleReasoning
 } from './reasoning-effort.js';
-import { normalizeFinishReason } from './completion-status.js';
+import { isCompletionTruncated, normalizeFinishReason } from './completion-status.js';
 import { stringifyGatewayJson } from './json-body.js';
 import { iterateSseJsonEvents } from '../sse.js';
 import { normalizeModelUsage } from '../model-usage.js';
@@ -515,7 +515,9 @@ export async function createChatCompletion({
         incomplete: true
       };
     }
-    throw new Error('Gateway returned empty assistant response');
+    const error = new Error('Gateway returned empty assistant response');
+    if (isCompletionTruncated(finishReason)) error.code = 'MODEL_OUTPUT_LIMIT';
+    throw error;
   }
 
   return {

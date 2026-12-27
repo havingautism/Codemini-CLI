@@ -690,7 +690,7 @@ function SkillHooksPane({ onDirtyChange }) {
 
       <div className="flex min-h-0 flex-col">
         {!selectedSkill ? (
-          <Empty className="m-4 flex-1 rounded-lg border border-dashed border-(--border-default)">
+          <Empty className="m-4 flex-1">
             <Lightning size={22} className="mb-2 text-(--text-muted)" />
             <EmptyDescription>{t('hooksSelectSkillHint')}</EmptyDescription>
           </Empty>

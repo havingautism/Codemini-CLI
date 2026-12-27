@@ -28,6 +28,7 @@ import { ResourceLayout } from "./ResourceLibraryDialog.jsx";
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -115,8 +116,8 @@ function SoulEditor({ soul, onSave, onCancel, defaultCategory = "daily" }) {
   };
 
   return (
-    <div className="flex flex-col">
-      <div className="max-h-[min(52vh,480px)] overflow-y-auto scroll-smooth pr-1">
+    <>
+      <div className="library-dialog-body min-h-0 overflow-y-auto">
         <SettingsSection description={t("soulEditorHint")} className="gap-4">
           <SettingsField id="soul-editor-name" label={t("name")}>
             <Input
@@ -164,13 +165,13 @@ function SoulEditor({ soul, onSave, onCancel, defaultCategory = "daily" }) {
       </div>
 
       {error ? (
-        <div className="mt-3 shrink-0">
+        <div className="shrink-0 px-(--library-inset) pb-3">
           <SoulErrorNotice message={error} />
         </div>
       ) : null}
-      <div className="mt-3 flex shrink-0 justify-end gap-2 border-t border-(--border-default) pt-4">
+      <DialogFooter>
         {onCancel ? (
-          <Button variant="outline" onClick={onCancel} disabled={saving}>
+          <Button variant="ghost" onClick={onCancel} disabled={saving}>
             {t("cancel")}
           </Button>
         ) : null}
@@ -180,25 +181,19 @@ function SoulEditor({ soul, onSave, onCancel, defaultCategory = "daily" }) {
         >
           {saving ? t("saving") : isNew ? t("create") : t("save")}
         </Button>
-      </div>
-    </div>
+      </DialogFooter>
+    </>
   );
 }
 
 function SoulEditorDialog({ soul, open, onSave, onOpenChange, defaultCategory = "daily" }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-4 overflow-hidden p-0 sm:max-w-[720px]">
+      <DialogContent className="library-dialog create-dialog create-editor p-0">
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>{soul ? t("editSoul") : t("newSoul")}</DialogTitle>
         </DialogHeader>
-        <div className="flex min-h-0 flex-col px-4 pb-4 sm:px-6">
-          <SoulEditor
-            soul={soul}
-            defaultCategory={defaultCategory}
-            onSave={onSave}
-          />
-        </div>
+        <SoulEditor soul={soul} defaultCategory={defaultCategory} onSave={onSave} onCancel={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );

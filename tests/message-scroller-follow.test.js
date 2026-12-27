@@ -148,7 +148,8 @@ test('message scroller pins disclosure toggles before following the end', async 
 
 test('file change rows participate in downward expansion with keyboard support', async () => {
   const src = await fs.readFile('codemini-web/client/src/components/MessageBubble.jsx', 'utf8');
-  assert.match(src, /codemini-disclosure border-t/);
+  assert.match(src, /className="codemini-disclosure aui-file-row"/);
+  assert.match(src, /tabIndex=\{hasPreview \? 0 : undefined\}/);
   assert.match(src, /aria-expanded=\{hasPreview \? fileOpen : undefined\}/);
   assert.match(src, /event\.currentTarget\.click\(\)/);
 });

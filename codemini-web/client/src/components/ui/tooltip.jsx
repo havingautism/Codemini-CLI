@@ -41,8 +41,17 @@ function TooltipContent({
         )}
         {...props}>
         {children}
-        <TooltipPrimitive.Arrow
-          className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-(--bg-primary) fill-(--bg-primary)" />
+        <TooltipPrimitive.Arrow asChild width={12} height={6}>
+          <svg
+            className="codemini-tooltip-arrow"
+            viewBox="0 0 30 10"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <polygon points="0,0 30,0 15,10" />
+            <polyline points="0,0 15,10 30,0" />
+          </svg>
+        </TooltipPrimitive.Arrow>
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   );

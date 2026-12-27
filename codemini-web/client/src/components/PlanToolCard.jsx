@@ -93,6 +93,7 @@ function StepAnswer({ segment }) {
           text={text}
           streaming={segment.isStreaming}
           inlineEmbeds={false}
+          className="codemini-compact-md"
         />
       </div>
     );
@@ -102,7 +103,7 @@ function StepAnswer({ segment }) {
     <section className="min-w-0 break-words text-[13px] leading-relaxed text-(--text-secondary)" aria-label={t("subagentHandoff")}>
       <div className="mb-1 text-xs text-(--text-muted)">{t("subagentHandoff")}</div>
       <div className="codemini-delegation-frame max-h-48 overflow-y-auto">
-        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} />
+        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} className="codemini-compact-md" />
       </div>
     </section>
   );
@@ -199,7 +200,7 @@ function SubagentTaskDetails({ task }) {
         {t("planStepTask")}
       </div>
       <div className="codemini-delegation-brief-content codemini-delegation-frame mt-1 max-h-48 overflow-y-auto break-words text-(--text-secondary)">
-        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} className="codemini-goal-md" />
+        <StreamdownRenderer text={text} streaming={false} inlineEmbeds={false} className="codemini-compact-md" />
       </div>
     </section>
   );

@@ -19,7 +19,6 @@ function MessageScrollerProvider({ children, initialFollowEnd = true }) {
   const [atEnd, setAtEnd] = React.useState(true);
   const followEndRef = React.useRef(initialFollowEnd);
   const userScrollRef = React.useRef(false);
-  const pinGenerationRef = React.useRef(0);
 
   const measure = React.useCallback((node, { isUserDriven = false } = {}) => {
     if (!node) return;
@@ -54,11 +53,20 @@ function MessageScrollerProvider({ children, initialFollowEnd = true }) {
     if (!viewport) return;
     measure(viewport);
     let clearUserScrollTimer = 0;
+    let pinFrame = 0;
+    let previousOverflowAnchor;
+    const cancelPin = () => {
+      if (!pinFrame) return;
+      cancelAnimationFrame(pinFrame);
+      pinFrame = 0;
+      viewport.style.overflowAnchor = previousOverflowAnchor;
+    };
     const clearUserScroll = () => {
       userScrollRef.current = false;
       window.clearTimeout(clearUserScrollTimer);
     };
     const markUserScroll = () => {
+      cancelPin();
       userScrollRef.current = true;
       // Keep the gesture open across wheel/touch momentum; scrollend clears it.
       window.clearTimeout(clearUserScrollTimer);
@@ -74,29 +82,36 @@ function MessageScrollerProvider({ children, initialFollowEnd = true }) {
     const onDisclosureClick = (event) => {
       const element = findPinnedDisclosure(event.target);
       if (!element || !viewport.contains(element)) return;
+      cancelPin();
       const previousTop = element.getBoundingClientRect().top;
-      const generation = ++pinGenerationRef.current;
-      const previousOverflowAnchor = viewport.style.overflowAnchor;
+      const sources = element.closest('[data-slot="sources"]');
+      previousOverflowAnchor = viewport.style.overflowAnchor;
       followEndRef.current = false;
       viewport.style.overflowAnchor = "none";
       let frames = 0;
       const commit = () => {
-        if (generation !== pinGenerationRef.current) return;
         const atEnd = commitElementPin(
           viewport,
           previousTop,
           element.getBoundingClientRect().top,
         );
         frames += 1;
-        if (frames < 2) {
-          requestAnimationFrame(commit);
+        // The sources panel starts at zero height, so the first frames can
+        // still look bottom-aligned while the list is expanding.
+        const panel = sources?.querySelector('[data-slot="collapsible-content"]');
+        const animating = panel?.getAnimations().some(
+          animation => animation.playState === "running" &&
+            animation.effect?.getTiming().iterations !== Infinity,
+        );
+        if (frames < 2 || animating) {
+          pinFrame = requestAnimationFrame(commit);
           return;
         }
-        viewport.style.overflowAnchor = previousOverflowAnchor;
+        cancelPin();
         followEndRef.current = atEnd;
         measure(viewport, { isUserDriven: false });
       };
-      requestAnimationFrame(commit);
+      pinFrame = requestAnimationFrame(commit);
     };
     const observer = new ResizeObserver(() => {
       syncViewportAfterResize(viewport, followEndRef.current);
@@ -113,6 +128,7 @@ function MessageScrollerProvider({ children, initialFollowEnd = true }) {
     viewport.addEventListener("click", onDisclosureClick, true);
     return () => {
       observer.disconnect();
+      cancelPin();
       window.clearTimeout(clearUserScrollTimer);
       viewport.removeEventListener("scroll", onScroll);
       viewport.removeEventListener("scrollend", clearUserScroll);

@@ -26,7 +26,7 @@ export function SettingsField({
       className={cn(
         inline
           ? "flex items-center justify-between gap-3"
-          : "flex flex-col gap-2",
+          : "form-field-stack",
         className,
       )}
     >

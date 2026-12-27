@@ -44,8 +44,12 @@ export function gatewayHttpError(prefix, response, text) {
   });
 }
 
+export function normalizeMaxRetries(maxRetries) {
+  return Number.isFinite(Number(maxRetries)) ? Math.max(0, Math.min(10, Math.floor(Number(maxRetries)))) : 2;
+}
+
 export async function fetchWithRetry(url, init, { maxRetries = 2 } = {}) {
-  const retries = Number.isFinite(Number(maxRetries)) ? Math.max(0, Math.min(10, Math.floor(Number(maxRetries)))) : 2;
+  const retries = normalizeMaxRetries(maxRetries);
   const dispatcher = init?.dispatcher || (shouldDeferToEnvProxy() ? null : providerDispatcher);
   const requestInit = dispatcher ? { ...init, dispatcher } : { ...init };
   for (let attempt = 0; ; attempt++) {

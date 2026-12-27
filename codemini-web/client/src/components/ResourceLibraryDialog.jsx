@@ -10,6 +10,11 @@ export const resourceDialogClass = "codemini-settings resource-library flex h-[m
 
 const LibraryContext = createContext({});
 
+// Match the close glyph's 6px drawing and 1px stroke without shrinking the button.
+export function SettingsSearchIcon() {
+  return <MagnifyingGlass size={8} strokeWidth={3} aria-hidden="true" />;
+}
+
 export function ResourceLibraryDialog({ open, onOpenChange, title, description, children, className }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -65,7 +70,7 @@ export function ResourceLayout({ tabs, value, onChange, sidebar, query, onQueryC
             <button type="button" ref={trigger} className="settings-search-trigger" title={placeholder}
               aria-label={placeholder} aria-expanded={!!searching}
               onClick={() => searching ? closeSearch() : setSearch(true)}>
-              <MagnifyingGlass size={17} />
+              <SettingsSearchIcon />
             </button>
           )}
         </div>
