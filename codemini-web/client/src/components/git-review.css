@@ -101,6 +101,18 @@
 .git-row:hover, .git-row:focus-within { background: var(--bg-hover); }
 .git-row[data-active] { background: var(--bg-active); color: var(--text-primary); }
 .git-row .rail-file-row { height: 100%; border-radius: inherit; }
+.git-file-label {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.git-file-folder { container: git-path / inline-size; }
+@container git-path (max-width: 44px) {
+  .git-file-folder > bdi { display: none; }
+}
 .git-hunk {
   display: flex;
   align-items: center;
@@ -129,22 +141,36 @@
   border-bottom: var(--git-rule);
   flex: none;
 }
-.git-commit textarea {
-  display: block;
+.git-message-field {
+  display: flex;
+  align-items: flex-end;
+  padding: 2px;
+  border: var(--git-rule);
+  border-radius: 7px;
+  background: var(--git-surface);
+  min-width: 0;
+  flex: 1;
+}
+.git-message-field textarea {
   min-width: 0;
   flex: 1;
   resize: none;
   field-sizing: content;
   max-height: min(120px, 16dvh);
-  min-height: 30px;
-  border-radius: 6px;
-  border: var(--git-rule);
-  background: var(--git-surface);
-  padding: 4px 8px;
+  min-height: 26px;
+  background: transparent;
+  border: 0;
+  padding: 3px 6px;
   font-size: 13px;
   line-height: 20px;
 }
-.git-commit [data-slot=button] { height: 30px; border-radius: 6px; }
+.git-message-field .rail-tool { width: 26px; height: 26px; }
+.git-commit [data-slot=button] { height: 32px; border-radius: 7px; }
+.git-commit [data-slot=button]:disabled:not([role=combobox]) {
+  background: var(--control-fill);
+  color: var(--text-muted);
+  opacity: 1;
+}
 .git-branch-line { height: 30px; gap: 6px; margin-bottom: 3px; }
 .git-branch-select { min-width: 0; max-width: 62%; }
 .git-branch-select [role=combobox] {
@@ -169,8 +195,8 @@
 }
 .git-result[role=alert] { color: var(--accent-red); }
 @container (min-width: 640px) {
-  .git-body { flex-direction: row-reverse; }
-  .git-file-list { max-height: none; width: 32%; border: 0; border-inline-start: var(--git-rule); }
+  .git-body { flex-direction: row; }
+  .git-file-list { max-height: none; width: 32%; border: 0; border-inline-end: var(--git-rule); }
 }
 @container (max-width: 380px) {
   .git-totals { display: none; }
@@ -178,5 +204,7 @@
 }
 @media (pointer: coarse) {
   .git-review .rail-tool { min-height: 34px; min-width: 30px; }
+  .git-message-field textarea { padding-block: 7px; }
+  .git-commit [data-slot=button]:not([role=combobox]) { height: 40px; }
   .git-row, .git-group { height: 36px; }
 }

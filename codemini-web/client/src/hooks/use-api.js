@@ -580,6 +580,12 @@ export async function fetchGitDiff(sessionId, { base, includeWorking, signal } =
   return res.json();
 }
 
+export async function generateGitMessage(sessionId, stagedVersion, signal) {
+  return readJsonOrThrow(await api('/api/git/commit-message', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ sessionId, stagedVersion }), signal,
+  }));
+}
+
 export async function gitAction(sessionId, version, params) {
   return readJsonOrThrow(await api('/api/git/action', {
     method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ ...params, sessionId, version }),

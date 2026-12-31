@@ -247,7 +247,12 @@ export function GitChangesPanel({
         {!base && data?.version && <GitMore data={data} disabled={disabled} run={run} />}
       </div>
       {!base && data?.version && <GitCommit key={JSON.stringify([data.root, data.current, sessionId])}
-        sessionId={sessionId} data={data} disabled={disabled} run={run} />}
+        sessionId={sessionId} data={data} disabled={disabled} run={run}
+        onGenerationError={error => {
+          setNotice(error ? { error: true, text: t(error.code === "GIT_STALE" ? "gitChanged"
+            : error.code === "CONFIG_REQUIRED" ? "configRequired" : "gitGenerateFailed") } : null);
+          if (error?.code === "GIT_STALE") reload();
+        }} />}
       {pending && data && <GitConfirmation data={data} request={pending} onCancel={() => setPending(null)} onConfirm={run} />}
       {notice && <div className="git-result" role={notice.error ? "alert" : "status"}>
         <span>{notice.text}</span>
@@ -259,7 +264,7 @@ export function GitChangesPanel({
           <div className="min-w-0 max-w-[52%] [&_button]:h-7 [&_button]:gap-1 [&_button]:rounded-md [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-1 [&_button]:text-xs [&_button]:shadow-none">
             <SearchableSelect value={base} disabled={locked} onChange={chooseBase}
               options={branches.map(name => ({ value: name, label: name }))}
-              searchPlaceholder={t("gitBase")} emptyText={t("gitNoBase")} />
+              searchPlaceholder={t("gitBase")} emptyText={t("gitBranchEmpty")} />
           </div>
           <ArrowLeft size={13} className="shrink-0 text-muted-foreground" />
           <span className="truncate" title={branchInfo.current}>{branchInfo.current}</span>

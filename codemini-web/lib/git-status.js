@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import { execa } from 'execa';
@@ -534,6 +535,29 @@ function splitDiff(raw) {
   return files;
 }
 
+const patchArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--raw', '-z', '-p',
+  '--src-prefix=a/', '--dst-prefix=b/', '--unified=3'];
+
+function cachedPatch(cwd, exclude = []) {
+  return diffOutput(cwd, [...patchArgs, '--cached', '--full-index', '--', ...exclude]);
+}
+
+function stagedVersion(cwd, head, current, cached) {
+  return createHash('sha256').update(JSON.stringify([cwd, head, current])).update(cached).digest('hex');
+}
+
+// The generator must never fall back to a worktree diff, even for a partially
+// staged file. Unrelated edits outside the index do not invalidate a draft.
+export async function readStagedChanges(cwd, expected) {
+  const [head, current, cached] = await Promise.all([
+    runGit(cwd, ['rev-parse', '--verify', 'HEAD']), getGitBranch(cwd), cachedPatch(cwd),
+  ]);
+  if (!cached || stagedVersion(cwd, head.exitCode === 0 ? head.stdout : '', current, cached) !== expected) {
+    throw Object.assign(makeGitError('Staged changes have changed', 409), { code: 'GIT_STALE' });
+  }
+  return splitDiff(cached);
+}
+
 export async function readGitDiffData(cwd, { base = '', includeWorking = !base, split = false } = {}) {
   split = split && !base;
   const working = !base || includeWorking;
@@ -563,8 +587,6 @@ export async function readGitDiffData(cwd, { base = '', includeWorking = !base, 
     if (!branches.has(base) || !from) throw makeGitError('Invalid base branch', 400);
     from = await diffOutput(cwd, ['merge-base', branches.get(base), from]);
   }
-  const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--raw', '-z', '-p',
-    '--src-prefix=a/', '--dst-prefix=b/', '--unified=3'];
   // The index and working tree are independent comparisons. The same path
   // can appear in both, even when its combined diff against HEAD is empty.
   // Unmerged entries produce combined diffs, even with --diff-filter=u.
@@ -572,8 +594,8 @@ export async function readGitDiffData(cwd, { base = '', includeWorking = !base, 
   const conflicts = [...status.values()].filter(file => file.conflict);
   const exclude = conflicts.map(file => ':(exclude,literal)' + file.path);
   const [raw, cached] = await Promise.all([
-    diffOutput(cwd, [...args, ...(split ? ['--full-index'] : from ? [from] : []), ...(!working ? [head.stdout] : []), '--', ...exclude]),
-    split || !from ? diffOutput(cwd, [...args, '--cached', '--full-index', '--', ...exclude]) : '',
+    diffOutput(cwd, [...patchArgs, ...(split ? ['--full-index'] : from ? [from] : []), ...(!working ? [head.stdout] : []), '--', ...exclude]),
+    split || !from ? cachedPatch(cwd, exclude) : '',
   ]);
   const entries = splitDiff(raw);
   if (!from && !split) {
@@ -624,6 +646,7 @@ export async function readGitDiffData(cwd, { base = '', includeWorking = !base, 
   return {
     current: current || head.stdout.slice(0, 8), branches: [...branches.keys()], defaultBase,
     ...(split && { localBranches, branch: current, head: from }),
+    ...(split && cached && !conflicts.length && { stagedVersion: stagedVersion(cwd, from, current, cached) }),
     base, from, files, linesAdded, linesRemoved, patch: entries.map(item => item.patch).join('\n'),
   };
 }

@@ -6,6 +6,7 @@ import os from 'node:os';
 import { execa } from 'execa';
 import { readGitDiffData } from '../codemini-web/lib/git-status.js';
 import { readGitWorkspace, performGitAction } from '../codemini-web/lib/git-actions.js';
+import { commitContext, generateCommitMessage } from '../codemini-web/lib/git-commit-message.js';
 import { filePatch, preferredBase } from '../codemini-web/client/src/lib/git-review.js';
 
 async function fixture(t) {
@@ -17,6 +18,46 @@ async function fixture(t) {
   await git('config', 'user.name', 'Test');
   return { cwd, git, write: (name, data) => fs.writeFile(path.join(cwd, name), data) };
 }
+
+test('commit subjects use only staged content and the configured background model without changing Git', async t => {
+  const { cwd, git, write } = await fixture(t);
+  const config = { model: { name: 'main', fast_name: 'lite', fast_timeout_ms: 17500 }, ui: { reply_language: 'en' } };
+  await write('settings.js', 'const limit = 4;\n');
+  await write('.env.local', 'do-not-send-this\n');
+  await git('add', '.');
+  await write('settings.js', 'const limit = 8;\n');
+  await write('local.txt', 'untracked\n');
+  const { stagedVersion } = await readGitWorkspace(cwd);
+  const message = await generateCommitMessage(cwd, { stagedVersion, config }, async request => {
+    assert.equal(request.model, 'lite');
+    assert.equal(request.timeoutMs, 17500);
+    assert.deepEqual(request.tools, []);
+    assert.match(request.messages[0].content, /English/);
+    assert.match(request.messages[1].content, /limit = 4/);
+    assert.doesNotMatch(request.messages[1].content, /limit = 8|do-not-send-this|local\.txt/);
+    await write('local.txt', 'another unstaged edit\n');
+    return { text: '<think>hidden</think>\n"Set token refresh retry limit to four"\n\nbody' };
+  });
+  assert.equal(message, 'Set token refresh retry limit to four');
+  assert.equal((await git('show', ':settings.js')).stdout, 'const limit = 4;');
+  await assert.rejects(git('rev-parse', '--verify', 'HEAD'));
+  await assert.rejects(generateCommitMessage(cwd, { stagedVersion, config }, async () => {
+    await git('add', 'settings.js');
+    return { text: 'Stale message' };
+  }), { code: 'GIT_STALE' });
+  await assert.rejects(generateCommitMessage(cwd, { stagedVersion, config }, assert.fail), { code: 'GIT_STALE' });
+});
+
+test('commit context redacts credentials, limits large patches and keeps later file names', () => {
+  const context = commitContext([
+    { status: 'M', path: 'client.ts', patch: 'diff --git a/client.ts b/client.ts\n@@ -1 +1 @@\n+api_key="private-value"\n+' + 'a'.repeat(50000) },
+    { status: 'R', path: 'new.ts', oldPath: 'old.ts', patch: '' },
+    { status: 'A', path: 'src/key.pem', patch: '\n@@ -0 +1 @@\n+key-data' },
+  ]);
+  assert.doesNotMatch(context, /private-value|key-data/);
+  assert.match(context, /old\.ts → new\.ts/);
+  assert.ok(context.length < 17000);
+});
 
 test('compare starts at the common ancestor, isolates committed work and optionally includes drafts', async t => {
   const { cwd, git, write } = await fixture(t);
@@ -91,6 +132,8 @@ test('two linked worktrees isolate snapshots, index, branch and partial commits'
   const main = await readGitWorkspace(cwd);
   await assert.rejects(performGitAction(other, { version: main.version, action: 'stageAll' }), { code: 'GIT_STALE' });
   await action(other, 'stage', { path: 'same.js' });
+  const otherVersion = (await readGitWorkspace(other)).stagedVersion;
+  await assert.rejects(generateCommitMessage(cwd, { stagedVersion: otherVersion, config: {} }, assert.fail), { code: 'GIT_STALE' });
   await fs.writeFile(path.join(other, 'same.js'), 'base\n');
   const data = await readGitWorkspace(other);
   assert.equal(data.branch, 'topic');

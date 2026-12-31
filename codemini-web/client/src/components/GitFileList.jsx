@@ -12,7 +12,12 @@ const colors = {
 export function GitFileList({ files, active, onSelect, compare, disabled, run }) {
   const [collapsed, setCollapsed] = useState({});
   const reveal = useCallback(node => {
-    node?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!node) return;
+    const observer = new ResizeObserver(() => {
+      node.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    observer.observe(node.closest(".git-file-list"));
+    return () => observer.disconnect();
   }, []);
   const groups = compare ? [[null, files]] : ["conflicts", "staged", "changes"]
     .map(group => [group, files.filter(file => file.group === group)]).filter(([, rows]) => rows.length);
@@ -40,16 +45,23 @@ export function GitFileList({ files, active, onSelect, compare, disabled, run })
         {!collapsed[group] && rows.map(file => {
           const path = file.path.replaceAll("\\", "/");
           const split = path.lastIndexOf("/");
+          const name = path.slice(split + 1);
+          const tail = name.length > 16 ? Array.from(name).slice(-9).join("") : "";
           const current = file === active;
           return <div key={file.path} ref={current ? reveal : undefined} className="git-row" data-active={current || undefined}>
-            <button type="button" aria-current={current ? "true" : undefined} onClick={() => onSelect(file)}
+            <button type="button" aria-label={file.path} aria-current={current ? "true" : undefined} onClick={() => onSelect(file)}
               className="rail-file-row flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left text-[13px]"
               title={file.oldPath ? file.oldPath + " → " + file.path : file.path}>
               <FileTypeIcon path={path} size="sm" />
-              <span className="min-w-0 truncate">{path.slice(split + 1)}</span>
-              {split > 0 && <span dir="rtl" className="min-w-0 max-w-[45%] shrink-[2] truncate text-xs text-muted-foreground">
-                <bdi>{path.slice(0, split)}</bdi>
-              </span>}
+              <span className="git-file-label">
+                <span className="flex min-w-0">
+                  <span className="truncate">{name.slice(0, name.length - tail.length)}</span>
+                  {tail && <span className="max-w-[65%] shrink-0 truncate" dir="rtl"><bdi>{tail}</bdi></span>}
+                </span>
+                {split > 0 && <span dir="rtl" className="git-file-folder truncate text-left text-xs text-muted-foreground">
+                  <bdi>{path.slice(0, split)}</bdi>
+                </span>}
+              </span>
             </button>
             {!compare && <div className="git-row-tools">
               {group === "changes" && ["M", "D"].includes(file.status) && tool("discard", Undo, file.path)}

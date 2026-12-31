@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Archive, ArrowDown, ArrowUp, Check, DotsThree, Download, GitBranch, GitBranchPlus } from "@/lib/icons";
+import { useEffect, useRef, useState } from "react";
+import { Archive, ArrowDown, ArrowUp, Check, CircleNotch, DotsThree, Download, GitBranch, GitBranchPlus, Sparkle, Stop, Undo } from "@/lib/icons";
+import { generateGitMessage } from "@/hooks/use-api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "./ui/popover";
@@ -40,11 +41,27 @@ export function GitMore({ data, disabled, run }) {
   </Popover>;
 }
 
-export function GitCommit({ data, disabled, run, sessionId }) {
+export function GitCommit({ data, disabled, run, sessionId, onGenerationError }) {
   const draftKey = JSON.stringify(["git-message", data.root, data.current, sessionId]);
   const [message, setMessage] = useState(() => {
     try { return sessionStorage.getItem(draftKey) || ""; } catch { return ""; }
   });
+  const [previous, setPrevious] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const request = useRef(null);
+  const input = useRef(null);
+  useEffect(() => {
+    setGenerating(false);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [data.stagedVersion, disabled]);
+  function stopGeneration() {
+    request.current?.abort();
+    request.current = null;
+    setGenerating(false);
+  }
   function change(value) {
     setMessage(value);
     try {
@@ -54,36 +71,87 @@ export function GitCommit({ data, disabled, run, sessionId }) {
   }
   const staged = data.files.some(file => file.staged);
   const conflict = data.files.some(file => file.group === "conflicts");
-  const canCommit = !disabled && staged && !conflict && !!message.trim();
+  const canGenerate = !disabled && !!data.stagedVersion && !conflict;
+  const canCommit = !disabled && !generating && staged && !conflict && !!message.trim();
   const hint = t(conflict ? "gitConflictHint" : staged ? "gitCommitHint" : "gitNoStaged");
+  const generateHint = generating ? t("gitStopGenerating") : !staged || conflict ? hint : t("gitGenerate");
+  async function generate(event) {
+    if (request.current) return stopGeneration();
+    if (!canGenerate) return;
+    const trigger = event.currentTarget;
+    const controller = new AbortController();
+    request.current = controller;
+    setGenerating(true);
+    onGenerationError(null);
+    try {
+      const result = await generateGitMessage(sessionId, data.stagedVersion, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!result.message?.trim()) throw new Error("Empty response");
+      if (message && message !== result.message) setPrevious(message);
+      change(result.message);
+      if (document.activeElement === trigger) input.current?.focus();
+    } catch (error) {
+      if (!controller.signal.aborted) onGenerationError(error);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setGenerating(false);
+      }
+    }
+  }
+  function edit(value) {
+    if (request.current) stopGeneration();
+    setPrevious("");
+    change(value);
+  }
   async function commit() {
-    if (canCommit && await run({ action: "commit", message })) change("");
+    if (canCommit && await run({ action: "commit", message })) edit("");
   }
   const tracking = t("gitAheadBehind").replace("{ahead}", data.ahead).replace("{behind}", data.behind);
   return <div className="git-commit">
     <div className="git-branch-line">
       <GitBranch size={14} className="shrink-0" />
-      <div className="git-branch-select" title={t("gitSwitch")}>
+      <div className="git-branch-select">
         <SearchableSelect value={data.current} disabled={disabled || !data.head} options={data.localBranches.map(option)}
+          title={data.current + " · " + (data.upstream ? data.upstream + " · " + tracking : t("gitSwitch"))}
           onChange={name => { if (name !== data.current) run({ action: "switch", name }); }}
-          searchPlaceholder={t("gitSwitch")} emptyText={t("gitNoBase")}
+          searchPlaceholder={t("gitBranchSearch")} emptyText={t("gitBranchEmpty")}
           footer={{ label: "+ " + t("gitCreate"), onClick: () => run({ action: "create" }) }} />
       </div>
-      {data.upstream && <span title={data.upstream + " · " + tracking} aria-label={tracking} className="shrink-0 tabular-nums">
-        ↓{data.behind} ↑{data.ahead}
+      {data.upstream && (data.behind > 0 || data.ahead > 0) && <span title={data.upstream + " · " + tracking} aria-label={tracking} className="flex shrink-0 items-center gap-0.5 tabular-nums">
+        {data.behind > 0 && <><ArrowDown size={12} />{data.behind}</>}
+        {data.ahead > 0 && <><ArrowUp size={12} />{data.ahead}</>}
       </span>}
       <span dir="rtl" className="ml-auto min-w-0 truncate" title={t("gitWorktree") + " · " + data.root}>
         <bdi>{data.root.split(/[\\/]/).at(-1)}</bdi>
       </span>
     </div>
     <div className="flex items-end gap-2">
-      <textarea value={message} rows={1} maxLength={16000} placeholder={t("gitMessage")} aria-label={t("gitMessage")}
-        disabled={disabled} onChange={event => change(event.target.value)} onKeyDown={event => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            void commit();
-          }
-        }} />
+      <div className="git-message-field panel-search-field" aria-busy={generating} onKeyDown={event => {
+        if (event.key === "Escape" && generating && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          stopGeneration();
+        }
+      }}>
+        <textarea ref={input} value={message} rows={1} maxLength={16000}
+          placeholder={t(generating ? "gitGenerating" : "gitMessage")} aria-label={t("gitMessage")}
+          disabled={disabled} onChange={event => edit(event.target.value)} onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              void commit();
+            }
+          }} />
+        {previous && !generating && <button type="button" className="rail-tool" title={t("gitRestoreMessage")}
+          aria-label={t("gitRestoreMessage")} disabled={disabled} onClick={() => { edit(previous); input.current?.focus(); }}>
+          <Undo size={14} />
+        </button>}
+        <button type="button" className="rail-tool git-generate relative" disabled={!canGenerate && !generating}
+          title={generateHint} aria-label={generating ? t("gitStopGenerating") : t("gitGenerate")} onClick={generate}>
+          {generating ? <><CircleNotch className="motion-safe:animate-spin" size={18} />
+            <Stop className="absolute" weight="fill" size={10} /></> : <Sparkle size={16} />}
+        </button>
+      </div>
       <span title={hint}><Button type="button" onClick={commit} disabled={!canCommit} size="sm">
         <Check size={14} />{t("gitCommit")}
       </Button></span>

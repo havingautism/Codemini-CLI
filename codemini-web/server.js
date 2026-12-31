@@ -79,6 +79,8 @@ import { getAgentTerminal, listAgentTerminals, subscribeAgentTerminals } from ".
 import { createEmptySessionAllocator } from "./lib/empty-session-allocator.js";
 import { resolveGitCwd, shouldAdoptGitCwd } from "./lib/git-project.js";
 import { gitRoot, readGitWorkspace, performGitAction } from "./lib/git-actions.js";
+import { generateCommitMessage } from "./lib/git-commit-message.js";
+import { withTokenUsageSession } from "../src/core/token-usage-context.js";
 import {
   createGitInfoReader,
   createGitWorktree,
@@ -3170,6 +3172,26 @@ async function main() {
       }
       return;
 
+  }));
+  routes.post("/api/git/commit-message", nodeRoute(async (req, res) => {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once("close", cancel);
+    try {
+      const { sessionId, stagedVersion } = await readBody(req);
+      const cwd = await gitSessionDir(sessionId);
+      const config = await loadConfig();
+      const message = await withTokenUsageSession(sessionId, () =>
+        generateCommitMessage(cwd, { stagedVersion, config, signal: controller.signal }));
+      if (!res.destroyed) jsonResponse(res, { message });
+    } catch (error) {
+      if (res.destroyed) return;
+      const code = ["GIT_STALE", "CONFIG_REQUIRED"].includes(error.code) ? error.code : "GIT_GENERATION_FAILED";
+      jsonResponse(res, { error: true, code, message: "Could not generate commit message" },
+        code === "GIT_STALE" ? 409 : code === "CONFIG_REQUIRED" ? 400 : 502);
+    } finally {
+      res.off("close", cancel);
+    }
   }));
   routes.post("/api/git/action", nodeRoute(async (req, res) => {
     try {
