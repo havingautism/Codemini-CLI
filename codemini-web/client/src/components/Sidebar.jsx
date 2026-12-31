@@ -2,6 +2,7 @@ import { ThreadRow } from "@/components/assistant-ui/elements/thread-list";
 import { useState, useEffect, useMemo, useRef } from "react";
 import GlideMenu from "@/components/beautiful-ui/GlideMenu.jsx";
 import { SidebarSessionSearch } from "@/components/SidebarSessionSearch.jsx";
+import { rememberGitBase } from "@/lib/git-review.js";
 import { SessionInteractionIcon, SessionInteractionLabel } from "@/components/SessionInteractionIndicator.jsx";
 import {
   ArrowClockwise,
@@ -594,6 +595,9 @@ export function Sidebar({
   onOpenScrapbook,
   onOpenResearch,
   onOpenScheduledTasks,
+  onOpenActivity,
+  attentionCount,
+  unreadActivity,
   onOpenSouls,
   onOpenAbout,
   gitBatch,
@@ -1054,6 +1058,7 @@ export function Sidebar({
       });
       await onRefreshSessions?.({ force: true });
       if (result?.worktree?.path) {
+        if (!result.existedBranch && worktreeBaseBranch) rememberGitBase(result.worktree.path, worktreeBaseBranch);
         await onOpenProject?.(result.worktree.path, {
           view: "chat",
           newSession: true,
@@ -1208,6 +1213,9 @@ export function Sidebar({
       </div>
 
       <SidebarSessionSearch
+        onOpenActivity={onOpenActivity}
+        attentionCount={attentionCount}
+        unreadActivity={unreadActivity}
         currentSessionId={currentSessionId}
         currentView={currentView}
         onPick={(sessionId) => {

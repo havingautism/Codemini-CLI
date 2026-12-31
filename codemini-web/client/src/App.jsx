@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppProvider, useApp } from "@/context/app-context.jsx";
 import { useGitWorkspace } from "@/hooks/use-git-workspace.js";
+import { useActivity } from "@/hooks/use-activity.js";
 import { getLocale, t } from "../i18n/index.js";
 import { Sidebar } from "@/components/Sidebar.jsx";
 import { ChatPanel } from "@/components/ChatPanel.jsx";
@@ -64,6 +65,7 @@ import "./focus.css";
 
 const SessionContextPanel = lazy(() => import("@/components/SessionContextPanel.jsx").then((module) => ({ default: module.SessionContextPanel })));
 const ScheduledTasksPanel = lazy(() => import("@/components/ScheduledTasksPanel.jsx"));
+const AgentActivity = lazy(() => import("@/components/AgentActivity.jsx"));
 
 const ConfigDialog = lazy(() =>
   import("@/components/ConfigDialog.jsx").then((module) => ({
@@ -244,6 +246,7 @@ function Shell() {
   const [composerDraftStore] = useState(createComposerDraftStore);
   const composerInputRef = useRef(null);
   const { state, actions } = useApp();
+  const activity = useActivity(state);
   const desktopTitleBar = useSyncExternalStore(subscribeToWindowControls, windowControlsVisible);
   const approvalRequest = interactiveRequestForSession(state, "approval");
   const userInputRequest = interactiveRequestForSession(state, "userInput");
@@ -431,6 +434,10 @@ function Shell() {
   const closeMobileSidebar = useCallback(() => {
     setMobileSidebarOpen(false);
   }, []);
+  const openActivity = useCallback(() => {
+    closeMobileSidebar();
+    actions.switchView("activity");
+  }, [actions, closeMobileSidebar]);
 
   const handleNewSession = useCallback(
     async (...args) => {
@@ -493,6 +500,9 @@ function Shell() {
         onOpenScrapbook={openScrapbook}
         onOpenResearch={openResearch}
         onOpenScheduledTasks={openScheduledTasks}
+        onOpenActivity={openActivity}
+        attentionCount={activity.groups.attention.length}
+        unreadActivity={activity.unread.size}
         onOpenSouls={openSouls}
         onOpenAbout={openAbout}
         gitBatch={state.gitBatch}
@@ -554,7 +564,7 @@ function Shell() {
       </Sheet>
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 p-1.5 sm:p-2">
-        {state.currentView === "scheduled-tasks" ? (
+        {state.currentView === "scheduled-tasks" || state.currentView === "activity" ? (
           <div className="codemini-workspace-panel flex flex-1 flex-col min-h-0 overflow-hidden">
             <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-(--border-default) px-3 sm:px-5">
               <button
@@ -576,10 +586,16 @@ function Shell() {
                   <SidebarSimple size={16} />
                 </button>
               ) : null}
-              <span className="truncate text-[14px] font-medium text-(--text-primary)">{t("scheduledTasks")}</span>
+              <span className="truncate text-[14px] font-medium text-(--text-primary)">{t(state.currentView === "activity" ? "activityTitle" : "scheduledTasks")}</span>
             </div>
             <Suspense fallback={<div className="p-6 text-[13px] text-(--text-muted)">{t("loading")}</div>}>
-              <ScheduledTasksPanel revision={state.scheduledRevision} projectDir={state.isGeneral ? "" : state.runtimeState?.cwd || ""} onOpenSession={handleSwitchSession} />
+              {state.currentView === "activity" ? (
+                <AgentActivity activity={activity} onOpen={row => {
+                  if (row.unbound) openScheduledTasks();
+                  else if (row.id === currentId) actions.switchView("chat");
+                  else handleSwitchSession(row.id);
+                }} />
+              ) : <ScheduledTasksPanel revision={state.scheduledRevision} projectDir={state.isGeneral ? "" : state.runtimeState?.cwd || ""} onOpenSession={handleSwitchSession} />}
             </Suspense>
           </div>
         ) : state.currentView === "sessions" ? (
@@ -693,10 +709,12 @@ function Shell() {
                     : state.projectCwd || t("currentProject")}
                 </span>
                 {git.isReady && git.isGit && (
-                  <span className="inline-flex items-center gap-1 text-[12px] text-(--text-muted) shrink-0">
+                  <button type="button" title={t("gitDiffTitle")}
+                    onClick={() => { chooseWorkspaceTool("git"); setSideRailOpen(true); }}
+                    className="inline-flex min-w-0 items-center gap-1 text-[12px] text-(--text-muted) hover:text-foreground">
                     <GitHubIcon size={13} />
-                    {git.branch ? <span>{git.branch}</span> : null}
-                  </span>
+                    {git.branch ? <span className="truncate">{git.branch}</span> : null}
+                  </button>
                 )}
                 {git.isReady &&
                   git.isGit &&
@@ -943,6 +961,8 @@ function Shell() {
                   onChooseTool={chooseWorkspaceTool}
                   onCloseTab={closeWorkspaceTab}
                   sessionId={workspaceSessionId}
+                  onGitChange={actions.refreshGit}
+                  agentBusy={state.busy}
                   projectCwd={
                     state.runtimeState?.cwd || state.projectCwd || ""
                   }

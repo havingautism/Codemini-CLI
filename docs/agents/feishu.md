@@ -20,9 +20,10 @@ codemini feishu reset <key>       # forget the binding; next task starts a new s
 
 - Key: `p2p:<open_id>` for private chats, `group:<chat_id>` for groups, optionally `group:<chat_id>:thread:<id>`. The caller builds the key.
 - The mapping lives in the global SQLite database (`feishu_bindings`; additive tables, schema version unchanged).
-- Every session a key has used is recorded in `feishu_sessions`. These sessions are left out of the Web/desktop sidebar, the TUI session history and the preferred-session lookup when a project opens; `listSessions(..., { includeFeishu: true })` opts back in. Background memory review skips them. `codemini feishu sessions --all` lists them. On each database open, `feishu_bindings` is backfilled into `feishu_sessions`; sessions rotated away before the upgrade are not recoverable and stay listed.
+- Every session a key has used is recorded in `feishu_sessions`. These sessions are hidden from the Web/desktop sidebar, the TUI history and the preferred-session lookup. Use `codemini feishu sessions --all` to list them. Each database open backfills `feishu_sessions` from existing bindings. Sessions rotated away before the upgrade may still appear in history.
+- Feishu uses the same user and project memory scopes, tool permissions and review settings as ordinary sessions in the selected mode. The review backlog includes hidden sessions via `listSessions(..., { includeFeishu: true })` so a later process can review them after a one-shot run exits.
 - The caller must run one task per key at a time; `run` has no cross-process lock.
-- After `feishu.idle_reset_hours` (default 24) without activity, the next task starts a new session. The old session's latest compaction summary (or, if it never compacted, its last few turns) is prepended to that first task inside `<previous-session-summary>`. Nothing is added to the system prompt, so the prompt cache prefix is unchanged.
+- After `feishu.idle_reset_hours` (default 24) without activity, the next task silently starts a new session. The first model request includes the latest compaction summary or the last few turns inside `<previous-session-summary>`. The original user message stays separate for history, recall and memory permissions.
 
 Task texts handled without calling the model:
 

@@ -29,7 +29,7 @@ import {
 } from '../src/core/shell-profile.js';
 import { canonicalShellToolName, toolNameAllowed } from '../src/core/shell-tool-name.js';
 import { getWebToolGuidance, normalizeToolPolicy } from '../src/core/provider/search-tool-registry.js';
-import { createCodingTurnPolicy, isCodingTurnToolAllowed, buildCodingTurnPolicyBlock } from '../src/core/coding-turn-policy.js';
+import { codingModeToolPolicy, createCodingTurnPolicy, isCodingTurnToolAllowed, buildCodingTurnPolicyBlock } from '../src/core/coding-turn-policy.js';
 import { buildCrewModePromptBlock } from '../src/core/crew-store.js';
 import {
   createReadArtifactDefinition,
@@ -150,7 +150,7 @@ function hideDormantPlanTools(bundle, { planState = false } = {}) {
 
 function parentAllowList({ mode, crewActive, config, commandPlatform }) {
   if (mode === 'normal') return null;
-  const policy = createCodingTurnPolicy({ text: '', crewActive });
+  const policy = codingModeToolPolicy({ crewActive });
   const planned = EXECUTION_MODE_TOOL_POLICY.code.filter((name) => isCodingTurnToolAllowed(policy, name));
   const requested = crewActive ? applyCrewParentToolPolicy(planned, { crewActive: true }) : planned;
   if (mode === 'crew') {

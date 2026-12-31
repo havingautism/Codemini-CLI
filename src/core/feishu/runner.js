@@ -53,7 +53,7 @@ export function createRuntimeRunner({ baseConfig, feishu, createRuntime = create
 
   return {
     config,
-    async run({ session, text, modelText, modelImages, requestToolApproval, sessionAllowStore, signal, onEvent }) {
+    async run({ session, text, modelTextPrefix, modelText, modelImages, requestToolApproval, sessionAllowStore, signal, onEvent }) {
       if (signal?.aborted) return { type: 'assistant', text: '', aborted: true };
       const entry = await acquire(session, sessionAllowStore);
       entry.approval = requestToolApproval;
@@ -63,6 +63,7 @@ export function createRuntimeRunner({ baseConfig, feishu, createRuntime = create
         if (signal?.aborted) return { type: 'assistant', text: '', aborted: true };
         const result = await entry.runtime.submitMessage({
           text,
+          ...(modelTextPrefix ? { modelTextPrefix } : {}),
           ...(modelText ? { modelText } : {}),
           ...(modelImages?.length ? { modelImages } : {}),
           abortSignal: signal,

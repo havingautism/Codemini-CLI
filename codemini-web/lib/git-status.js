@@ -6,12 +6,20 @@ import pLimit from 'p-limit';
 import { LRUCache } from 'lru-cache';
 import { normalizeProjectDirKey } from '../shared/project-key.js';
 
-async function runGit(cwd, args) {
+export async function runGit(cwd, args, { input, timeout } = {}) {
   const gitArgs = process.platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : args;
+  // A server launched from a Git hook may inherit the launcher's index.
+  // Leave credentials and normal Git configuration intact, but let Git
+  // discover the worktree, repository and index from this session's cwd.
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_PREFIX']) delete env[key];
   return execa('git', gitArgs, {
     cwd,
     reject: false,
-    stdin: 'ignore',
+    ...(input == null ? { stdin: 'ignore' } : { input }),
+    timeout,
+    extendEnv: false,
+    env,
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -417,16 +425,28 @@ export async function removeGitWorktree(
   };
 }
 
+// Untracked paths can include symlinks, FIFOs or large binary assets. Avoid
+// following links or starting a separate git process for every new file.
+async function readUntracked(cwd, relativePath) {
+  const absolute = path.join(cwd, relativePath);
+  try {
+    const stat = await fs.lstat(absolute);
+    const stamp = [stat.size, stat.mtimeMs, stat.ctimeMs];
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return { stamp, lines: [], previewSkipped: true };
+    const bytes = await fs.readFile(absolute);
+    if (bytes.subarray(0, 8000).includes(0)) return { stamp, lines: [], previewSkipped: true };
+    if (!bytes.length) return { stamp, lines: [] };
+    return { stamp, lines: bytes.toString('utf8').replace(/\n$/, '').split('\n') };
+  } catch {
+    return { lines: [], previewSkipped: true };
+  }
+}
+
 async function countUntrackedLineStats(cwd) {
   const result = await runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
   const files = String(result.stdout || '').split('\0').filter(Boolean);
   const counts = await mapWithConcurrency(files, 8, async (relativePath) => {
-    try {
-      const content = await fs.readFile(path.join(cwd, relativePath), 'utf8');
-      return content ? content.split('\n').length : 0;
-    } catch {
-      return 0;
-    }
+    return (await readUntracked(cwd, relativePath)).lines.length;
   });
   return { linesAdded: counts.reduce((sum, count) => sum + count, 0), linesRemoved: 0 };
 }
@@ -456,13 +476,14 @@ async function readGitLineStats(cwd) {
   };
 }
 
-async function readGitStatusEntries(cwd) {
+async function readGitStatusEntries(cwd, split = false) {
   const result = await runGit(cwd, [
     'status',
     '--porcelain=v1',
     '-z',
     '--untracked-files=all',
   ]);
+  if (split && result.exitCode !== 0) throw makeGitError('Unable to read Git status');
   const records = String(result.stdout || '').split('\0').filter(Boolean);
   const statusByPath = new Map();
   for (let index = 0; index < records.length; index += 1) {
@@ -479,6 +500,7 @@ async function readGitStatusEntries(cwd) {
     statusByPath.set(filePath, {
       path: filePath,
       status,
+      ...(split && { conflict: ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(x + y) }),
       staged: x !== ' ' && x !== '?',
       modified: y === 'M' || y === 'D',
     });
@@ -487,52 +509,123 @@ async function readGitStatusEntries(cwd) {
   return statusByPath;
 }
 
-async function readGitDiffPatch(cwd) {
-  const [head, untrackedResult] = await Promise.all([
-    runGit(cwd, ['rev-parse', '--verify', 'HEAD']),
-    runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']),
-  ]);
-  const trackedPatch = head.exitCode === 0
-    ? String((await runGit(cwd, ['diff', 'HEAD', '--no-color'])).stdout || '').trim()
-    : (await Promise.all([
-        runGit(cwd, ['diff', '--cached', '--no-color']),
-        runGit(cwd, ['diff', '--no-color']),
-      ]))
-        .map((result) => String(result.stdout || '').trim())
-        .filter(Boolean)
-        .join('\n');
-  const nullPath = process.platform === 'win32' ? 'NUL' : '/dev/null';
-  const untrackedFiles = String(untrackedResult.stdout || '').split('\0').filter(Boolean);
-  const untrackedPatches = await mapWithConcurrency(untrackedFiles, 4, async (relativePath) => {
-    const result = await runGit(cwd, ['diff', '--no-index', '--no-color', '--', nullPath, relativePath]);
-    return String(result.stdout || '').trim();
-  });
-  return [trackedPatch, ...untrackedPatches].filter(Boolean).join('\n');
+async function diffOutput(cwd, args) {
+  const result = await runGit(cwd, args);
+  if (result.exitCode !== 0) throw makeGitError('Unable to read Git comparison', 400);
+  return result.stdout;
 }
 
-export async function readGitDiffData(cwd) {
-  const [patch, statusByPath, lineStats] = await Promise.all([
-    readGitDiffPatch(cwd),
-    readGitStatusEntries(cwd),
-    readGitLineStats(cwd),
+// Use Git's NUL-delimited raw records for filenames. Patch headers are quoted,
+// ambiguous for spaces and renames, and absent for some binary changes.
+function splitDiff(raw) {
+  if (!raw) return [];
+  const boundary = raw.indexOf('\0\0');
+  if (boundary < 0) throw makeGitError('Invalid Git diff', 500);
+  const records = raw.slice(0, boundary).split('\0');
+  const patches = raw.slice(boundary + 2).split(/(?=^diff --git )/m);
+  const files = [];
+  for (let i = 0; i < records.length;) {
+    const status = records[i++].split(' ').at(-1)[0];
+    const oldPath = records[i++];
+    const path = status === 'R' || status === 'C' ? records[i++] : oldPath;
+    files.push({ path, status, ...(oldPath !== path && { oldPath }), patch: patches[files.length] || '' });
+  }
+  if (patches.length !== files.length) throw makeGitError('Incomplete Git diff', 500);
+  return files;
+}
+
+export async function readGitDiffData(cwd, { base = '', includeWorking = !base, split = false } = {}) {
+  split = split && !base;
+  const working = !base || includeWorking;
+  const [head, current, refs, status] = await Promise.all([
+    runGit(cwd, ['rev-parse', '--verify', 'HEAD']),
+    getGitBranch(cwd),
+    diffOutput(cwd, ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(symref)', 'refs/heads', 'refs/remotes']),
+    working ? readGitStatusEntries(cwd, split) : new Map(),
   ]);
-  const patchFiles = [];
-  const seenPatchFiles = new Set();
-  for (const line of patch.split('\n')) {
-    const match = line.match(/^diff --git a\/(.+) b\/(.+)$/);
-    if (!match) continue;
-    const filePath = match[2] || match[1];
-    if (!filePath || seenPatchFiles.has(filePath)) continue;
-    seenPatchFiles.add(filePath);
-    patchFiles.push(filePath);
+  const branches = new Map();
+  const localBranches = [];
+  let defaultBase = '';
+  for (const line of refs.split('\n')) {
+    const [ref, sha, target] = line.split('\t');
+    if (!ref || !sha) continue;
+    if (target) {
+      if (ref === 'refs/remotes/origin/HEAD') defaultBase = target.replace(/^refs\/remotes\//, '');
+      continue;
+    }
+    const name = ref.replace(/^refs\/(heads|remotes)\//, '');
+    if (ref.startsWith('refs/heads/')) localBranches.push(name);
+    if (!branches.has(name)) branches.set(name, sha);
   }
-  const files = patchFiles.map(
-    (filePath) => statusByPath.get(filePath) || { path: filePath, status: 'M', staged: false },
-  );
-  for (const [filePath, entry] of statusByPath.entries()) {
-    if (entry.status === '?' && !seenPatchFiles.has(filePath)) files.push(entry);
+  let from = head.exitCode === 0 ? head.stdout : '';
+  if (base) {
+    // Only pass hashes resolved from this repository to Git, never user revspecs.
+    if (!branches.has(base) || !from) throw makeGitError('Invalid base branch', 400);
+    from = await diffOutput(cwd, ['merge-base', branches.get(base), from]);
   }
-  return { patch, files, ...lineStats };
+  const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--raw', '-z', '-p',
+    '--src-prefix=a/', '--dst-prefix=b/', '--unified=3'];
+  // The index and working tree are independent comparisons. The same path
+  // can appear in both, even when its combined diff against HEAD is empty.
+  // Unmerged entries produce combined diffs, even with --diff-filter=u.
+  // List them separately so a bulk add can never mark them resolved.
+  const conflicts = [...status.values()].filter(file => file.conflict);
+  const exclude = conflicts.map(file => ':(exclude,literal)' + file.path);
+  const [raw, cached] = await Promise.all([
+    diffOutput(cwd, [...args, ...(split ? ['--full-index'] : from ? [from] : []), ...(!working ? [head.stdout] : []), '--', ...exclude]),
+    split || !from ? diffOutput(cwd, [...args, '--cached', '--full-index', '--', ...exclude]) : '',
+  ]);
+  const entries = splitDiff(raw);
+  if (!from && !split) {
+    for (const file of splitDiff(cached)) {
+      const unstaged = entries.find(item => item.path === file.path);
+      if (unstaged) unstaged.patch = file.patch + '\n' + unstaged.patch;
+      else entries.push(file);
+    }
+  }
+  const tracked = new Set(entries.map(file => file.path));
+  const untracked = [...status.values()].filter(file => file.status === '?' && !tracked.has(file.path) && !file.path.endsWith('/'));
+  let untrackedLines = 0;
+  entries.push(...await mapWithConcurrency(untracked, 8, async file => {
+    const { stamp, lines, previewSkipped } = await readUntracked(cwd, file.path);
+    untrackedLines += lines.length;
+    const patch = lines.length ? '@@ -0,0 +1,' + lines.length + ' @@\n+' + lines.join('\n+') :
+      previewSkipped ? 'Binary files or large files not shown' : '';
+    return { ...file, patch, previewSkipped, ...(split && { stamp }) };
+  }));
+  if (split) {
+    for (const file of entries) file.group = 'changes';
+    entries.unshift(...splitDiff(cached).map(file => ({ ...file, group: 'staged', staged: true })));
+    for (const file of conflicts.reverse()) {
+      const { stamp } = await readUntracked(cwd, file.path);
+      entries.unshift({ path: file.path, status: 'U', group: 'conflicts', patch: '', stamp });
+    }
+  }
+  let linesAdded = 0, linesRemoved = 0;
+  let offset = 0;
+  const files = entries.map(({ patch, ...file }) => {
+    let inHunk = false;
+    for (const line of patch.split('\n')) {
+      if (line.startsWith('diff --git ')) inHunk = false;
+      else if (line.startsWith('@@ ')) inHunk = true;
+      else if (inHunk && line.startsWith('+')) linesAdded++;
+      else if (inHunk && line.startsWith('-')) linesRemoved++;
+    }
+    const start = offset;
+    offset += patch.length + 1;
+    return { ...file, ...(!base && !split && status.get(file.path)), start, end: start + patch.length };
+  });
+  // Count partially staged files once, as in the session header.
+  if (split && from && files.some(file => file.staged && tracked.has(file.path))) {
+    const totals = parseGitNumstat(await diffOutput(cwd, ['diff', '--no-ext-diff', '--numstat', from, '--']));
+    linesAdded = totals.linesAdded + untrackedLines;
+    linesRemoved = totals.linesRemoved;
+  }
+  return {
+    current: current || head.stdout.slice(0, 8), branches: [...branches.keys()], defaultBase,
+    ...(split && { localBranches, branch: current, head: from }),
+    base, from, files, linesAdded, linesRemoved, patch: entries.map(item => item.patch).join('\n'),
+  };
 }
 
 export async function readGitInfoUncached(cwd, { includeCounts = true, includeWorktrees = false } = {}) {

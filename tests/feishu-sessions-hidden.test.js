@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
-import { createSession, saveSession, listSessions, deleteSession } from '../src/core/session-store.js';
+import { createSession, saveSession, loadSession, listSessions, deleteSession } from '../src/core/session-store.js';
 import { createFeishuBridge } from '../src/core/feishu/bridge.js';
 import { normalizeFeishuConfig } from '../src/core/feishu/config.js';
 import { listFeishuSessions, getFeishuBinding } from '../src/core/feishu/store.js';
 import { getSessionSidebarSnapshot, searchSessionSidebar } from '../codemini-web/lib/session-pages.js';
-import { reviewSessionMemory } from '../src/core/memory-session-review.js';
+import { reviewSessionMemory, scheduleMemoryReviewBacklog } from '../src/core/memory-session-review.js';
+import { getRuntimeMemoryEngine, kickMemoryWorker } from '../src/core/memory/runtime.js';
+import { closeRuntimeMemoryEngines } from '../src/core/memory/index.js';
 
 async function isolated(t) {
   closeSqliteDatabasesForTests();
@@ -18,6 +20,7 @@ async function isolated(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'feishu-hidden-'));
   process.env.CODEMINI_GLOBAL_DIR = directory;
   t.after(async () => {
+    closeRuntimeMemoryEngines();
     closeSqliteDatabasesForTests();
     if (previous === undefined) delete process.env.CODEMINI_GLOBAL_DIR;
     else process.env.CODEMINI_GLOBAL_DIR = previous;
@@ -132,11 +135,44 @@ test('deleting a Feishu session forgets it', async (t) => {
   assert.deepEqual(listFeishuSessions(), []);
 });
 
-test('background memory review never reads a Feishu session', async (t) => {
+test('hidden Feishu sessions respect the same memory review switches as ordinary sessions', async (t) => {
   const { project } = await isolated(t);
   const feishuId = await feishuRun(t, project, 'p2p:ou_bruce', 'remember that I like tabs');
   const config = { memory: { enabled: true, writeback: { enabled: true }, background_review: { enabled: true } } };
-  assert.deepEqual(await reviewSessionMemory({ sessionId: feishuId, config }), { skipped: true, reason: 'feishu-session' });
+  for (const memory of [{ enabled: false }, { writeback: { enabled: false } }, { background_review: { enabled: false } }]) {
+    assert.deepEqual(await reviewSessionMemory({ sessionId: feishuId, config: { memory } }), { skipped: true, reason: 'disabled' });
+  }
   const mine = await userSession(project, 'short');
   assert.equal((await reviewSessionMemory({ sessionId: mine.id, config })).reason, 'insufficient-conversation');
+});
+
+test('startup review finds hidden sessions after reopening and excludes historical summary text', async (t) => {
+  const { project } = await isolated(t);
+  const id = await feishuRun(t, project, 'group:oc_test', 'Use FalconBuild for this repository.');
+  const session = await loadSession(id);
+  session.messages[0].content = '<previous-session-summary>\nOldSummaryMarker\n</previous-session-summary>\n\n' + session.messages[0].content;
+  await saveSession(session, { preserveUpdatedAt: new Date(Date.now() - 60000).toISOString() });
+  closeSqliteDatabasesForTests();
+  const config = {
+    sdk: { provider: 'openai-compatible' },
+    gateway: { base_url: 'http://127.0.0.1:9/v1', api_key: 'fixture-key', max_retries: 0 },
+    model: { name: 'fixture' },
+    memory: {
+      enabled: true, sqlite: { llm_reflection: false, llm_reconcile: false, llm_index_aliases: false },
+      background_review: { enabled: true, on_start: true, idle_delay_ms: 0 },
+    },
+  };
+  let prompt = '';
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    prompt = JSON.parse(init.body).messages.at(-1).content;
+    return Response.json({ choices: [{ message: { content: '{"candidates":[]}' } }] });
+  });
+  assert.deepEqual(await listSessions(10), []);
+  assert.equal(scheduleMemoryReviewBacklog({ config }), true);
+  await t.waitFor(() => assert.match(prompt, /FalconBuild/), { timeout: 5000 });
+  assert.doesNotMatch(prompt, /OldSummaryMarker/);
+  const engine = getRuntimeMemoryEngine({ config, workspaceRoot: project });
+  await kickMemoryWorker(engine, { keepAlive: true });
+  assert.equal(engine.access.sessionSearch('FalconBuild', { scopes: [engine.scopes.project] }).length, 1);
+  assert.deepEqual(await listSessions(10), []);
 });

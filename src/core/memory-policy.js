@@ -233,13 +233,53 @@ export function isUserProfileKind(kind) {
 }
 
 const PROJECT_HINT_PATTERN =
-  /(?:本项目|这个项目|当前项目|这个仓库|当前仓库|\brepo\b|\brepository\b|\bproject\b)/i;
+  /(?:本项目|这个项目|当前项目|项目记忆|这个仓库|当前仓库|\brepo\b|\brepository\b|\bproject\b)/i;
 
 const GLOBAL_HINT_PATTERN =
   /(?:跨项目|所有项目|任何项目|通用规则|全局规则|系统环境|操作系统|\bwindows\b|\bpowershell\b|\bwsl\b|\bbash\b|\blinux\b|\bmacos\b)/i;
 
-const EXPLICIT_MEMORY_PATTERN =
-  /(?:请记住|记住这点|长期记住|以后(?:都|请|不要|别)|今后(?:都|请|不要|别)|后续(?:都|请|不要|别)|always remember|remember that|from now on)/i;
+// Evaluate direct requests only. Quoted examples, questions and opt-outs
+// must not authorize a mutation, even when they name the exact tool.
+function memoryRequestClauses(text) {
+  const value = String(text || '')
+    .replace(/```[\s\S]*?(?:```|$)|^\s*>.*$/gm, ' ')
+    .replace(/`(save_memory|forget_memory)`/gi, '$1')
+    .replace(/`[^`\n]*`|“[^”]*”|「[^」]*」|"[^"\n]*"|'[^'\n]*'/g, ' ');
+  if (/[?？]|(?:吗|么|呢)[。！\s]*$/.test(value)) return [];
+  const clauses = value.split(/[，,。；;！!\n]/).map(part => part.trim()
+    .replace(/^(?:你\s*)?(?:请你|请|帮我|给我|麻烦你|麻烦|直接|务必|长期|帮忙|我想让你|\s)*/u, '')
+    .replace(/^please\s+/i, '')).filter(Boolean);
+  if (clauses.some(part => MEMORY_OPTOUT.test(part) || MEMORY_EXAMPLE.test(part))) return [];
+  return clauses;
+}
+
+const MEMORY_EXAMPLE = /^(?:翻译|举例|复述|转述|改写|解释|引用|示例|举个例子|translate\b|paraphrase\b|rephrase\b|quote\b|example\b)|(?:把|将).{0,80}(?:翻译|改写)成/i;
+const MEMORY_OPTOUT = /(?:不要|别|勿|不用|无需|禁止|不需要|暂时不|先不|不能|不允许).{0,30}(?:记住|记下|记忆|保存|忘掉|忘记|删除|移除|清除|save_memory|forget_memory)|\b(?:do not|don['’]t|never|no need to)\b.{0,35}\b(?:remember|save|store|write|forget|delete|remove|save_memory|forget_memory)\b/i;
+const MEMORY_QUESTION = /(?:如何|怎么|是否|为什么|哪些|参数是|什么参数|会发生什么|有什么|需要什么|能否|可不可以|有没有|怎样)|\b(?:how|what|which|why|whether)\b/i;
+
+const MEMORY_WRITE_PATTERNS = [
+  /^(?:(?:把|将)[^。！？!?]{1,80}?)?(?:记住|记下来|记一下)(?!了|吗|的|过)/,
+  /^(?:(?:把|将).{1,80}?)?(?:写入|写到|写进|写|保存到|保存进|保存为|存入|存到|存进|记到|记录到|记录进)(?:你的|自己的|项目|持久|长期|本地|内置|用户)*记忆/,
+  /^(?:调用|用|使用)\s*save_memory\b/i,
+  /^(?:调用|用|使用).{0,24}记忆工具.{0,60}(?:保存|写入|记住|记下来|存一下)/,
+  /^(?:以后|今后|后续)(?:都|请|不要|别)/,
+  /^(?:(?:always\s+)?remember\b|from now on\b|(?:save|store|write|record)\b.{0,70}\b(?:to|in|into)\s+(?:(?:your|project|persistent|long.term)\s+)*memory\b|(?:call|use|invoke)\s+save_memory\b)/i,
+];
+
+const MEMORY_DELETE_PATTERNS = [
+  /^(?:忘记|忘掉)(?!了|吗|的|过|密码).+/,
+  /^(?:删除|删掉|移除|清除|清空).{0,60}(?:记忆|m_[a-z0-9-]+)(?:吧|。|\s)*$/i,
+  /^(?:把|将).{0,80}(?:记忆(?:中|里)?(?:的.{1,40})?|m_[a-z0-9-]+)(?:删除|删掉|移除|清除|清空)(?:吧)?$/i,
+  /^(?:把|将).{1,80}(?:忘记|忘掉)(?:吧)?$/,
+  /^(?:调用|用|使用)\s*forget_memory\b|^(?:use|call|invoke)\s+forget_memory\b/i,
+  /^forget\s+(?!it\b|about it\b|password\b)\S+/i,
+  /^(?:delete|remove|erase|clear)\b.{0,60}\b(?:memor(?:y|ies)|m_[a-z0-9-]+)(?:\s+(?:about|of|that)\s+.+)?\.?$/i,
+];
+
+export function isForgetMemoryRequest(text) {
+  return memoryRequestClauses(text).some(part => !MEMORY_QUESTION.test(part)
+    && MEMORY_DELETE_PATTERNS.some(pattern => pattern.test(part)));
+}
 
 const PREFERENCE_PATTERN =
   /(?:我偏好|我的偏好|我喜欢|我爱|我爱好|我习惯|感兴趣|兴趣是|平时喜欢|我更喜欢|我讨厌|我不喜欢|我受不了|i prefer|my preference|i like|i love|i enjoy|i'?m into|i am into|my hobby|hobbies|favorite|favourite|i hate|i dislike)/i;
@@ -261,10 +301,14 @@ const CURRENT_TASK_PATTERN =
  */
 export function classifyDirectMemoryPrompt(text) {
   const value = normalizeMemoryText(text);
-  if (value.length < 6) return null;
+  if (!value) return null;
 
-  const isExplicitMemory = EXPLICIT_MEMORY_PATTERN.test(value);
-  const isPreference = PREFERENCE_PATTERN.test(value);
+  const clauses = memoryRequestClauses(text);
+  if (!clauses.length) return null;
+  const isExplicitMemory = clauses.some(part => !MEMORY_QUESTION.test(part)
+    && MEMORY_WRITE_PATTERNS.some(pattern => pattern.test(part)));
+  const isPreference = value.length >= 6 && clauses.some(part =>
+    isExplicitMemory ? PREFERENCE_PATTERN.test(part) : part.search(PREFERENCE_PATTERN) === 0);
   const isPersonalFact = PERSONAL_FACT_PATTERN.test(value);
   const isLesson = LESSON_PATTERN.test(value);
   if (!isExplicitMemory && !isPreference) return null;
@@ -370,12 +414,17 @@ export function buildDreamPromotionGraphBlock() {
 /** Turn hint when classifyMemoryRoute hits save_memory; empty otherwise. */
 export function buildMemoryRouteHintBlock(route = null) {
   if (!route || route.leaf !== 'save_memory') return '';
-  const scope = normalizeMemoryScope(route.scope, { fallback: 'user' });
-  const kind = normalizeMemoryKind(route.kind, 'note');
+  // SQLite tool schema supports project/user and the new category names.
+  const scope = route.scope === 'project' ? 'project' : 'user';
+  const kind = { convention: 'decision', lesson: 'experience', note: 'domain' }[route.kind] || 'preference';
+  // A bare 'save the previous rule' does not determine its scope. Let the
+  // SQLite admission layer choose rather than forcing project facts into user.
+  const scopeArg = scope === 'project' || route.scope === 'global' || kind === 'preference'
+    ? `scope="${scope}", ` : '';
   return [
     'Memory route hint for this turn (heuristic; override if the utterance is not durable):',
-    `- Suggested leaf: save_memory(scope="${scope}", kind="${kind}").`,
-    '- Call save_memory once with a concise durable statement; do not wait for Dream.',
+    `- Suggested leaf: save_memory(${scopeArg}kind="${kind}").`,
+    '- Call save_memory directly with a concise durable statement; do not use a file or a different memory service as a substitute.',
     '- Skip if an equivalent fact is already present in Persistent Memory.'
   ].join('\n');
 }

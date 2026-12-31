@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   DotsSixVertical,
   FolderSimple,
@@ -20,6 +20,7 @@ const TerminalPanel = lazy(() => import("@/components/TerminalPanel.jsx").then((
 const VisualFeedbackPanel = lazy(() => import("@/components/VisualFeedbackPanel.jsx").then(({ VisualFeedbackPanel }) => ({ default: VisualFeedbackPanel })));
 const DEFAULT_PANEL_WIDTH = DEFAULT_RAIL_WIDTH;
 const MIN_PANEL_WIDTH = 340;
+const CHAT_WITH_GAP = 408;
 const TAB_CLASS = "h-8 shrink-0 flex-none gap-1.5 px-2 text-[12px] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--accent-blue)";
 const PANEL_CLASS = "flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden";
 
@@ -112,6 +113,8 @@ export function WorkspaceRail({
   fileTreeState,
   onFileTreeStateChange,
   gitSelectedFile,
+  onGitChange,
+  agentBusy,
   onGitSelectedFileChange,
   onAddReference,
   onClose,
@@ -121,9 +124,23 @@ export function WorkspaceRail({
   const [uncontrolledVisited, setUncontrolledVisited] = useState(false);
   const resizingRef = useRef(false);
   const tabsRef = useRef(null);
-  const width = onPanelWidthChange ? panelWidth : uncontrolledWidth;
+  const railRef = useRef(null);
+  const [available, setAvailable] = useState(0);
+  const gitActive = tabState.activeId === "git";
+  useLayoutEffect(() => {
+    const workspace = railRef.current?.parentElement;
+    if (!gitActive || !workspace) return;
+    const measure = () => setAvailable(workspace.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, [gitActive]);
+  const overlay = gitActive && available > 0 && available < MIN_PANEL_WIDTH + CHAT_WITH_GAP;
+  const maxWidth = gitActive && available ? Math.max(MIN_PANEL_WIDTH, available - CHAT_WITH_GAP) : Infinity;
+  const width = Math.min(maxWidth, onPanelWidthChange ? panelWidth : uncontrolledWidth);
   const setPanelWidth = (value) => {
-    const next = typeof value === "function" ? value(width) : value;
+    const next = Math.min(maxWidth, typeof value === "function" ? value(width) : value);
     if (onPanelWidthChange) onPanelWidthChange(next);
     else setUncontrolledWidth(next);
   };
@@ -160,29 +177,31 @@ export function WorkspaceRail({
   }
 
   const updatePanelWidth = (clientX) => {
-    const maxWidth = Math.max(
+    const dragLimit = Math.max(
       MIN_PANEL_WIDTH,
       Math.floor(window.innerWidth * 0.72),
     );
     setPanelWidth(
-      Math.max(MIN_PANEL_WIDTH, Math.min(maxWidth, window.innerWidth - clientX)),
+      Math.max(MIN_PANEL_WIDTH, Math.min(dragLimit, window.innerWidth - clientX)),
     );
   };
 
   return (
     <aside
+      ref={railRef}
       id="chat-workspace-rail"
       lang={locale}
       className="codemini-workspace-rail relative z-20 flex min-h-0 shrink-0 flex-col max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-40 max-md:w-full! max-md:shadow-xl"
-      style={{ width: `${width}px` }}
+      style={overlay ? { position: "absolute", inset: 0, width: "100%", zIndex: 40 } : { width: `${width}px` }}
       aria-label={t("workspaceRailTitle")}
     >
-      <div
+      {!overlay && <div
         className="codemini-terminal-resizer absolute inset-y-0 -left-2 z-30 flex w-2 cursor-col-resize touch-none select-none items-center justify-center border-0! max-md:hidden"
         role="separator"
         aria-label={t("workspaceRailResize")}
         aria-orientation="vertical"
         aria-valuemin={MIN_PANEL_WIDTH}
+        aria-valuemax={Number.isFinite(maxWidth) ? maxWidth : undefined}
         aria-valuenow={width}
         tabIndex={0}
         onDoubleClick={() => setPanelWidth(DEFAULT_PANEL_WIDTH)}
@@ -211,7 +230,7 @@ export function WorkspaceRail({
         <span className="codemini-resizer-handle">
           <DotsSixVertical size={10} aria-hidden="true" />
         </span>
-      </div>
+      </div>}
 
       <Tabs value={activeTab} onValueChange={onTabChange} activationMode="manual" className="codemini-workspace-rail-body min-h-0 flex-1 gap-0 overflow-hidden">
         <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-(--border-default) px-2">
@@ -292,7 +311,8 @@ export function WorkspaceRail({
         ) : null}
         {activeTool?.type === "git" ? (
           <TabsContent value="git" className={PANEL_CLASS}>
-            <GitChangesPanel sessionId={sessionId} projectCwd={projectCwd} selectedFile={gitSelectedFile} onSelectedFileChange={onGitSelectedFileChange} />
+            <GitChangesPanel key={sessionId} sessionId={sessionId} projectCwd={projectCwd} selectedFile={gitSelectedFile}
+              onSelectedFileChange={onGitSelectedFileChange} onGitChange={onGitChange} agentBusy={agentBusy} />
           </TabsContent>
         ) : null}
         </Suspense>

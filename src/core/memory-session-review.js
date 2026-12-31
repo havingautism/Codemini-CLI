@@ -3,7 +3,6 @@ import { sha256 } from './crypto-utils.js';
 import { createChatCompletion } from './provider/index.js';
 import { resolveAuxiliaryModel } from './model-settings.js';
 import { listSessions, loadSession } from './session-store.js';
-import { isFeishuSessionInSqlite } from './session-sqlite-store.js';
 import { listMemories } from './memory-store.js';
 import { createDistillationJudge } from './harness/distillation.js';
 import {
@@ -54,19 +53,23 @@ let lastBacklogScheduledAt = 0;
 const idleMaintenance = createIdleMaintenanceScheduler((sessionId, config, isCurrent) => enqueueReview(sessionId, config, isCurrent));
 export const beginSessionMemoryActivity = (sessionId) => idleMaintenance.begin(sessionId);
 
+function reviewMessageText(message) {
+  if (message.role === 'tool' && message.tool_summary) return message.tool_summary;
+  if (typeof message.content !== 'string') return JSON.stringify(message.content || '');
+  // Older Feishu sessions saved the rotation summary in the user text.
+  if (message.role === 'user') {
+    return message.content.replace(/^<previous-session-summary>\r?\n[\s\S]*?<\/previous-session-summary>\r?\n\r?\n/, '');
+  }
+  return message.content;
+}
+
 function visibleConversationMessages(session) {
   return (Array.isArray(session?.messages) ? session.messages : [])
     .filter((message) => ['user', 'assistant', 'tool'].includes(message?.role))
     .filter((message) => message?.model_visible !== false && message?.local_only !== true)
     .map((message) => ({
       role: message.role,
-      content: normalizeMemoryText(
-        message.role === 'tool' && message.tool_summary
-          ? message.tool_summary
-          : typeof message.content === 'string'
-            ? message.content
-            : JSON.stringify(message.content || '')
-      ).slice(0, message.role === 'tool' ? 800 : 2400)
+      content: normalizeMemoryText(reviewMessageText(message)).slice(0, message.role === 'tool' ? 800 : 2400)
     }))
     .filter((message) => message.content);
 }
@@ -206,9 +209,6 @@ export async function reviewSessionMemory({ sessionId, config }) {
   ) {
     return { skipped: true, reason: 'disabled' };
   }
-  // Feishu sessions are driven by an outside bot; they never feed the user's memory.
-  // The backlog already skips them via listSessions(); this covers the runtime's own session.
-  if (isFeishuSessionInSqlite(sessionId)) return { skipped: true, reason: 'feishu-session' };
   const session = await loadSession(sessionId);
   const messages = visibleConversationMessages(session);
   if (messages.length < 2) return { skipped: true, reason: 'insufficient-conversation' };
@@ -257,7 +257,9 @@ export function scheduleMemoryReviewBacklog({ config, currentSessionId } = {}) {
     try {
       const limit = Math.max(1, Number(config?.memory?.background_review?.max_sessions_per_run || 3));
       const minIdleMs = Math.max(0, Number(config?.memory?.background_review?.min_session_idle_ms || 30000));
-      const sessions = await listSessions(Math.max(100, limit * 20), { includeEmpty: false });
+      // Short-lived Feishu runs can exit before the idle timer fires. Visibility
+      // in the sidebar is independent of eligibility for background review.
+      const sessions = await listSessions(Math.max(100, limit * 20), { includeEmpty: false, includeFeishu: true });
       const eligible = sessions
         .filter((session) => session.id !== currentSessionId && idleMaintenance.isIdle(session.id, minIdleMs))
         .filter((session) => !session.updatedAt || Date.now() - Date.parse(session.updatedAt) >= minIdleMs);

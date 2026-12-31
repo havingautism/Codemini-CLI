@@ -80,6 +80,10 @@ function withSessionQuery(path, sessionId) {
   return `${path}?${params.toString()}`;
 }
 
+export async function fetchActivity(signal) {
+  return readJsonOrThrow(await api('/api/activity', { signal }));
+}
+
 export async function fetchRuntimeSessions() {
   const res = await api('/api/runtime/sessions');
   return res.json();
@@ -565,11 +569,21 @@ export async function fetchGitInfo(sessionId) {
   return res.json();
 }
 
-export async function fetchGitDiff(sessionId) {
-  const path = sessionId ? withSessionQuery('/api/git-diff', sessionId) : '/api/git-diff';
-  const res = await api(path);
+export async function fetchGitDiff(sessionId, { base, includeWorking, signal } = {}) {
+  const query = new URLSearchParams();
+  if (sessionId) query.set('sessionId', sessionId);
+  if (base) query.set('base', base);
+  else query.set('split', '1');
+  if (includeWorking) query.set('working', '1');
+  const res = await api('/api/git-diff?' + query, { signal });
   if (!res.ok) throw new Error(res.statusText);
   return res.json();
+}
+
+export async function gitAction(sessionId, version, params) {
+  return readJsonOrThrow(await api('/api/git/action', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ ...params, sessionId, version }),
+  }));
 }
 
 export async function undoSessionChange(sessionId, id) {

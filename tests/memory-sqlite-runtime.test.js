@@ -43,11 +43,13 @@ test('sqlite engine swaps the memory tools and keeps their definitions stable', 
   const a = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
   const b = getBuiltinTools({ workspaceRoot: project, config: SQLITE });
   const names = a.definitions.map((def) => def.function?.name);
-  for (const name of ['memory_search', 'memory_read', 'session_search']) assert.ok(names.includes(name), name);
+  for (const name of ['memory_search', 'memory_read', 'session_search', 'save_memory', 'forget_memory']) {
+    assert.ok(names.includes(name), name);
+    assert.equal(a.deferredDefinitions[name], undefined, name);
+  }
   for (const name of ['search_memory', 'list_memory', 'dream_consolidate']) {
     assert.ok(!names.includes(name) && !a.deferredDefinitions[name] && !a.handlers[name], name);
   }
-  assert.equal(a.deferredDefinitions.save_memory.function.description.startsWith('Save a durable fact'), true);
   assert.equal(JSON.stringify(a.definitions), JSON.stringify(b.definitions));
   assert.ok(JSON.stringify(SQLITE_MEMORY_TOOL_DEFINITIONS).length < 2400, 'compact tool schemas');
   const legacy = getBuiltinTools({ workspaceRoot: project, config: { memory: { engine: 'legacy' } } });

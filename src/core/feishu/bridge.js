@@ -103,7 +103,7 @@ export function createFeishuBridge({
       return { session: previous, carry: '' };
     }
     const session = await newSessionFor(key, chatId);
-    return { session, carry: previous ? buildCarrySummary(previous) : '', rotatedFrom: previous?.id || '' };
+    return { session, carry: previous ? buildCarrySummary(previous) : '' };
   };
 
   const askApproval = async ({ target, request, signal }) => {
@@ -122,13 +122,14 @@ export function createFeishuBridge({
       await send(target, '飞书里不能用 ! 直接执行命令。请直接说明要做的事，需要执行的命令会走审批。');
       return { type: 'system', text: 'bang blocked' };
     }
-    const { session, carry, rotatedFrom } = await resolveSession(key, message.chatId);
-    if (rotatedFrom) await send(target, `已空闲超过 ${feishu.idle_reset_hours} 小时，自动开启新会话${carry ? '，并带上了上次会话的摘要' : ''}。`);
+    const { session, carry } = await resolveSession(key, message.chatId);
     if (!allowStores.has(session.id)) allowStores.set(session.id, []);
     const speaker = message.chatType === 'group' && message.senderName ? `[${message.senderName}] ` : '';
-    const text = carry
-      ? `<previous-session-summary>\n${carry}\n</previous-session-summary>\n\n${speaker}${message.text}`
-      : `${speaker}${message.text}`;
+    const text = message.text;
+    // Keep the current message verbatim for history, recall and tool permissions.
+    const modelTextPrefix = carry
+      ? `<previous-session-summary>\n${carry}\n</previous-session-summary>\n\n${speaker}`
+      : speaker;
     const onEvent = (event) => {
       if (!feishu.progress || event?.type !== 'assistant:response') return;
       const progress = String(event.text || '').trim();
@@ -148,6 +149,7 @@ export function createFeishuBridge({
       result = await runner.run({
         session,
         text,
+        ...(modelTextPrefix ? { modelTextPrefix } : {}),
         ...(attached.modelText ? { modelText: attached.modelText } : {}),
         ...(attached.modelImages?.length ? { modelImages: attached.modelImages } : {}),
         signal,
@@ -182,7 +184,7 @@ export function createFeishuBridge({
       `项目目录：\`${binding?.projectDir || feishu.project_dir}\``,
       `模式：${feishu.mode}，审批：${feishu.approval_mode}`,
       `状态：${lane.running ? '运行中' : '空闲'}，排队 ${lane.queued} 条`,
-      binding ? `上次活跃：${binding.lastActiveAt}（空闲 ${feishu.idle_reset_hours} 小时后自动换新会话）` : '',
+      binding ? `上次活跃：${binding.lastActiveAt}` : '',
     ].filter(Boolean).join('\n');
   };
 

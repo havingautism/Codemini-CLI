@@ -89,8 +89,13 @@ First use of a scope makes `user:local` owner and grants all four purposes once
   rebuild of the system prompt on that turn. `codemini run` and harness prompts get the
   block through `buildMemorySnapshot`.
 - Tools (`memory/tools.js`): `memory_search`, `memory_read`, `session_search` are direct tools;
-  `save_memory` / `forget_memory` keep their names (deferred) and hit `writer.js`;
+  `save_memory` / `forget_memory` are direct tools and hit `writer.js` (subject to the mode's tool permissions);
   `list_memory`, `search_memory`, `dream_consolidate` are removed. Definitions are static.
+  Chat checks memory mutations at execution time using the current user message.
+  A durable preference or save request can authorize a write. Deletion requires an
+  explicit request to forget. Expanded files and prior session summaries cannot
+  authorize either operation. Feishu follows the same rules and background
+  review settings as other sessions, including when hidden from session lists.
 - Session review (`memory-session-review.js`): user/tool messages are stored as L2 raw records
   in the project scope, one `extract` job is queued with both scopes offered, and the worker
   drains in the background. Prompts: `memory/prompts.js`. Optional LLM reflection:

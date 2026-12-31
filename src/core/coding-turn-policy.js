@@ -1,18 +1,22 @@
-import { classifyMemoryRoute, isSensitiveMemoryContent } from './memory-policy.js';
+import { classifyMemoryRoute, isSensitiveMemoryContent, isForgetMemoryRequest } from './memory-policy.js';
 
 // These are user constraints, not task-complexity or workflow predictions.
 const SUBAGENT_OPTOUT_RE = /\b(?:do not|don't|never|without)\b.{0,24}\bsub-?agents?\b|(?:不要|别|无需).{0,12}(?:子代理|子智能体)/iu;
 const FORK_OPTOUT_RE = /\b(?:do not|don't|never|without)\b.{0,24}\b(?:forks?|parallel (?:tasks?|branches?))\b|(?:不要|别|无需).{0,12}(?:并行任务|并行分支|分支任务)/iu;
 const DELEGATION_OPTOUT_RE = /\b(?:do not|don't|never)\s+delegate\b|(?:不要|别|无需)(?:委派|并行)/iu;
 
-export function createCodingTurnPolicy({ text = '', crewActive = false } = {}) {
+export function createCodingTurnPolicy({ text = '', memoryText = text, crewActive = false } = {}) {
   const input = String(text || '');
+  const memoryInput = String(memoryText || '');
+  const memoryRoute = classifyMemoryRoute(memoryInput);
   const noDelegation = DELEGATION_OPTOUT_RE.test(input);
   return {
     crewActive,
     allowSubagent: !noDelegation && !SUBAGENT_OPTOUT_RE.test(input),
     allowFork: !crewActive && !noDelegation && !FORK_OPTOUT_RE.test(input),
-    allowSaveMemory: !isSensitiveMemoryContent(input) && classifyMemoryRoute(input).leaf === 'save_memory',
+    memoryRoute,
+    allowSaveMemory: memoryRoute.leaf === 'save_memory' && !isSensitiveMemoryContent(memoryInput),
+    allowForgetMemory: isForgetMemoryRequest(memoryInput),
   };
 }
 
@@ -30,13 +34,14 @@ export function isCodingTurnToolAllowed(policy, toolName) {
     || toolName === 'cancel_worker'
   ) return policy.crewActive;
   if (toolName === 'save_memory') return policy.allowSaveMemory;
+  if (toolName === 'forget_memory') return policy.allowForgetMemory;
   return true;
 }
 
 /**
  * Tool policy for the coding/crew tool list. Depends on the mode only, never
  * on the turn's text, so the tools prefix stays cacheable across turns.
- * save_memory is deferred, so keeping it listed costs no schema tokens.
+ * save_memory is always visible; authorization still happens at execution time.
  */
 export function codingModeToolPolicy({ crewActive = false } = {}) {
   return {
@@ -44,6 +49,7 @@ export function codingModeToolPolicy({ crewActive = false } = {}) {
     allowSubagent: true,
     allowFork: !crewActive,
     allowSaveMemory: true,
+    allowForgetMemory: true,
   };
 }
 
@@ -61,8 +67,16 @@ export function codingTurnForbiddenTools(policy) {
   if (!policy.allowFork && !policy.crewActive) {
     out.push({ name: 'fork_task', code: TURN_REFUSAL_CODE, reason: 'The user asked not to fork or parallelize this turn; do the work directly.' });
   }
+  return out.concat(memoryTurnForbiddenTools(policy));
+}
+
+export function memoryTurnForbiddenTools(policy) {
+  const out = [];
   if (!policy.allowSaveMemory) {
-    out.push({ name: 'save_memory', code: TURN_REFUSAL_CODE, reason: 'save_memory is only for explicit user requests to remember something; this turn has none.' });
+    out.push({ name: 'save_memory', code: TURN_REFUSAL_CODE, reason: 'Only save a durable preference or memory request from the current user message. Do not use a file or external service instead.' });
+  }
+  if (!policy.allowForgetMemory) {
+    out.push({ name: 'forget_memory', code: TURN_REFUSAL_CODE, reason: 'Only delete a stored memory when the current user message explicitly asks to forget it.' });
   }
   return out;
 }

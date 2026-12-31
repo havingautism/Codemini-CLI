@@ -135,6 +135,7 @@ test('/status, /stop and /new bypass the queue', async (t) => {
   await submit('p2p:ou_bruce', '/status');
   assert.match(transport.lastText(), /运行中，排队 1 条/);
   assert.match(transport.lastText(), new RegExp(firstSession));
+  assert.ok(transport.lastText().endsWith(`上次活跃：${getFeishuBinding('p2p:ou_bruce').lastActiveAt}`));
 
   await submit('p2p:ou_bruce', '/stop');
   await bridge.idle();
@@ -159,7 +160,7 @@ test('/status, /stop and /new bypass the queue', async (t) => {
   assert.equal(transport.lastText(), '当前没有在跑的任务。');
 });
 
-test('idle for 24h rotates to a new session that carries the old summary', async (t) => {
+test('idle for 24h silently rotates to a new session that carries the old summary', async (t) => {
   const dir = await isolated(t);
   const { bridge, runner, transport, advance, submit } = setup(t, dir);
   await submit('p2p:ou_bruce', 'remember the codename is Falcon');
@@ -182,12 +183,13 @@ test('idle for 24h rotates to a new session that carries the old summary', async
   await runner.waitForCalls(3);
   const rotated = runner.calls[2];
   assert.notEqual(rotated.session.id, old.id);
-  assert.match(rotated.text, /^<previous-session-summary>\n[\s\S]*Falcon[\s\S]*<\/previous-session-summary>\n\nwhat was the codename\?$/);
+  assert.equal(rotated.text, 'what was the codename?');
+  assert.match(rotated.modelTextPrefix, /^<previous-session-summary>\n[\s\S]*Falcon[\s\S]*<\/previous-session-summary>\n\n$/);
   assert.equal(getFeishuBinding('p2p:ou_bruce').sessionId, rotated.session.id);
-  assert.ok(transport.texts.some((item) => /自动开启新会话，并带上了上次会话的摘要/.test(item.text)));
   assert.equal((await loadSession(old.id)).id, old.id, 'old session is kept');
   rotated.done.resolve({ type: 'assistant', text: 'Falcon' });
   await bridge.idle();
+  assert.deepEqual(transport.texts.map(({ text }) => text), ['Noted: Falcon.', 'yes', 'Falcon']);
 });
 
 test('carry summary prefers the compaction checkpoint', () => {

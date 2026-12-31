@@ -51,7 +51,7 @@ import {
   deleteSession,
   saveSession,
 } from "../src/core/session-store.js";
-import { hasUiTranscriptInSqlite } from "../src/core/session-sqlite-store.js";
+import { hasUiTranscriptInSqlite, listAgentActivity } from "../src/core/session-sqlite-store.js";
 import { closeProjectDatabasesUnderDir } from "../src/core/sqlite-database.js";
 import { createHarnessSqliteStore } from "../src/core/harness/audit/harness-sqlite-store.js";
 import { createToolReliabilityStore } from "../src/core/harness/tool-reliability.js";
@@ -78,6 +78,7 @@ import { RuntimePool, startRuntimeEvictionTimer } from "./lib/runtime-pool.js";
 import { getAgentTerminal, listAgentTerminals, subscribeAgentTerminals } from "../src/core/agent-terminals.js";
 import { createEmptySessionAllocator } from "./lib/empty-session-allocator.js";
 import { resolveGitCwd, shouldAdoptGitCwd } from "./lib/git-project.js";
+import { gitRoot, readGitWorkspace, performGitAction } from "./lib/git-actions.js";
 import {
   createGitInfoReader,
   createGitWorktree,
@@ -1175,6 +1176,12 @@ export function createWebRuntimeApi({
       eventBroker.addClient(res);
       return true;
 
+  }));
+  runtimeRoutes.get("/api/activity", nodeRoute(async (req, res) => {
+      jsonResponse(res, { sessions: listAgentActivity().map(row => ({
+        ...row, isGeneral: isGeneralProjectDir(row.projectDir),
+      })) });
+      return true;
   }));
   runtimeRoutes.get("/api/runtime/sessions", nodeRoute(async (req, res, url) => {
       const persisted = (await runtimeStatusStore?.read?.()) || {};
@@ -2903,25 +2910,24 @@ async function main() {
       return;
 
   }));
+  // A named session must never inherit another tab's current project.
+  async function gitSessionDir(id) {
+    if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+      throw Object.assign(new Error("Invalid Git session"), { statusCode: 400 });
+    }
+    const project = pool.getSessionState(id)?.projectDir || (await loadSession(id))?.projectDir;
+    if (!project || project === "__codemini_general__" || isGeneralProjectDir(project)) {
+      throw Object.assign(new Error("Session project not found"), { statusCode: 404 });
+    }
+    return normalizeProjectPath(project);
+  }
   routes.get("/api/git", nodeRoute(async (req, res, url) => {
       try {
         const sessionId = String(
           url.searchParams.get("sessionId") || "",
         ).trim();
-        if (sessionId) {
-          try {
-            await ensurePooledSession(sessionId);
-          } catch {}
-        }
-        const gitCwd = resolveGitCwd({
-          sessionId,
-          getSessionProjectDir: (id) =>
-            pool.getSessionState(id)?.projectDir || "",
-          fallbackDir: currentProjectDir,
-        });
-        if (shouldAdoptGitCwd(gitCwd, currentProjectDir))
-          currentProjectDir = gitCwd;
-        jsonResponse(res, await readGitInfoAsync(gitCwd || currentProjectDir));
+        const gitCwd = sessionId ? await gitSessionDir(sessionId) : currentProjectDir;
+        jsonResponse(res, await readGitInfoAsync(gitCwd));
       } catch {
         jsonResponse(res, {
           isGit: false,
@@ -3150,30 +3156,36 @@ async function main() {
         const sessionId = String(
           url.searchParams.get("sessionId") || "",
         ).trim();
-        if (sessionId) {
-          try {
-            await ensurePooledSession(sessionId);
-          } catch {}
+        const gitCwd = sessionId ? await gitSessionDir(sessionId) : currentProjectDir;
+        const base = url.searchParams.get("base") || "";
+        if (!base && url.searchParams.get("split") === "1") {
+          return jsonResponse(res, await readGitWorkspace(gitCwd));
         }
-        const gitCwd = resolveGitCwd({
-          sessionId,
-          getSessionProjectDir: (id) =>
-            pool.getSessionState(id)?.projectDir || "",
-          fallbackDir: currentProjectDir,
-        });
-        if (shouldAdoptGitCwd(gitCwd, currentProjectDir))
-          currentProjectDir = gitCwd;
-        jsonResponse(res, await readGitDiffData(gitCwd || currentProjectDir));
-      } catch {
-        jsonResponse(res, {
-          patch: "",
-          files: [],
-          linesAdded: 0,
-          linesRemoved: 0,
-        });
+        jsonResponse(res, await readGitDiffData(await gitRoot(gitCwd), {
+          base,
+          includeWorking: url.searchParams.get("working") === "1",
+        }));
+      } catch (error) {
+        jsonResponse(res, { error: true, message: "Unable to load Git diff" }, error.statusCode || 500);
       }
       return;
 
+  }));
+  routes.post("/api/git/action", nodeRoute(async (req, res) => {
+    try {
+      const body = await readBody(req);
+      const cwd = await gitSessionDir(body?.sessionId);
+      try {
+        jsonResponse(res, await performGitAction(cwd, body));
+      } finally {
+        // Linked worktrees share branch refs and the stash list.
+        readGitInfoAsync.clear();
+      }
+    } catch (error) {
+      jsonResponse(res, {
+        error: true, code: error.code, message: error.statusCode ? error.message : "Git operation failed",
+      }, error.statusCode || (error.code === "ENOENT" ? 404 : 500));
+    }
   }));
   routes.post("/api/git-batch", nodeRoute(async (req, res, url) => {
       const { dirs, includeWorktrees = true } = await readBody(req);

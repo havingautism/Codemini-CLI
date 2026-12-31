@@ -213,6 +213,7 @@ function parseRoute() {
       targetMessageId: params.get("message") || "",
     };
   if (path === "/sessions") return { view: "sessions" };
+  if (path === "/activity") return { view: "activity" };
   if (path === "/scheduled-tasks") return { view: "scheduled-tasks" };
   if (scrapbookMatch) {
     return {
@@ -233,6 +234,7 @@ function parseRoute() {
 
 function routeFor(view, sessionId, options = {}) {
   if (view === "sessions") return "/sessions";
+  if (view === "activity") return "/activity";
   if (view === "scheduled-tasks") return "/scheduled-tasks";
   if (view === "scrapbook") {
     const scrapbookEntryId = String(options.scrapbookEntryId || "").trim();
@@ -1357,10 +1359,10 @@ export function AppProvider({ children }) {
 
   const gitInfoRequestRef = useRef(0);
 
-  const loadGitInfo = useCallback(async ({ isAlive = () => true, sessionId } = {}) => {
+  const loadGitInfo = useCallback(async ({ isAlive = () => true, sessionId, silent = false } = {}) => {
     const targetSessionId = sessionId || stateRef.current.currentSessionId || null;
     const requestId = ++gitInfoRequestRef.current;
-    if (isAlive()) {
+    if (isAlive() && !silent) {
       update({
         gitWorkspace: createGitWorkspaceLoading(targetSessionId || ""),
       });
@@ -2120,7 +2122,7 @@ export function AppProvider({ children }) {
           }
           if (
             s.currentView !== "chat" &&
-            s.currentView !== "sessions"
+            s.currentView !== "sessions" && s.currentView !== "activity"
           )
             update({ currentView: "chat" });
           setState((prev) => ({
@@ -4570,6 +4572,7 @@ export function AppProvider({ children }) {
           view === "research" ? options.researchSessionId || null : null;
         update({ currentView: view, scrapbookEntryId, researchSessionId, targetMessageId: null });
         if (view === "sessions") updateRoute(view, null);
+        if (view === "activity") updateRoute(view, null);
           if (view === "scheduled-tasks") updateRoute(view, null);
         if (view === "scrapbook") {
           updateRoute(view, null, { scrapbookEntryId });
@@ -4784,6 +4787,13 @@ export function AppProvider({ children }) {
       setAboutOpen: (open) => update({ aboutOpen: open }),
       setGitDiffOpen: (open) => update({ gitDiffOpen: open }),
 
+      refreshGit(sessionId, action) {
+        if (stateRef.current.currentSessionId === sessionId) void loadGitInfo({ sessionId, silent: true });
+        if (!action || action === "create" || action === "switch" || action === "commit" || action === "pull") {
+          void loadGitBatch(stateRef.current.sessions, { extraDirs: [stateRef.current.runtimeState?.cwd] });
+        }
+      },
+
       checkVersion: async () => {
         try {
           const info = await api.fetchVersion();
@@ -4810,6 +4820,7 @@ export function AppProvider({ children }) {
       addMessage,
       applyTheme,
       loadConfigStatus,
+      loadGitBatch,
       loadGitInfo,
       loadHistory,
       loadSessionMessages,

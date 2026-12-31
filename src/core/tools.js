@@ -7495,15 +7495,13 @@ export function getBuiltinTools({
     for (const name of SQLITE_MEMORY_READ_TOOLS) {
       if (!definitions.some((def) => def?.function?.name === name)) definitions.push(sqliteMemory.definitions[name]);
     }
+    // Explicit memory writes and deletes must not depend on the model knowing
+    // a deferred tool's exact name. Keep the schema stable across turns; the
+    // coding-turn policy still checks whether a write is requested.
     for (const name of ["save_memory", "forget_memory"]) {
-      if (deferredToolCatalog[name]) deferredToolCatalog[name] = sqliteMemory.definitions[name];
-      definitions = definitions.map((def) => (def?.function?.name === name ? sqliteMemory.definitions[name] : def));
-    }
-    // Deleting must not depend on the model discovering a deferred tool: in
-    // the DeepSeek e2e run it answered "I have no tool to delete memories".
-    if (!definitions.some((def) => def?.function?.name === "forget_memory")) {
-      definitions.push(sqliteMemory.definitions.forget_memory);
-      delete deferredToolCatalog.forget_memory;
+      definitions = definitions.filter((def) => def?.function?.name !== name);
+      definitions.push(sqliteMemory.definitions[name]);
+      delete deferredToolCatalog[name];
     }
     if (config?.memory?.candidate_writes === true) {
       const stageMemory = handlers.save_memory;

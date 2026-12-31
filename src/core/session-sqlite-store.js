@@ -112,6 +112,43 @@ export function loadSessionFromSqlite(sessionId) {
 
 const NOT_FEISHU = 's.id NOT IN (SELECT session_id FROM feishu_sessions)';
 
+// Independent of sidebar pagination. Read only metadata, never the transcript
+// or the contents of a pending approval. Keep older unresolved runs visible.
+export function listAgentActivity() {
+  const db = getGlobalDatabase();
+  const sessions = db.prepare(`
+    WITH targets AS (
+      SELECT id FROM (SELECT id FROM sessions WHERE message_count > 0 ORDER BY updated_at DESC LIMIT 150)
+      UNION SELECT session_id FROM runtime_status WHERE status IN ('running','queued','waiting','waiting_approval','waiting_input')
+      UNION SELECT session_id FROM session_goal_states WHERE json_extract(payload_json, '$.status') IN ('paused','exhausted','active')
+      UNION SELECT session_id FROM scheduled_task_runs WHERE status IN ('running','needs_attention','queued')
+      UNION SELECT session_id FROM (SELECT session_id FROM scheduled_task_runs ORDER BY created_at DESC LIMIT 100)
+    )
+    SELECT s.id, s.title, s.project_dir AS projectDir, s.mode, s.updated_at AS updatedAt,
+      r.status, r.updated_at AS runtimeAt, json_extract(g.payload_json, '$.status') AS goalStatus,
+      json_extract(s.state_json, '$.specState.status') AS specStatus,
+      json_extract(s.state_json, '$.planState.status') AS planStatus,
+      json_extract(s.state_json, '$.crew.active') AS crewActive,
+      (SELECT role FROM session_messages WHERE session_id=s.id ORDER BY ordinal DESC LIMIT 1) AS lastRole,
+      a.status AS scheduledStatus, coalesce(a.finished_at, a.started_at, a.created_at) AS scheduledAt
+    FROM targets t JOIN sessions s ON s.id=t.id
+    LEFT JOIN runtime_status r ON r.session_id=s.id
+    LEFT JOIN session_goal_states g ON g.session_id=s.id
+    LEFT JOIN scheduled_task_runs a ON a.id=(
+      SELECT id FROM scheduled_task_runs WHERE session_id=s.id ORDER BY created_at DESC LIMIT 1
+    )
+    WHERE ${NOT_FEISHU}
+  `).all();
+  const unbound = db.prepare(`
+    SELECT 'run:' || id AS id, json_extract(snapshot_json, '$.name') AS title,
+      json_extract(snapshot_json, '$.projectDir') AS projectDir, status AS scheduledStatus,
+      coalesce(finished_at, started_at, created_at) AS updatedAt, 1 AS unbound
+    FROM scheduled_task_runs WHERE session_id='' AND status IN ('failed','interrupted','running','queued')
+    ORDER BY created_at DESC LIMIT 50
+  `).all();
+  return [...sessions, ...unbound];
+}
+
 /** Sessions created for a Feishu key are driven by an outside bot, not the user's own work. */
 export function isFeishuSessionInSqlite(sessionId) {
   return Boolean(getGlobalDatabase().prepare('SELECT 1 FROM feishu_sessions WHERE session_id = ?').get(String(sessionId || '')));

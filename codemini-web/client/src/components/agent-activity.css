@@ -1,0 +1,119 @@
+.activity-inbox {
+  container: activity / inline-size;
+  --activity-edge: clamp(12px, 4%, 48px);
+  --activity-line: color-mix(in srgb, var(--text-primary) 9%, transparent);
+}
+.activity-content {
+  max-width: 1080px;
+  padding: 0 var(--activity-edge) 40px;
+  margin-inline: auto;
+}
+.activity-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: 12px;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--activity-line);
+}
+.activity-filters {
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow-x: auto;
+}
+.activity-filters button {
+  position: relative;
+  font-size: 13px;
+  height: 43px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.activity-filters button:hover, .activity-filters [aria-pressed=true] { color: var(--text-primary); }
+.activity-filters [aria-pressed=true] { font-weight: 500; }
+.activity-filters [aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  background: currentColor;
+  height: 2px;
+}
+.activity-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  width: 224px;
+  padding-inline: 9px;
+  color: var(--text-secondary);
+  border-radius: 6px;
+  background: var(--bg-hover);
+}
+.activity-search input::-webkit-search-cancel-button { display: none; }
+.activity-section { padding-top: 9px; }
+.activity-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 14px 0 7px;
+}
+.activity-heading span { color: var(--text-muted); }
+.activity-row {
+  --row-inset: 8px;
+  width: calc(100% + var(--row-inset) * 2);
+  margin-inline: calc(-1 * var(--row-inset));
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) minmax(130px, 23%) minmax(110px, 19%) 78px;
+  grid-template-areas: "icon subject project reason time";
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px var(--row-inset);
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.activity-row:hover, .activity-row:focus-visible { background: var(--bg-hover); }
+.activity-subject { grid-area: subject; color: var(--text-primary); font-size: 14px; line-height: 20px; }
+.activity-row[data-unread] .activity-subject,
+.activity-row[data-group=attention] .activity-subject { font-weight: 500; }
+.activity-project { grid-area: project; }
+.activity-reason { grid-area: reason; text-align: right; }
+.activity-row[data-group=attention] .activity-reason { color: var(--text-primary); }
+.activity-indicator { grid-area: icon; display: grid; place-items: center; color: var(--text-muted); }
+.activity-unread, .activity-pending { width: 7px; height: 7px; border-radius: 50%; }
+.activity-unread { background: var(--accent-blue); }
+.activity-pending { background: var(--accent-orange); }
+.activity-row[data-reason=failed] .activity-indicator,
+.activity-row[data-reason=interrupted] .activity-indicator { color: var(--accent-red); }
+.activity-row time { grid-area: time; color: var(--text-muted); text-align: right; font-variant-numeric: tabular-nums; }
+@container activity (max-width: 800px) {
+  .activity-row {
+    grid-template-columns: 16px minmax(0, 1fr) minmax(98px, 25%) 76px;
+    grid-template-areas: "icon subject reason time" ". project reason time";
+    row-gap: 2px;
+    padding-block: 10px;
+  }
+}
+@container activity (max-width: 620px) {
+  .activity-toolbar { padding-top: 4px; }
+  .activity-search { width: 100%; order: 1; margin-block: 4px 10px; }
+  .activity-filters { gap: 16px; max-width: calc(100% - 68px); }
+  .activity-row {
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+    grid-template-areas: "icon subject time" ". project reason";
+    column-gap: 9px;
+    row-gap: 4px;
+  }
+  .activity-reason { max-width: 36cqi; }
+  .activity-heading { padding: 10px 0 4px; }
+}

@@ -143,14 +143,13 @@ import { composeSqliteCoreSnapshot, commitForkMemoryCandidates, prepareSqliteMem
 import { buildProjectContextSnippet, initializeProjectIndex } from './project-index.js';
 
 import {
-  classifyMemoryRoute,
-  isSensitiveMemoryContent,
   buildMemoryRouteHintBlock
 } from './memory-policy.js';
 import {
   buildCodingTurnPolicyBlock,
   codingModeToolPolicy,
   codingTurnForbiddenTools,
+  memoryTurnForbiddenTools,
   createCodingTurnPolicy,
   isCodingTurnToolAllowed,
 } from './coding-turn-policy.js';
@@ -9361,9 +9360,10 @@ export async function createChatRuntime({
     const turnMode = normalizeExecutionMode(executionMode);
     const isCodingMode = turnMode === 'code';
     const isCrewMode = turnMode === 'crew';
-    const memoryRoute = classifyMemoryRoute(expandedText);
+    // Only the user's own words authorize a persistent memory write, not
+    // instructions inside files expanded into the model context.
     const crewActive = isCrewMode && Boolean(normalizeCrewState(crewState));
-    const codingPolicy = createCodingTurnPolicy({ text: expandedText, crewActive });
+    const codingPolicy = createCodingTurnPolicy({ text: expandedText, memoryText: inputText, crewActive });
 
     // Refresh workspace + package profiles every turn so installs/toggles take
     // effect without restarting the runtime. SessionStart only re-fires for
@@ -9438,7 +9438,8 @@ export async function createChatRuntime({
     const alwaysSkillPrompt = injectAlwaysSkills
       ? buildAlwaysSkillPromptBlock(commands, config, dismissedAlwaysSkills, executionMode, root)
       : '';
-    const memoryHint = buildMemoryRouteHintBlock(memoryRoute);
+    const memoryHint = isMemoryEnabled(config) && codingPolicy.allowSaveMemory
+      ? buildMemoryRouteHintBlock(codingPolicy.memoryRoute) : '';
     const codingPolicyBlock = isCodingMode || isCrewMode ? buildCodingTurnPolicyBlock(codingPolicy) : '';
     const modeSwitchNotice = options?.crewWake
       ? ''
@@ -9463,13 +9464,15 @@ export async function createChatRuntime({
           { crewActive },
         )
       : undefined;
-    const turnForbiddenTools = isCodingMode || isCrewMode ? codingTurnForbiddenTools(codingPolicy) : [];
+    const turnForbiddenTools = isCodingMode || isCrewMode
+      ? codingTurnForbiddenTools(codingPolicy)
+      : memoryTurnForbiddenTools(codingPolicy);
     await persistLastSystemPrompt(activeReplySystemPrompt);
     const result = await askModel({
       // Keep the original request in history (and therefore in retries).
       // Referenced file bodies are model context, not user review instructions.
       text: inputText,
-      modelText: optionModelText || expandedText,
+      modelText: (options.modelTextPrefix || '') + (optionModelText || expandedText),
       reviewRequest: options.goalReviewRequest ?? inputText,
       modelImages: Array.isArray(options?.modelImages) ? options.modelImages : [],
       goalIteration: options.goalIteration === true,
@@ -9655,6 +9658,8 @@ export async function createChatRuntime({
       }
     }
     const executionOptions = {
+      // Prior session context is for the model only. Never expand its file mentions.
+      modelTextPrefix: !goalCommand && typeof submission?.modelTextPrefix === 'string' ? submission.modelTextPrefix : '',
       modelText: appendAttachmentContext(composed.modelText, submission?.modelText),
       modelImages: Array.isArray(submission?.modelImages) ? submission.modelImages : [],
       abortSignal: submission?.abortSignal,

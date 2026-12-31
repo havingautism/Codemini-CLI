@@ -14,7 +14,7 @@ export function GitDiffDialog({ open, onOpenChange, sessionId }) {
         <DialogHeader className="shrink-0 px-6">
           <DialogTitle>{t("gitDiffTitle")}</DialogTitle>
         </DialogHeader>
-        <GitChangesPanel sessionId={sessionId} showHeader={false} />
+        <GitChangesPanel key={sessionId} sessionId={sessionId} showHeader={false} />
       </DialogContent>
     </Dialog>
   );

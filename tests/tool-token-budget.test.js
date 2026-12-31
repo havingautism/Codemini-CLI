@@ -6,7 +6,11 @@ import { measureAll } from '../scripts/measure-tool-tokens.mjs';
 // o200k_base tokens for what a request actually sends (active tool JSON +
 // tool-related prompt). Ceilings sit a little above the trimmed baseline so a
 // wording fix can land, and a schema or playbook that grows back fails.
-// Normal mode includes the four active SQLite memory tools by default.
+// The five SQLite memory tools are now direct in normal mode; save_memory
+// adds 172 measured wire tokens. Code/crew also include it on ordinary turns
+// (execution remains gated). Preserve the original headroom, not a larger
+// unbounded ceiling.
+const SAVE_MEMORY_WIRE_BUDGET = 172;
 const MODE_SENT_CEILINGS = {
   'linux:normal': 2630,
   'linux:code': 3050,
@@ -24,8 +28,8 @@ test('model-facing tool tokens stay within the trimmed ceilings', async () => {
   assert.equal(report.tokenizer, 'o200k_base');
   for (const mode of report.modes) {
     assert.ok(mode.promptBlocks.toolExamples > 0, mode.id);
-    const ceiling = MODE_SENT_CEILINGS[mode.id];
-    assert.ok(ceiling, `missing ceiling for ${mode.id}`);
+    const ceiling = MODE_SENT_CEILINGS[mode.id] + SAVE_MEMORY_WIRE_BUDGET;
+    assert.ok(Number.isFinite(ceiling), `missing ceiling for ${mode.id}`);
     assert.ok(
       mode.sentTokens <= ceiling,
       `${mode.id} sent ${mode.sentTokens} tokens, ceiling ${ceiling}`,
@@ -34,6 +38,7 @@ test('model-facing tool tokens stay within the trimmed ceilings', async () => {
 
   const linux = new Map(report.catalog.linux.tools.map((tool) => [tool.name, tool]));
   const win = new Map(report.catalog.win32.tools.map((tool) => [tool.name, tool]));
+  assert.ok(linux.get('save_memory').wireTokens <= SAVE_MEMORY_WIRE_BUDGET);
   assert.ok(linux.get('run_subagent').wireTokens <= 540);
   assert.ok(win.get('edit').wireTokens <= 380);
   assert.ok(win.get('read').wireTokens <= 310);

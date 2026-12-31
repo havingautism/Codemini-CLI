@@ -1,11 +1,12 @@
 import { ThreadSearch } from "@/components/assistant-ui/elements/thread-search";
 import { useEffect, useRef, useState } from "react";
 import { MagnifyingGlass } from "@/lib/icons";
+import { Inbox } from "lucide-react";
 import { fetchSidebarSessionSearch } from "@/hooks/use-api.js";
 import { displaySessionTitle, isSidebarChatSessionActive } from "@/lib/session-ui-state.js";
 import { t } from "../../i18n/index.js";
 
-export function SidebarSessionSearch({ children, currentSessionId, currentView, onPick }) {
+export function SidebarSessionSearch({ children, currentSessionId, currentView, onPick, onOpenActivity, attentionCount = 0, unreadActivity }) {
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState(null);
   const [text, setText] = useState("");
@@ -79,6 +80,14 @@ export function SidebarSessionSearch({ children, currentSessionId, currentView, 
     <>
       {!open ? <div className="codemini-sidebar-search mx-2.5 mb-1 shrink-0">
         <span className="codemini-sidebar-search-label" aria-hidden={open}>{t("sessions")}</span>
+        <button type="button" onClick={onOpenActivity} title={t("activityTitle")}
+          aria-current={currentView === "activity" ? "page" : undefined}
+          className="ml-auto flex h-(--sidebar-search-size) items-center gap-1.5 px-2 text-xs hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground">
+          <Inbox size={15} aria-hidden="true" />
+          {t("activityShort")}
+          {attentionCount > 0 && <span className="font-medium text-(--accent-orange) tabular-nums">{attentionCount}</span>}
+          {unreadActivity > 0 && <span className="size-1.5 rounded-full bg-(--accent-blue)" role="img" aria-label={t("activityUnread")} />}
+        </button>
         <button
           ref={triggerRef}
           type="button"

@@ -47,6 +47,7 @@ const SESSION_SCOPED_RUNTIME_KEYS = new Set([
   "pendingUserInput",
   "reviewingAccess",
   "pendingSpecApproval",
+  "goalStatus",
   "pendingReflectSkill",
   "requestInFlight",
   "needsAttention",
@@ -323,6 +324,8 @@ export function reduceSessionRuntimeEvent(state, event) {
   let runtime = previous;
   if (event.type === "runtime:state") {
     runtime = { ...previous, ...(event.state || {}), sessionId };
+  } else if (event.type === "goal:card") {
+    runtime = { ...previous, sessionId, goalStatus: event.goalState?.status || null };
   } else if (event.type === "runtime_pool_state") {
     const merged = {
       ...previous,
