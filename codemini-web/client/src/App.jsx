@@ -40,7 +40,6 @@ import { scheduledAttentionKey } from "@/lib/scheduled-task-ui.js";
 import { DotsThree, GitDiff, List, SidebarSimple, Terminal } from "@/lib/icons";
 import { visibleAgentCommands } from "@/lib/workspace-tabs.js";
 import {
-  EMPTY_PROJECT_RAIL,
   EMPTY_SESSION_RAIL,
   VISUAL_FEEDBACK_TAB_ID,
   closeProjectTab,
@@ -51,7 +50,9 @@ import {
   openProjectTool,
   openSessionVisualFeedback,
   openWorkspacePicker,
+  readRailWidth,
   resolveWorkspaceActiveId,
+  saveRailWidth,
   selectWorkspaceSurface,
   updateKeyedState,
   workspaceProjectKey,
@@ -292,14 +293,18 @@ function Shell() {
       }),
     [state.isGeneral, rs.cwd, rs.projectDir],
   );
-  const projectRail = railByProject[projectKey] || EMPTY_PROJECT_RAIL;
+  const initialRail = useMemo(() => ({
+    ...createEmptyProjectRail(),
+    panelWidth: readRailWidth(projectKey),
+  }), [projectKey]);
+  const projectRail = railByProject[projectKey] || initialRail;
   const sessionRail = sessionRailById[workspaceSessionId] || EMPTY_SESSION_RAIL;
   const sideRailOpen = projectRail.sideRailOpen;
   const updateProjectRail = useCallback((updater) => {
     setRailByProject((current) =>
-      updateKeyedState(current, projectKey, updater, createEmptyProjectRail),
+      updateKeyedState(current, projectKey, updater, () => initialRail),
     );
-  }, [projectKey]);
+  }, [projectKey, initialRail]);
   const updateSessionRail = useCallback((updater) => {
     setSessionRailById((current) =>
       updateKeyedState(current, workspaceSessionId, updater, createEmptySessionRail),
@@ -570,7 +575,7 @@ function Shell() {
               <button
                 type="button"
                 className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:hidden"
-                aria-label="Open sidebar"
+                aria-label={t("expandSidebar")}
                 onClick={() => setMobileSidebarOpen(true)}
               >
                 <List size={17} />
@@ -624,7 +629,7 @@ function Shell() {
               <button
                 type="button"
                 className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:hidden"
-                aria-label="Open sidebar"
+                aria-label={t("expandSidebar")}
                 onClick={() => setMobileSidebarOpen(true)}
               >
                 <List size={17} />
@@ -654,7 +659,7 @@ function Shell() {
               <button
                 type="button"
                 className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary) md:hidden"
-                aria-label="Open sidebar"
+                aria-label={t("expandSidebar")}
                 onClick={() => setMobileSidebarOpen(true)}
               >
                 <List size={17} />
@@ -682,72 +687,60 @@ function Shell() {
           <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-2 overflow-hidden">
           <div className="codemini-workspace-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {/* Titlebar */}
-            <div className="flex items-center justify-between h-12 px-3 sm:px-5 shrink-0 border-b border-(--border-default)">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <button
-                  type="button"
-                  className="md:hidden inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)"
-                  aria-label="Open sidebar"
-                  onClick={() => setMobileSidebarOpen(true)}
-                >
-                  <List size={17} />
-                </button>
-                {sidebarCollapsed && !desktopTitleBar ? (
+            <div className="codemini-chat-header shrink-0 border-b border-(--border-default)">
+              <div className="codemini-chat-nav">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
-                    className="hidden md:inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)"
+                    className="md:hidden inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)"
                     aria-label={t("expandSidebar")}
-                    title={t("expandSidebar")}
-                    onClick={() => setSidebarCollapsedAndPersist(false)}
+                    onClick={() => setMobileSidebarOpen(true)}
                   >
-                    <SidebarSimple size={16} />
+                    <List size={17} />
                   </button>
-                ) : null}
-                <span className="font-medium text-[14px] text-(--text-primary) truncate">
-                  {state.isGeneral
-                    ? t("generalChat")
-                    : state.projectCwd || t("currentProject")}
-                </span>
-                {git.isReady && git.isGit && (
-                  <button type="button" title={t("gitDiffTitle")}
-                    onClick={() => { chooseWorkspaceTool("git"); setSideRailOpen(true); }}
-                    className="inline-flex min-w-0 items-center gap-1 text-[12px] text-(--text-muted) hover:text-foreground">
-                    <GitHubIcon size={13} />
-                    {git.branch ? <span className="truncate">{git.branch}</span> : null}
-                  </button>
-                )}
-                {git.isReady &&
-                  git.isGit &&
-                  (git.dirty ||
-                    Number(git.linesAdded) > 0 ||
-                    Number(git.linesRemoved) > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      chooseWorkspaceTool("git");
-                      setSideRailOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-[12px] shrink-0 border-0 bg-transparent cursor-pointer hover:text-(--text-primary) p-0 text-(--text-muted)"
-                    title={t("gitDiffTitle")}
-                  >
-                    <GitDiff size={13} />
-                    {(Number(git.linesAdded) > 0 ||
-                      Number(git.linesRemoved) > 0) && (
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-                        {Number(git.linesAdded) > 0 && (
-                          <span className="text-(--accent-green)">
-                            +{git.linesAdded}
-                          </span>
-                        )}
-                        {Number(git.linesRemoved) > 0 && (
-                          <span className="text-(--accent-red)">
-                            -{git.linesRemoved}
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </button>
-                )}
+                  {sidebarCollapsed && !desktopTitleBar ? (
+                    <button
+                      type="button"
+                      className="hidden md:inline-flex size-8 shrink-0 items-center justify-center rounded-md border-0 bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)"
+                      aria-label={t("expandSidebar")}
+                      title={t("expandSidebar")}
+                      onClick={() => setSidebarCollapsedAndPersist(false)}
+                    >
+                      <SidebarSimple size={16} />
+                    </button>
+                  ) : null}
+                  <span className="font-medium text-[14px] text-(--text-primary) truncate" title={state.isGeneral ? undefined : state.projectCwd}>
+                    {state.isGeneral
+                      ? t("generalChat")
+                      : state.projectCwd || t("currentProject")}
+                  </span>
+                  {git.isReady && git.isGit && (
+                    <button type="button" title={[t("gitDiffTitle"), git.branch].filter(Boolean).join(" · ")}
+                      onClick={() => { chooseWorkspaceTool("git"); setSideRailOpen(true); }}
+                      className="inline-flex min-w-0 items-center gap-1 text-[12px] text-(--text-muted) hover:text-foreground cursor-pointer">
+                      <GitHubIcon size={13} className="shrink-0" />
+                      {git.branch ? <span className="truncate">{git.branch}</span> : null}
+                      {(git.dirty || Number(git.linesAdded) > 0 || Number(git.linesRemoved) > 0) && (
+                        <GitDiff size={13} className="ml-1 shrink-0" />
+                      )}
+                      {(Number(git.linesAdded) > 0 ||
+                        Number(git.linesRemoved) > 0) && (
+                        <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px]">
+                          {Number(git.linesAdded) > 0 && (
+                            <span className="text-(--git-added-text)">
+                              +{git.linesAdded}
+                            </span>
+                          )}
+                          {Number(git.linesRemoved) > 0 && (
+                            <span className="text-(--accent-red)">
+                              -{git.linesRemoved}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
                 <Tabs
                   value={chatPageTab}
                   onValueChange={setChatPageTab}
@@ -765,27 +758,27 @@ function Shell() {
                     </TabsTrigger>
                   </TabsList>
                 </Tabs>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  className={
-                    "relative inline-flex size-8 items-center justify-center rounded-md border-0 cursor-pointer " +
-                    (sideRailOpen
-                      ? "bg-(--bg-hover) text-(--text-primary)"
-                      : "bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)")
-                  }
-                  aria-label={workspaceToggleLabel}
-                  title={commandStatus ? `${workspaceToggleLabel} · ${commandStatus}` : workspaceToggleLabel}
-                  aria-expanded={sideRailOpen}
-                  aria-controls={sideRailOpen ? "chat-workspace-rail" : undefined}
-                  onClick={() => setSideRailOpen((open) => !open)}
-                >
-                  <SidebarSimple size={16} className="-scale-x-100" />
-                  {commandStatus ? (
-                    <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-(--accent-blue)" />
-                  ) : null}
-                </button>
+                <div className="ml-auto flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    className={
+                      "relative inline-flex size-8 items-center justify-center rounded-md border-0 cursor-pointer " +
+                      (sideRailOpen
+                        ? "bg-(--bg-hover) text-(--text-primary)"
+                        : "bg-transparent text-(--text-muted) hover:bg-(--bg-hover) hover:text-(--text-primary)")
+                    }
+                    aria-label={workspaceToggleLabel}
+                    title={commandStatus ? `${workspaceToggleLabel} · ${commandStatus}` : workspaceToggleLabel}
+                    aria-expanded={sideRailOpen}
+                    aria-controls={sideRailOpen ? "chat-workspace-rail" : undefined}
+                    onClick={() => setSideRailOpen((open) => !open)}
+                  >
+                    <SidebarSimple size={16} className="-scale-x-100" />
+                    {commandStatus ? (
+                      <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-(--accent-blue)" />
+                    ) : null}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -970,9 +963,10 @@ function Shell() {
                   commands={agentCommands}
                   visualFeedbackOpen={sessionRail.visualFeedbackOpen}
                   panelWidth={projectRail.panelWidth}
-                  onPanelWidthChange={(panelWidth) =>
-                    updateProjectRail((rail) => (rail.panelWidth === panelWidth ? rail : { ...rail, panelWidth }))
-                  }
+                  onPanelWidthChange={(panelWidth) => {
+                    saveRailWidth(projectKey, panelWidth);
+                    updateProjectRail((rail) => (rail.panelWidth === panelWidth ? rail : { ...rail, panelWidth }));
+                  }}
                   filesVisited={projectRail.filesVisited}
                   onFilesVisited={(filesVisited) =>
                     updateProjectRail((rail) => (rail.filesVisited === filesVisited ? rail : { ...rail, filesVisited }))

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { ArrowDown } from "@/lib/icons";
+import { t } from "../../../i18n/index.js";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -233,13 +234,14 @@ function MessageScrollerButton({ direction = "end", className, children, variant
       data-slot="message-scroller-button"
       data-direction={direction}
       data-active={active}
+      inert={!active}
       variant={variant}
       size={size}
       className={cn("absolute inset-s-1/2 -translate-x-1/2 rounded-full border border-(--border-default) bg-(--material-elevated) text-(--text-primary) shadow-(--shadow-elevated) transition-[transform,opacity] duration-200 data-[active=false]:pointer-events-none data-[active=false]:translate-y-2 data-[active=false]:scale-95 data-[active=false]:opacity-0 data-[direction=end]:bottom-4 data-[direction=start]:top-4 data-[direction=start]:[&_svg]:rotate-180", className)}
       onClick={() => context?.scrollTo(direction)}
       {...props}
     >
-      {children ?? <><ArrowDown /><span className="sr-only">{direction === "end" ? "Scroll to end" : "Scroll to start"}</span></>}
+      {children ?? <><ArrowDown /><span className="sr-only">{t(direction === "end" ? "scrollToEnd" : "scrollToStart")}</span></>}
     </Button>
   );
 }

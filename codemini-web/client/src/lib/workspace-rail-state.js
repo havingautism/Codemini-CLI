@@ -10,6 +10,28 @@ import {
 export const GENERAL_WORKSPACE_KEY = "__codemini_general__";
 export const VISUAL_FEEDBACK_TAB_ID = "visual-feedback";
 export const DEFAULT_RAIL_WIDTH = 500;
+export const MIN_RAIL_WIDTH = 340;
+const WIDTH_PREFIX = "codemini-workspace-width:";
+
+export function readRailWidth(projectKey, storage) {
+  if (!projectKey) return DEFAULT_RAIL_WIDTH;
+  try {
+    const width = Number((storage ?? globalThis.localStorage).getItem(WIDTH_PREFIX + projectKey));
+    if (Number.isSafeInteger(width) && width >= MIN_RAIL_WIDTH) return width;
+  } catch {
+    // Browser storage may be blocked.
+  }
+  return DEFAULT_RAIL_WIDTH;
+}
+
+export function saveRailWidth(projectKey, width, storage) {
+  if (!projectKey || !Number.isSafeInteger(width) || width < MIN_RAIL_WIDTH) return;
+  try {
+    (storage ?? globalThis.localStorage).setItem(WIDTH_PREFIX + projectKey, String(width));
+  } catch {
+    // The in-memory project state still works when storage is unavailable.
+  }
+}
 
 export function workspaceProjectKey({ isGeneral = false, cwd = "", projectDir = "" } = {}) {
   if (isGeneral) return GENERAL_WORKSPACE_KEY;

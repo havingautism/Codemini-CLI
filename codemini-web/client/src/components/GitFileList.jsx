@@ -5,8 +5,8 @@ import { actionLabel } from "./GitControls.jsx";
 import { t } from "../../i18n/index.js";
 
 const colors = {
-  M: "text-(--accent-orange)", A: "text-(--accent-green)", D: "text-(--accent-red)",
-  U: "text-(--accent-red)", R: "text-(--accent-green)", "?": "text-(--text-muted)",
+  M: "text-(--git-modified-text)", A: "text-(--git-added-text)", D: "text-(--accent-red)",
+  U: "text-(--accent-red)", R: "text-(--git-added-text)", "?": "text-(--text-muted)",
 };
 
 export function GitFileList({ files, active, onSelect, compare, disabled, run }) {

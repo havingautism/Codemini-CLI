@@ -12,8 +12,46 @@ import { createSession, createContinuationSession, loadSession, saveSession } fr
 import { saveUiTranscriptToSqlite } from '../src/core/session-sqlite-store.js';
 import { getGlobalDatabase, closeSqliteDatabasesForTests } from '../src/core/sqlite-database.js';
 import { createChatCompletion, createChatCompletionStream } from '../src/core/provider/index.js';
-import { buildActivityGrid } from '../codemini-web/client/src/lib/token-activity.js';
+import { activityKeyIndex, activityReducer, buildActivityGrid } from '../codemini-web/client/src/lib/token-activity.js';
 import { createWebRuntimeApi } from '../codemini-web/server.js';
+
+test('activity filters only change with successful data, even after errors and out-of-order retries', () => {
+  const recent = { year: null, month: null };
+  const year = { year: 2026, month: null };
+  const data = { start: '2025-10-09' };
+  let state = activityReducer({ requested: recent }, { type: 'success', period: recent, data });
+  state = activityReducer(state, { type: 'request', period: year });
+  assert.equal(state.shown, recent);
+  state = activityReducer(state, { type: 'failure', period: year });
+  assert.equal(state.failed, true);
+  assert.equal(state.shown, recent);
+  assert.equal(state.data, data);
+
+  const retry = { ...year };
+  state = activityReducer(state, { type: 'request', period: retry });
+  assert.equal(state.failed, false);
+  assert.equal(activityReducer(state, { type: 'success', period: year, data: {} }), state);
+  const updated = { start: '2026-01-01' };
+  state = activityReducer(state, { type: 'success', period: retry, data: updated });
+  assert.equal(state.shown, retry);
+  assert.equal(state.data, updated);
+  assert.equal(activityReducer(state, { type: 'failure', period: year }), state);
+  state = activityReducer(state, { type: 'failure', period: retry });
+  assert.equal(state.failed, true);
+  assert.equal(state.data, updated);
+});
+
+test('activity arrow keys follow chart columns and Tab leaves the chart', () => {
+  assert.equal(activityKeyIndex('ArrowLeft', 364, 365, 7), 357);
+  assert.equal(activityKeyIndex('ArrowRight', 363, 365, 7), 364);
+  assert.equal(activityKeyIndex('ArrowDown', 6, 365, 7), 7);
+  assert.equal(activityKeyIndex('ArrowUp', 0, 365, 7), 0);
+  assert.equal(activityKeyIndex('ArrowLeft', 12, 31, 1), 11);
+  assert.equal(activityKeyIndex('ArrowRight', 12, 53, 1), 13);
+  assert.equal(activityKeyIndex('Home', 21, 31, 1), 0);
+  assert.equal(activityKeyIndex('End', 21, 31, 1), 30);
+  assert.equal(activityKeyIndex('Tab', 21, 31, 1), null);
+});
 
 async function isolate(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codemini-token-activity-'));

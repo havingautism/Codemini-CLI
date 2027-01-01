@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { SettingsSegmentedControl } from "./settings/SettingsSegmentedControl";
 import { fetchTokenActivity } from "../hooks/use-api.js";
-import { buildActivityGrid } from "../lib/token-activity.js";
+import { activityKeyIndex, activityReducer, buildActivityGrid } from "../lib/token-activity.js";
 import {
   Popover,
   PopoverContent,
@@ -28,6 +28,21 @@ function monthLabel(month) {
   return getLocale() === "zh"
     ? `${month}月`
     : new Date(2020, month - 1).toLocaleString("en", { month: "short" });
+}
+
+function periodLabel({ year, month }) {
+  if (!year) return t("tokenActivityRecentYear");
+  if (getLocale() === "zh") return `${year}年${month ? monthLabel(month) : ""}`;
+  return month ? `${monthLabel(month)} ${year}` : String(year);
+}
+
+function movePointFocus(event, columnSize) {
+  if (event.altKey || event.ctrlKey || event.metaKey || !event.target.dataset.date) return;
+  const points = Array.from(event.currentTarget.querySelectorAll("[data-date]"));
+  const index = activityKeyIndex(event.key, points.indexOf(event.target), points.length, columnSize);
+  if (index === null) return;
+  event.preventDefault();
+  points[index].focus();
 }
 
 function FilterMenu({ label, value, options, onChange, disabled = false }) {
@@ -179,7 +194,7 @@ function formatAxis(value) {
   return `${scaled.toFixed(digits).replace(/\.0$/, "")}${unit.suffix}`;
 }
 
-function ActivityBars({ points, selectedDate, onHover }) {
+function ActivityBars({ points, selectedDate, onHover, pointProps }) {
   if (!points.length) return null;
   const width = 640;
   const height = 156;
@@ -203,8 +218,9 @@ function ActivityBars({ points, selectedDate, onHover }) {
     <svg
       className="codemini-token-activity__bars"
       viewBox={`0 0 ${width} ${height}`}
-      role="img"
+      role="group"
       aria-label={t("tokenActivityMonths")}
+      onKeyDown={(event) => movePointFocus(event, 1)}
       onMouseLeave={() => onHover(null)}
     >
       {ticks.map((tick) => {
@@ -271,11 +287,9 @@ function ActivityBars({ points, selectedDate, onHover }) {
               y={pad.top}
               width={slot}
               height={plotHeight}
-              tabIndex={0}
-              aria-label={point.date}
+              {...pointProps(point)}
               data-active={active || undefined}
               onMouseEnter={(event) => placeTip(event, point, onHover)}
-              onFocus={(event) => placeTip(event, point, onHover)}
               onBlur={(event) => {
                 if (
                   !event.currentTarget.ownerSVGElement?.contains(
@@ -311,30 +325,28 @@ function ActivityBars({ points, selectedDate, onHover }) {
 
 export function TokenActivity() {
   const [{ year: currentYear, month: currentMonth }] = useState(viewerCalendar);
-  const [activity, setActivity] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [{ requested, shown, data: activity, failed }, dispatch] = useReducer(activityReducer, {
+    requested: { year: null, month: null },
+  });
+  const { year, month } = shown ?? requested;
   const [weekly, setWeekly] = useState(false);
   const [selected, setSelected] = useState(null);
-  const [year, setYear] = useState(null);
-  const [month, setMonth] = useState(null);
+  const [focusDate, setFocusDate] = useState(null);
   const scrollRef = useRef(null);
   useEffect(() => {
     const controller = new AbortController();
-    const refresh = () => {
-      if (document.hidden) return;
-      fetchTokenActivity(controller.signal, {
-        year,
-        month: year ? month : null,
-      })
-        .then((data) => {
-          if (!controller.signal.aborted) {
-            setActivity(data);
-            setFailed(false);
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setFailed(true);
-        });
+    let loading = false;
+    const refresh = async () => {
+      if (document.hidden || loading) return;
+      loading = true;
+      try {
+        const data = await fetchTokenActivity(controller.signal, requested);
+        if (!controller.signal.aborted) dispatch({ type: "success", period: requested, data });
+      } catch {
+        if (!controller.signal.aborted) dispatch({ type: "failure", period: requested });
+      } finally {
+        loading = false;
+      }
     };
     refresh();
     const timer = window.setInterval(refresh, 60000);
@@ -344,53 +356,74 @@ export function TokenActivity() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [year, month]);
+  }, [requested]);
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return undefined;
     const showLatest = () => {
-      node.scrollLeft = node.scrollWidth;
+      if (!node.contains(document.activeElement)) node.scrollLeft = node.scrollWidth;
     };
     showLatest();
     const observer = new ResizeObserver(showLatest);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [activity, weekly, year, month]);
+  }, [shown, weekly]);
   const grid = useMemo(
-    () => buildActivityGrid(activity, Boolean(weekly && !month)),
-    [activity, weekly, month],
-  );
-  const series = useMemo(
-    () =>
-      buildActivityGrid(activity, weekly)
-        .weeks.flat()
-        .filter((cell) => !cell.outside && cell.date),
+    () => buildActivityGrid(activity, weekly),
     [activity, weekly],
   );
-  const number = (value) =>
-    Number(value || 0).toLocaleString(getLocale() === "zh" ? "zh-CN" : "en-US");
+  const series = useMemo(
+    () => grid.weeks.flat().filter((cell) => !cell.outside && cell.date),
+    [grid],
+  );
+  const locale = getLocale();
+  const number = useMemo(
+    () => new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US").format,
+    [locale],
+  );
+  const tabDate = series.some((cell) => cell.date === focusDate) ? focusDate : series.at(-1)?.date;
+  const pointProps = (cell) => ({
+    "data-date": cell.date,
+    role: "img",
+    tabIndex: cell.date === tabDate ? 0 : -1,
+    "aria-label": `${cell.date}${cell.end && cell.end !== cell.date ? " – " + cell.end : ""}, ${number(cell.totalTokens)} tokens`,
+    onFocus: (event) => {
+      setFocusDate(cell.date);
+      placeTip(event, cell, setSelected);
+    },
+  });
   const years = activity?.years?.length ? activity.years : [currentYear];
   const monthCount = year === currentYear ? currentMonth : 12;
-  const chooseYear = (value) => {
-    setYear(value);
-    if (value == null || (value === currentYear && month > currentMonth))
-      setMonth(null);
+  const requestPeriod = (period) => {
+    dispatch({ type: "request", period });
     setSelected(null);
+    setFocusDate(null);
   };
-  const period = !year
-    ? t("tokenActivityRecentYear")
-    : month
-      ? getLocale() === "zh"
-        ? `${year}年${monthLabel(month)}`
-        : `${monthLabel(month)} ${year}`
-      : getLocale() === "zh"
-        ? `${year}年`
-        : String(year);
+  const chooseYear = (value) => {
+    requestPeriod({
+      year: value,
+      month: value == null || (value === currentYear && month > currentMonth) ? null : month,
+    });
+  };
+  const changingPeriod = requested.year !== year || requested.month !== month;
+  const error = !activity
+    ? t("tokenActivityError")
+    : changingPeriod
+      ? t("tokenActivityFilterError").replace("{requested}", periodLabel(requested)).replace("{shown}", periodLabel(shown))
+      : t("tokenActivityRefreshError");
   return (
     <section
       className="codemini-token-activity"
       aria-label={t("tokenActivityTitle")}
     >
+      {failed && (
+        <p className="codemini-token-activity__status" role="status">
+          {error}
+          <button type="button" className="ml-2 underline" onClick={() => requestPeriod({ ...requested })}>
+            {t("retry")}
+          </button>
+        </p>
+      )}
       <div className="codemini-token-activity__header">
         <h2>{t("tokenActivityTitle")}</h2>
         <SettingsSegmentedControl
@@ -408,11 +441,12 @@ export function TokenActivity() {
           }}
         />
       </div>
-      {!activity ? (
+      {!failed && (!activity || changingPeriod) && (
         <p className="codemini-token-activity__status" role="status">
-          {t(failed ? "tokenActivityError" : "tokenActivityLoading")}
+          {t("tokenActivityLoading")}
         </p>
-      ) : (
+      )}
+      {activity && (
         <>
           <div className="codemini-token-activity__filters">
             <FilterMenu
@@ -428,10 +462,7 @@ export function TokenActivity() {
               label={t("tokenActivityMonths")}
               value={month}
               disabled={!year}
-              onChange={(value) => {
-                setMonth(value);
-                setSelected(null);
-              }}
+              onChange={(value) => requestPeriod({ year, month: value })}
               options={[
                 { value: null, label: t("tokenActivityAllMonths") },
                 ...Array.from({ length: monthCount }, (_, index) => ({
@@ -446,6 +477,7 @@ export function TokenActivity() {
               points={series}
               selectedDate={selected?.date}
               onHover={setSelected}
+              pointProps={pointProps}
             />
           ) : (
             <div
@@ -455,7 +487,8 @@ export function TokenActivity() {
               <div
                 className="codemini-token-activity__scroll"
                 ref={scrollRef}
-                tabIndex={0}
+                tabIndex={-1}
+                onKeyDown={(event) => movePointFocus(event, weekly ? 1 : 7)}
                 aria-label={t("tokenActivityTitle")}
               >
                 <div
@@ -497,14 +530,8 @@ export function TokenActivity() {
                                 ? "true"
                                 : undefined
                             }
-                            tabIndex={!cell.outside ? 0 : undefined}
-                            role={!cell.outside ? "img" : undefined}
-                            aria-label={!cell.outside ? cell.date : undefined}
+                            {...(!cell.outside && pointProps(cell))}
                             onMouseEnter={(event) =>
-                              !cell.outside &&
-                              placeTip(event, cell, setSelected)
-                            }
-                            onFocus={(event) =>
                               !cell.outside &&
                               placeTip(event, cell, setSelected)
                             }
@@ -555,7 +582,6 @@ export function TokenActivity() {
               </span>
             )}
           </div>
-          {/* <p className="codemini-token-activity__detail" aria-live="polite">{failed ? t('tokenActivityError') : `${period} · ${t('tokenActivityNote')}`}{activity.unreportedRequests > 0 ? ` · ${number(activity.unreportedRequests)} ${t('tokenActivityUnreported')}` : ''}</p> */}
         </>
       )}
     </section>

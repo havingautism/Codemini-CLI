@@ -201,18 +201,18 @@ function GitWorkspaceHint() {
     <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[12px] text-(--text-muted)">
       <span className="inline-flex items-center gap-1.5">
         <GitBranch size={13} />
-        <span>{git.branch}</span>
+        <span className="break-all">{git.branch}</span>
       </span>
       {git.dirty ? (
         <>
           {git.staged > 0 && (
-            <span className="inline-flex items-center gap-1 text-(--accent-green)">
+            <span className="inline-flex items-center gap-1 text-(--git-added-text)">
               <span className="size-1.5 rounded-full bg-current" />
               {t("gitStaged")} {git.staged}
             </span>
           )}
           {git.modified > 0 && (
-            <span className="inline-flex items-center gap-1 text-(--accent-orange)">
+            <span className="inline-flex items-center gap-1 text-(--git-modified-text)">
               <span className="size-1.5 rounded-full bg-current" />
               {t("gitModified")} {git.modified}
             </span>

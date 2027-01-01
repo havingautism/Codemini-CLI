@@ -12,7 +12,9 @@ import {
   openProjectTool,
   openSessionVisualFeedback,
   openWorkspacePicker,
+  readRailWidth,
   resolveWorkspaceActiveId,
+  saveRailWidth,
   selectWorkspaceSurface,
   updateKeyedState,
   workspaceProjectKey,
@@ -21,6 +23,34 @@ import {
 function store() {
   return { projects: {}, sessions: {} };
 }
+
+test('workspace width persists per project without storing tabs or opening the rail', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const alpha = workspaceProjectKey({ cwd: '/workspace/a' });
+  const beta = workspaceProjectKey({ cwd: '/workspace/b' });
+  saveRailWidth(alpha, 660, storage);
+  saveRailWidth(GENERAL_WORKSPACE_KEY, 420, storage);
+  assert.equal(readRailWidth(alpha, storage), 660);
+  assert.equal(readRailWidth(beta, storage), 500);
+  assert.equal(readRailWidth(GENERAL_WORKSPACE_KEY, storage), 420);
+  assert.deepEqual([...values.values()], ['660', '420']);
+  saveRailWidth(alpha, 500, storage);
+  assert.equal(readRailWidth(alpha, storage), 500);
+  assert.equal(createEmptyProjectRail().sideRailOpen, false);
+});
+
+test('rail width ignores invalid or unavailable browser storage', () => {
+  for (const invalid of ['0', '339', '5px', 'Infinity', '-450', '380.5']) {
+    assert.equal(readRailWidth('a', { getItem: () => invalid }), 500);
+  }
+  const blocked = () => { throw new Error('Blocked'); };
+  assert.equal(readRailWidth('a', { getItem: blocked }), 500);
+  assert.doesNotThrow(() => saveRailWidth('a', 600, { setItem: blocked }));
+});
 
 function projectOf(state, key) {
   return state.projects[key] || createEmptyProjectRail();
@@ -196,7 +226,8 @@ test('App mounts the rail by project key and keeps visual feedback on the sessio
   assert.match(app, /visualFeedbackOpen=\{sessionRail\.visualFeedbackOpen\}/);
   assert.match(app, /updateSessionRail\(openSessionVisualFeedback\)/);
   assert.match(app, /const newWorkspaceTab = useCallback\(\(\) => \{\s*updateProjectRail\(openWorkspacePicker\);\s*clearWorkspaceOverlay\(\);/);
-  assert.equal(/localStorage\.setItem\([^)]*rail/.test(app), false);
+  assert.match(app, /readRailWidth\(projectKey\)/);
+  assert.match(app, /saveRailWidth\(projectKey, panelWidth\)/);
 
   assert.match(rail, /visualFeedbackOpen \? \(/);
   assert.match(terminal, /openTerminalStream\(sessionIdRef\.current, terminalId\)/);

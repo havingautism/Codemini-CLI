@@ -1300,9 +1300,7 @@ export function InputBar({
         setValue(next < 0 ? draftBeforeHistory : history[next]);
         return;
       }
-      if (e.key === "Tab") {
-        e.preventDefault();
-      }
+      if (paletteOpen && e.key === "Tab") setPaletteOpen(false);
     },
     [
       value,

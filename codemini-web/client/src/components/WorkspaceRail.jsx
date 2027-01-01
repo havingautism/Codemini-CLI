@@ -13,13 +13,12 @@ import { AgentTerminalPanel } from "@/components/AgentTerminalPanel.jsx";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "../../i18n/index.js";
-import { DEFAULT_RAIL_WIDTH, VISUAL_FEEDBACK_TAB_ID } from "@/lib/workspace-rail-state.js";
+import { DEFAULT_RAIL_WIDTH, MIN_RAIL_WIDTH, VISUAL_FEEDBACK_TAB_ID } from "@/lib/workspace-rail-state.js";
 
 const GitChangesPanel = lazy(() => import("@/components/GitChangesPanel.jsx").then(({ GitChangesPanel }) => ({ default: GitChangesPanel })));
 const TerminalPanel = lazy(() => import("@/components/TerminalPanel.jsx").then(({ TerminalPanel }) => ({ default: TerminalPanel })));
 const VisualFeedbackPanel = lazy(() => import("@/components/VisualFeedbackPanel.jsx").then(({ VisualFeedbackPanel }) => ({ default: VisualFeedbackPanel })));
 const DEFAULT_PANEL_WIDTH = DEFAULT_RAIL_WIDTH;
-const MIN_PANEL_WIDTH = 340;
 const CHAT_WITH_GAP = 408;
 const TAB_CLASS = "h-8 shrink-0 flex-none gap-1.5 px-2 text-[12px] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--accent-blue)";
 const PANEL_CLASS = "flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden";
@@ -122,25 +121,25 @@ export function WorkspaceRail({
   const [uncontrolledWidth, setUncontrolledWidth] = useState(DEFAULT_PANEL_WIDTH);
   const [closeError, setCloseError] = useState("");
   const [uncontrolledVisited, setUncontrolledVisited] = useState(false);
-  const resizingRef = useRef(false);
+  const resizingRef = useRef(null);
+  const [dragWidth, setDragWidth] = useState(null);
   const tabsRef = useRef(null);
   const railRef = useRef(null);
   const [available, setAvailable] = useState(0);
-  const gitActive = tabState.activeId === "git";
   useLayoutEffect(() => {
     const workspace = railRef.current?.parentElement;
-    if (!gitActive || !workspace) return;
+    if (!workspace) return;
     const measure = () => setAvailable(workspace.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(workspace);
     return () => observer.disconnect();
-  }, [gitActive]);
-  const overlay = gitActive && available > 0 && available < MIN_PANEL_WIDTH + CHAT_WITH_GAP;
-  const maxWidth = gitActive && available ? Math.max(MIN_PANEL_WIDTH, available - CHAT_WITH_GAP) : Infinity;
-  const width = Math.min(maxWidth, onPanelWidthChange ? panelWidth : uncontrolledWidth);
-  const setPanelWidth = (value) => {
-    const next = Math.min(maxWidth, typeof value === "function" ? value(width) : value);
+  }, []);
+  const overlay = available > 0 && available < MIN_RAIL_WIDTH + CHAT_WITH_GAP;
+  const maxWidth = available ? Math.max(MIN_RAIL_WIDTH, available - CHAT_WITH_GAP) : Infinity;
+  const clampWidth = (value) => Math.max(MIN_RAIL_WIDTH, Math.min(maxWidth, Math.round(value)));
+  const width = clampWidth(dragWidth ?? (onPanelWidthChange ? panelWidth : uncontrolledWidth));
+  const setPanelWidth = (next) => {
     if (onPanelWidthChange) onPanelWidthChange(next);
     else setUncontrolledWidth(next);
   };
@@ -176,14 +175,9 @@ export function WorkspaceRail({
     }
   }
 
-  const updatePanelWidth = (clientX) => {
-    const dragLimit = Math.max(
-      MIN_PANEL_WIDTH,
-      Math.floor(window.innerWidth * 0.72),
-    );
-    setPanelWidth(
-      Math.max(MIN_PANEL_WIDTH, Math.min(dragLimit, window.innerWidth - clientX)),
-    );
+  const draggedWidth = (clientX) => {
+    const start = resizingRef.current;
+    return clampWidth(start.width + start.x - clientX);
   };
 
   return (
@@ -200,30 +194,35 @@ export function WorkspaceRail({
         role="separator"
         aria-label={t("workspaceRailResize")}
         aria-orientation="vertical"
-        aria-valuemin={MIN_PANEL_WIDTH}
+        aria-valuemin={MIN_RAIL_WIDTH}
         aria-valuemax={Number.isFinite(maxWidth) ? maxWidth : undefined}
         aria-valuenow={width}
         tabIndex={0}
         onDoubleClick={() => setPanelWidth(DEFAULT_PANEL_WIDTH)}
         onPointerDown={(event) => {
-          resizingRef.current = true;
+          if (event.button !== 0 || !event.isPrimary) return;
+          resizingRef.current = { width, x: event.clientX };
           event.currentTarget.setPointerCapture(event.pointerId);
-          updatePanelWidth(event.clientX);
         }}
         onPointerMove={(event) => {
-          if (resizingRef.current) updatePanelWidth(event.clientX);
+          if (resizingRef.current && event.isPrimary) setDragWidth(draggedWidth(event.clientX));
         }}
         onPointerUp={(event) => {
-          resizingRef.current = false;
-          event.currentTarget.releasePointerCapture(event.pointerId);
+          if (!resizingRef.current || !event.isPrimary) return;
+          const next = draggedWidth(event.clientX);
+          if (next !== resizingRef.current.width) setPanelWidth(next);
+        }}
+        onLostPointerCapture={() => {
+          resizingRef.current = null;
+          setDragWidth(null);
         }}
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft") {
             event.preventDefault();
-            setPanelWidth((value) => value + 24);
+            if (width < maxWidth) setPanelWidth(clampWidth(width + 24));
           } else if (event.key === "ArrowRight") {
             event.preventDefault();
-            setPanelWidth((value) => Math.max(MIN_PANEL_WIDTH, value - 24));
+            if (width > MIN_RAIL_WIDTH) setPanelWidth(clampWidth(width - 24));
           }
         }}
       >

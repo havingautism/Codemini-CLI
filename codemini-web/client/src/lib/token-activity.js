@@ -1,5 +1,27 @@
 const DAY = 86400000;
 
+// A filter and its data become visible together. Ignore responses from a
+// superseded request, including a retry for the same calendar period.
+export function activityReducer(state, action) {
+  if (action.type === 'request') {
+    return { ...state, requested: action.period, failed: false };
+  }
+  if (action.period !== state.requested) return state;
+  if (action.type === 'success') {
+    return { ...state, shown: action.period, data: action.data, failed: false };
+  }
+  if (action.type === 'failure') return { ...state, failed: true };
+  return state;
+}
+
+export function activityKeyIndex(key, index, length, columnSize) {
+  if (key === 'Home') return 0;
+  if (key === 'End') return length - 1;
+  const delta = { ArrowLeft: -columnSize, ArrowRight: columnSize, ArrowUp: -1, ArrowDown: 1 }[key];
+  if (!Number.isInteger(delta)) return null;
+  return Math.max(0, Math.min(length - 1, index + delta));
+}
+
 // UTC arithmetic on date-only keys avoids DST gaps in the local calendar.
 export function buildActivityGrid(activity, weekly = false) {
   if (!activity?.start || !activity?.end) return { weeks: [], months: [], total: 0 };

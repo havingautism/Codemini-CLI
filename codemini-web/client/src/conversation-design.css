@@ -1088,6 +1088,48 @@ button.rail-file-row {
   box-shadow: none;
 }
 
+:root {
+  --git-added-text: var(--accent-green);
+  --git-modified-text: var(--accent-orange);
+}
+
+:root[data-theme="light"][data-palette="default"] {
+  --git-added-text: #1a7f37;
+  --git-modified-text: #9a6700;
+}
+
+.codemini-chat-header {
+  container: chat-header / inline-size;
+}
+
+.codemini-chat-nav {
+  display: flex;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 3rem;
+  padding-inline: 1.25rem;
+}
+
+/* The workspace rail can leave a phone-sized chat panel on a desktop. */
+@container chat-header (max-width: 560px) {
+  .codemini-chat-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 40px 40px;
+    padding-inline: 12px;
+  }
+
+  .codemini-chat-nav > [data-slot="tabs"] {
+    grid-area: 2 / 1 / 3 / -1;
+    overflow-x: auto;
+    padding-block: 4px;
+  }
+
+  .codemini-chat-nav [data-slot="tabs-list"] {
+    min-width: 100%;
+  }
+}
+
 /* A still welcome screen keeps attention on the invitation and the composer. */
 :root[data-theme] .codemini-home-empty-stage {
   position: relative;

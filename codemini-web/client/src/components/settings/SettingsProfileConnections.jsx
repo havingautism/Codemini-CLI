@@ -16,6 +16,7 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
   const connections = value?.connections || [];
   const target = connections.find((c) => c.id === editing);
   const affected = (id) => (value?.profiles || []).filter((p) => p.connection_id === id);
+  const usageLabel = (count) => t(count === 1 ? "profileProviderUseOne" : "profileProviderUseCount").replace("{n}", String(count));
   const replace = (connections) => onChange({ ...value, connections });
   const edit = (patch) => {
     if (patch.protocol && patch.protocol !== target.protocol) {
@@ -112,7 +113,7 @@ export function SettingsProfileConnections({ value, onChange, disabled }) {
             <div className="min-w-0">
               <div className="break-words text-[13px] font-medium">{connection.name || t("profileProviderName")}</div>
               <div className="break-all text-xs text-(--text-muted)">{connection.base_url || t("profileProviderUrl")}</div>
-              <div className="mt-1 text-xs text-(--text-muted)">{t("profileProviderUseCount").replace("{n}", String(affected(connection.id).length))}</div>
+              <div className="mt-1 text-xs text-(--text-muted)">{usageLabel(affected(connection.id).length)}</div>
             </div>
           </div>
           <Button type="button" variant="outline" size="sm" disabled={disabled}

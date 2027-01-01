@@ -3057,7 +3057,7 @@ samp {
 .codemini-token-activity__tooltip i[data-part="output"], .codemini-token-activity__legend i[data-part="output"] { background: var(--primary); }
 .codemini-token-activity__legend i { width: 10px; height: 10px; aspect-ratio: auto; }
 .codemini-token-activity__footer { margin-top: 14px; font-size: 11px; }
-.codemini-token-activity__footer strong { font-weight: 600; color: var(--text-primary); }
+.codemini-token-activity__footer strong { font-size: 16px; font-weight: 600; color: var(--text-primary); }
 .codemini-token-activity__legend { display: flex; align-items: center; gap: 4px; }
 .codemini-token-activity__detail { min-height: 16px; margin: 8px 0 0; color: var(--text-muted); font-size: 11px; }
 .codemini-token-activity__status { margin: 20px 0; }
